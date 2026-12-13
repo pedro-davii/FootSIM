@@ -1,0 +1,38 @@
+[
+  {
+    "id": "flamengo",
+    "name": "Flamengo",
+    "shortName": "FLA",
+    "primaryColor": "#C8200A",
+    "secondaryColor": "#000000",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "flamengo"
+  },
+  {
+    "id": "fluminense",
+    "name": "Fluminense",
+    "shortName": "FLU",
+    "primaryColor": "#005A2B",
+    "secondaryColor": "#8C0E28",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "fluminense"
+  },
+  {
+    "id": "botafogo",
+    "name": "Botafogo",
+    "shortName": "BOT",
+    "primaryColor": "#000000",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "botafogo"
+  },
+  {
+    "id": "vasco",
+    "name": "Vasco da Gama",
+    "shortName": "VAS",
+    "primaryColor": "#000000",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#E30613",
+    "crestStyle": "vasco"
+  }
+]
