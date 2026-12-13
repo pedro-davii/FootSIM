@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -10,53 +10,849 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CareerSave, Team } from '../types/game';
-import { getCareerDashboardData } from '../data/careerMock';
+import { Team } from '../types/game';
+import { MatchState, TeamLineupConfig } from '../types/match';
+import {
+  FORMATION_SLOTS,
+  FORMATIONS,
+  getSquadForClub,
+  Player,
+  TACTICAL_STYLES,
+} from '../data/squadMock';
+import {
+  CalendarScheduleItem,
+  completeCurrentRound,
+  completePendingCupMatch,
+  ensureSeasonExtras,
+  getCurrentUserFixture,
+  getInterleavedUpcomingSchedule,
+  getRoundDateLabel,
+  getTeamById,
+  getTopScorers,
+  SeasonState,
+  startNextSeason,
+} from '../engine/seasonEngine';
+import {
+  computePlayerMarketValue,
+  FACILITY_UPGRADE_COSTS,
+  formatFacilityStars,
+  formatMoneyBRL,
+  RosterPlayer,
+  TrainingFocus,
+  TrainingIntensity,
+} from '../engine/marketEngine';
+import {
+  computeScoutedPotentialRange,
+  IncomingOffer,
+  LoanRecord,
+  Scout,
+  ScoutAssignment,
+} from '../engine/transferMarketEngine';
+import { ClosedDealPayload } from '../components/NegotiationModal';
+import { getUserCupMatch } from '../engine/cupEngine';
+import { StoredCareer } from '../storage/careerStorage';
 import { TeamCrest } from '../components/TeamCrest';
 import { TacticsView } from '../components/TacticsView';
+import { MatchView } from '../components/MatchView';
+import { SquadView } from '../components/SquadView';
+import { MarketView } from '../components/MarketView';
+import { LeagueView } from '../components/LeagueView';
+import { TrainingView } from '../components/TrainingView';
+import { CalendarView } from '../components/CalendarView';
+import { BoardView } from '../components/BoardView';
+import { YouthAcademyView } from '../components/YouthAcademyView';
+import { TrophyRoomView } from '../components/TrophyRoomView';
+import { NewsModal } from '../components/NewsModal';
+import { OpponentScoutModal } from '../components/OpponentScoutModal';
+import { CalendarSimModal } from '../components/CalendarSimModal';
+import { CardIcon, MedicalIcon, NewsIcon, TrophyIcon } from '../components/Icons';
 
 interface CareerHomeScreenProps {
   team: Team;
-  save: CareerSave;
+  career: StoredCareer;
+  onCareerUpdated: (updated: StoredCareer) => void;
   onBackToMenu: () => void;
 }
 
-type SidebarTab = 'central' | 'tatica' | 'partida';
+type SidebarTab =
+  | 'central'
+  | 'tatica'
+  | 'elenco'
+  | 'calendario'
+  | 'treino'
+  | 'base'
+  | 'tabela'
+  | 'diretoria'
+  | 'trofeus'
+  | 'mercado'
+  | 'partida';
 
 const TEXTURE_SOURCE = require('../../assets/textures/bg-texture.jpg');
 
 export function CareerHomeScreen({
   team,
-  save,
+  career,
+  onCareerUpdated,
   onBackToMenu,
 }: CareerHomeScreenProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<SidebarTab>('central');
+  const [newsModalOpen, setNewsModalOpen] = useState(false);
+  const [scoutModalOpen, setScoutModalOpen] = useState(false);
+  const [simTarget, setSimTarget] = useState<CalendarScheduleItem | null>(null);
 
-  const dashboard = useMemo(
-    () => getCareerDashboardData(team, save.seasonYear),
-    [team, save.seasonYear]
+  const season = useMemo(() => ensureSeasonExtras(career.season), [career.season]);
+  const save = career.save;
+  const userRoster = season.clubRosters[team.id] ?? [];
+
+  // Escalação sincronizada entre a tela de Tática (preparação), a Partida e o AsyncStorage
+  const [teamLineup, setTeamLineup] = useState<TeamLineupConfig>(() => {
+    if (career.lineup) return career.lineup;
+    const squad = getSquadForClub(team.id);
+    return {
+      formation: FORMATIONS[0],
+      tacticalStyle: TACTICAL_STYLES[0],
+      starters: squad.starters,
+      bench: squad.bench,
+      slots: FORMATION_SLOTS[FORMATIONS[0]].map((s) => ({ ...s })),
+    };
+  });
+
+  // Garante que evoluções/declínios de OVR e atributos no elenco reflitam imediatamente na Tática e Partida
+  const syncedLineup = useMemo<TeamLineupConfig>(() => {
+    const rosterMap = new Map(userRoster.map((p) => [p.id, p]));
+    const syncPlayer = (p: Player): Player => {
+      const live = rosterMap.get(p.id);
+      if (!live) return p;
+      return {
+        ...p,
+        ovr: live.ovr,
+        stats: live.stats,
+        positions: live.positions,
+      };
+    };
+    return {
+      ...teamLineup,
+      starters: teamLineup.starters.map(syncPlayer),
+      bench: teamLineup.bench.map(syncPlayer),
+    };
+  }, [teamLineup, userRoster]);
+
+  const careerRef = useRef(career);
+  careerRef.current = career;
+
+  const handleLineupChange = useCallback(
+    (nextLineup: TeamLineupConfig) => {
+      setTeamLineup(nextLineup);
+      onCareerUpdated({
+        ...careerRef.current,
+        lineup: nextLineup,
+      });
+    },
+    [onCareerUpdated]
   );
 
+  const handleConfirmTactics = useCallback(
+    (confirmed: TeamLineupConfig) => {
+      setTeamLineup(confirmed);
+      onCareerUpdated({
+        ...careerRef.current,
+        lineup: confirmed,
+      });
+      setActiveTab('partida');
+    },
+    [onCareerUpdated]
+  );
+
+  const isCupMatchNext = Boolean(season.pendingCupStage);
+  const currentCupMatch = useMemo(
+    () => (isCupMatchNext ? getUserCupMatch(season.cup, team.id) : undefined),
+    [isCupMatchNext, season.cup, team.id]
+  );
+  const currentFixture = useMemo(() => getCurrentUserFixture(season), [season]);
+
+  const opponentTeam = useMemo<Team>(() => {
+    if (currentCupMatch) {
+      const oppId =
+        currentCupMatch.homeTeamId === team.id
+          ? currentCupMatch.awayTeamId
+          : currentCupMatch.homeTeamId;
+      return getTeamById(oppId);
+    }
+    if (!currentFixture) return getTeamById(team.id);
+    const oppId =
+      currentFixture.homeTeamId === team.id
+        ? currentFixture.awayTeamId
+        : currentFixture.homeTeamId;
+    return getTeamById(oppId);
+  }, [currentCupMatch, currentFixture, team.id]);
+
+  const isUserHome = currentCupMatch
+    ? currentCupMatch.homeTeamId === team.id
+    : currentFixture?.homeTeamId === team.id;
+
+  const matchStadium = currentCupMatch
+    ? getTeamById(currentCupMatch.homeTeamId).stadium ?? 'Estádio'
+    : currentFixture
+    ? getTeamById(currentFixture.homeTeamId).stadium ?? 'Estádio'
+    : team.stadium ?? 'Estádio';
+
+  const upcomingSchedule = useMemo(
+    () => getInterleavedUpcomingSchedule(season, 5),
+    [season]
+  );
+
+  const topScorers = useMemo(() => getTopScorers(season, 4), [season]);
+
   const formSummary = useMemo(() => {
-    const wins = dashboard.recentForm.filter((m) => m.result === 'V').length;
-    const draws = dashboard.recentForm.filter((m) => m.result === 'E').length;
-    const losses = dashboard.recentForm.filter((m) => m.result === 'D').length;
+    const wins = season.userRecentForm.filter((m) => m.result === 'V').length;
+    const draws = season.userRecentForm.filter((m) => m.result === 'E').length;
+    const losses = season.userRecentForm.filter((m) => m.result === 'D').length;
     return { wins, draws, losses };
-  }, [dashboard.recentForm]);
+  }, [season.userRecentForm]);
+
+  const handleMatchFinished = useCallback(
+    (
+      finalState: MatchState,
+      finalStamina: Record<string, number>,
+      injuredIds: string[],
+      penalties?: { home: number; away: number },
+      userRatings?: { playerId: string; playerName: string; rating: number }[]
+    ) => {
+      if (season.pendingCupStage) {
+        const { nextSeason, userPrize, summary } = completePendingCupMatch(
+          season,
+          finalState,
+          finalStamina,
+          injuredIds,
+          penalties
+        );
+        onCareerUpdated({
+          ...careerRef.current,
+          season: nextSeason,
+          lineup: teamLineup,
+        });
+        setActiveTab('central');
+        if (summary) {
+          const prizeTxt =
+            userPrize > 0
+              ? `\nClassificado! Premiação: +${formatMoneyBRL(userPrize)}.`
+              : '\nEliminado da Copa do Brasil.';
+          Alert.alert(`Copa do Brasil · ${season.pendingCupStage}`, `${summary}${prizeTxt}`);
+        }
+        return;
+      }
+
+      const nextSeason = completeCurrentRound(
+        season,
+        finalState,
+        finalStamina,
+        injuredIds,
+        userRatings
+      );
+      onCareerUpdated({
+        ...careerRef.current,
+        season: nextSeason,
+        lineup: teamLineup,
+      });
+      setActiveTab('central');
+    },
+    [onCareerUpdated, season, teamLineup]
+  );
+
+  const handleStartNextSeason = useCallback(() => {
+    const nextSeason = startNextSeason(season);
+    onCareerUpdated({
+      ...careerRef.current,
+      save: {
+        ...careerRef.current.save,
+        seasonYear: nextSeason.year,
+      },
+      season: nextSeason,
+      lineup: teamLineup,
+    });
+    Alert.alert(
+      `Temporada ${nextSeason.year}`,
+      'Elencos envelhecidos (+1 ano), nova fornada da base Sub-20 disponível e histórico atualizado!'
+    );
+  }, [onCareerUpdated, season, teamLineup]);
+
+  const handleDealClosed = useCallback(
+    (deal: ClosedDealPayload) => {
+      const fromRoster = (season.clubRosters[deal.fromClubId] ?? []).filter(
+        (p) => p.id !== deal.player.id
+      );
+      const nextUserRoster = [...userRoster, { ...deal.player }].sort(
+        (a, b) => b.ovr - a.ovr
+      );
+
+      const nextInstallments = [...season.installments];
+      if (deal.installments > 1) {
+        nextInstallments.push({
+          id: `inst-pay-${deal.player.id}-${Date.now()}`,
+          type: 'pay',
+          playerName: deal.player.name,
+          otherClubName: deal.fromClubName,
+          amountPerInstallment: deal.upfrontAmount,
+          remainingCount: deal.installments - 1,
+          nextDueRound: season.currentRound + 6,
+        });
+      }
+
+      const nextLoans = [...season.activeLoans];
+      if (deal.isLoan) {
+        nextLoans.push({
+          id: `loan-${deal.player.id}-${Date.now()}`,
+          playerId: deal.player.id,
+          playerName: deal.player.name,
+          fromClubId: deal.fromClubId,
+          fromClubName: deal.fromClubName,
+          toClubId: team.id,
+          buyOptionFee: deal.buyOptionFee,
+          seasonYear: season.year,
+        });
+      }
+
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          budget: Math.round((season.budget - deal.upfrontAmount) * 10) / 10,
+          clubRosters: {
+            ...season.clubRosters,
+            [deal.fromClubId]: fromRoster,
+            [team.id]: nextUserRoster,
+          },
+          activeLoans: nextLoans,
+          installments: nextInstallments,
+          transfers: [
+            {
+              id: `tr-buy-${Date.now()}`,
+              round: season.currentRound,
+              type: 'buy' as const,
+              playerName: deal.isLoan
+                ? `${deal.player.name} (Emp.)`
+                : deal.player.name,
+              position: deal.player.position,
+              ovr: deal.player.ovr,
+              otherClubName: deal.fromClubName,
+              fee: deal.totalAmount,
+            },
+            ...season.transfers,
+          ],
+        },
+        lineup: syncedLineup,
+      });
+    },
+    [onCareerUpdated, season, syncedLineup, team.id, userRoster]
+  );
+
+  const handleSignFreeAgent = useCallback(
+    (player: RosterPlayer) => {
+      const nextFree = season.freeAgents.filter((p) => p.id !== player.id);
+      const nextUserRoster = [...userRoster, { ...player }].sort(
+        (a, b) => b.ovr - a.ovr
+      );
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          freeAgents: nextFree,
+          clubRosters: {
+            ...season.clubRosters,
+            [team.id]: nextUserRoster,
+          },
+          transfers: [
+            {
+              id: `tr-free-${Date.now()}`,
+              round: season.currentRound,
+              type: 'buy' as const,
+              playerName: `${player.name} (Livre)`,
+              position: player.position,
+              ovr: player.ovr,
+              otherClubName: 'Sem Clube',
+              fee: 0,
+            },
+            ...season.transfers,
+          ],
+        },
+        lineup: syncedLineup,
+      });
+      Alert.alert(
+        'Reforço sem custos!',
+        `${player.name} assinou com o ${team.name} e já está disponível na aba Táticas.`
+      );
+    },
+    [onCareerUpdated, season, syncedLineup, team.id, team.name, userRoster]
+  );
+
+  const handleStartScoutPlayer = useCallback(
+    (player: RosterPlayer, scoutId: string) => {
+      const scout = season.hiredScouts.find((s) => s.id === scoutId);
+      if (!scout) return;
+      const range = computeScoutedPotentialRange(player, scout.level);
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          scoutReports: {
+            ...season.scoutReports,
+            [player.id]: {
+              playerId: player.id,
+              scoutId: scout.id,
+              scoutName: scout.name,
+              scoutLevel: scout.level,
+              roundsLeft: scout.roundsToScout,
+              completed: false,
+              estPotMin: range.min,
+              estPotMax: range.max,
+              knownOvr: player.ovr,
+              knownValue: computePlayerMarketValue(player),
+            },
+          },
+        },
+      });
+    },
+    [onCareerUpdated, season]
+  );
+
+  const handleHireScout = useCallback(
+    (scout: Scout) => {
+      if (season.budget < scout.hireCost) return;
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          budget: Math.round((season.budget - scout.hireCost) * 10) / 10,
+          hiredScouts: [...season.hiredScouts, scout],
+          availableScouts: season.availableScouts.filter(
+            (s) => s.id !== scout.id
+          ),
+        },
+      });
+      Alert.alert(
+        'Olheiro contratado!',
+        `${scout.name} (${formatFacilityStars(scout.level)}★) agora integra sua equipe de scouting.`
+      );
+    },
+    [onCareerUpdated, season]
+  );
+
+  const handleCreateAssignment = useCallback(
+    (scoutId: string, criteria: ScoutAssignment['criteria']) => {
+      const scout = season.hiredScouts.find((s) => s.id === scoutId);
+      if (!scout) return;
+      const newAsg: ScoutAssignment = {
+        id: `asg-${Date.now()}`,
+        scoutId: scout.id,
+        scoutName: scout.name,
+        scoutLevel: scout.level,
+        criteria,
+        roundsLeft: scout.roundsToScout,
+        completed: false,
+        foundPlayers: [],
+      };
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          scoutAssignments: [newAsg, ...season.scoutAssignments].slice(0, 12),
+        },
+      });
+      Alert.alert(
+        'Missão enviada!',
+        `${scout.name} entregará o relatório em ${scout.roundsToScout} rodada(s).`
+      );
+    },
+    [onCareerUpdated, season]
+  );
+
+  const handleToggleTransferList = useCallback(
+    (playerId: string) => {
+      const exists = season.transferListedIds.includes(playerId);
+      const next = exists
+        ? season.transferListedIds.filter((id) => id !== playerId)
+        : [...season.transferListedIds, playerId];
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          transferListedIds: next,
+        },
+      });
+    },
+    [onCareerUpdated, season]
+  );
+
+  const handleRespondIncomingOffer = useCallback(
+    (offer: IncomingOffer, action: 'accept' | 'counter' | 'reject') => {
+      if (action === 'reject') {
+        onCareerUpdated({
+          ...careerRef.current,
+          season: {
+            ...season,
+            incomingOffers: season.incomingOffers.filter(
+              (o) => o.id !== offer.id
+            ),
+          },
+        });
+        return;
+      }
+
+      if (action === 'counter') {
+        const bumped = Math.round(offer.amount * 1.15 * 10) / 10;
+        if (Math.random() < 0.62) {
+          onCareerUpdated({
+            ...careerRef.current,
+            season: {
+              ...season,
+              incomingOffers: season.incomingOffers.map((o) =>
+                o.id === offer.id
+                  ? { ...o, amount: bumped, countered: true }
+                  : o
+              ),
+            },
+          });
+          Alert.alert(
+            'Contraproposta aceita!',
+            `${offer.fromClubName} topou subir para ${formatMoneyBRL(bumped)}! Clique em Aceitar para concluir a venda.`
+          );
+        } else {
+          onCareerUpdated({
+            ...careerRef.current,
+            season: {
+              ...season,
+              incomingOffers: season.incomingOffers.filter(
+                (o) => o.id !== offer.id
+              ),
+            },
+          });
+          Alert.alert(
+            'Negociação encerrada',
+            `${offer.fromClubName} desistiu após a contraproposta de ${formatMoneyBRL(bumped)}.`
+          );
+        }
+        return;
+      }
+
+      // action === 'accept'
+      const playerObj = userRoster.find((p) => p.id === offer.playerId);
+      if (!playerObj) return;
+      const upfront =
+        Math.round((offer.amount / offer.installments) * 10) / 10;
+      const nextUserRoster = userRoster.filter((p) => p.id !== offer.playerId);
+      const buyerRoster = [
+        ...(season.clubRosters[offer.fromClubId] ?? []),
+        playerObj,
+      ].sort((a, b) => b.ovr - a.ovr);
+
+      const nextInstallments = [...season.installments];
+      if (offer.installments > 1) {
+        nextInstallments.push({
+          id: `inst-rec-${offer.playerId}-${Date.now()}`,
+          type: 'receive',
+          playerName: offer.playerName,
+          otherClubName: offer.fromClubName,
+          amountPerInstallment: upfront,
+          remainingCount: offer.installments - 1,
+          nextDueRound: season.currentRound + 6,
+        });
+      }
+
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          budget: Math.round((season.budget + upfront) * 10) / 10,
+          clubRosters: {
+            ...season.clubRosters,
+            [team.id]: nextUserRoster,
+            [offer.fromClubId]: buyerRoster,
+          },
+          incomingOffers: season.incomingOffers.filter(
+            (o) => o.id !== offer.id
+          ),
+          transferListedIds: season.transferListedIds.filter(
+            (id) => id !== offer.playerId
+          ),
+          installments: nextInstallments,
+          transfers: [
+            {
+              id: `tr-sell-${Date.now()}`,
+              round: season.currentRound,
+              type: 'sell' as const,
+              playerName: offer.playerName,
+              position: offer.playerPos,
+              ovr: offer.playerOvr,
+              otherClubName: offer.fromClubName,
+              fee: offer.amount,
+            },
+            ...season.transfers,
+          ],
+        },
+        lineup: syncedLineup,
+      });
+      Alert.alert(
+        'Venda concluída!',
+        `${offer.playerName} foi vendido para o ${offer.fromClubName} por ${formatMoneyBRL(offer.amount)}.`
+      );
+    },
+    [onCareerUpdated, season, syncedLineup, team.id, userRoster]
+  );
+
+  const handleExerciseLoanOption = useCallback(
+    (loan: LoanRecord) => {
+      const fee = loan.buyOptionFee ?? 0;
+      if (fee > season.budget) {
+        Alert.alert(
+          'Caixa insuficiente',
+          `Você precisa de ${formatMoneyBRL(fee)} para exercer a opção de compra.`
+        );
+        return;
+      }
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          budget: Math.round((season.budget - fee) * 10) / 10,
+          activeLoans: season.activeLoans.filter((l) => l.id !== loan.id),
+          transfers: [
+            {
+              id: `tr-loanbuy-${Date.now()}`,
+              round: season.currentRound,
+              type: 'buy' as const,
+              playerName: `${loan.playerName} (Def.)`,
+              position:
+                userRoster.find((p) => p.id === loan.playerId)?.position ??
+                'MEI',
+              ovr:
+                userRoster.find((p) => p.id === loan.playerId)?.ovr ?? 78,
+              otherClubName: loan.fromClubName,
+              fee,
+            },
+            ...season.transfers,
+          ],
+        },
+      });
+      Alert.alert(
+        'Compra definitiva!',
+        `${loan.playerName} agora pertence em definitivo ao ${team.name}!`
+      );
+    },
+    [onCareerUpdated, season, team.name, userRoster]
+  );
+
+  const handleSellPlayer = useCallback(
+    (player: RosterPlayer, fee: number) => {
+      const nextUserRoster = userRoster.filter((p) => p.id !== player.id);
+
+      // Se o jogador vendido estava entre titulares ou banco, substitui por outro do elenco
+      const usedIds = new Set([
+        ...teamLineup.starters.map((p) => p.id),
+        ...teamLineup.bench.map((p) => p.id),
+      ]);
+      usedIds.delete(player.id);
+      const replacementRaw = nextUserRoster.find((p) => !usedIds.has(p.id));
+      const replacement: Player | null = replacementRaw
+        ? {
+            id: replacementRaw.id,
+            number: 25,
+            name: replacementRaw.name,
+            position: replacementRaw.position,
+            positions: replacementRaw.positions,
+            ovr: replacementRaw.ovr,
+            isGoalkeeper: replacementRaw.isGoalkeeper,
+            stats: replacementRaw.stats,
+          }
+        : null;
+
+      let nextStarters = teamLineup.starters;
+      let nextBench = teamLineup.bench.filter((p) => p.id !== player.id);
+
+      const starterIdx = nextStarters.findIndex((p) => p.id === player.id);
+      if (starterIdx >= 0) {
+        const promoted = nextBench[0] ?? replacement;
+        if (promoted) {
+          nextStarters = nextStarters.map((p, i) =>
+            i === starterIdx ? promoted : p
+          );
+          nextBench = nextBench.filter((p) => p.id !== promoted.id);
+        }
+      }
+      if (replacement && !nextStarters.some((p) => p.id === replacement.id) && !nextBench.some((p) => p.id === replacement.id)) {
+        nextBench = [...nextBench, replacement].slice(0, 7);
+      }
+
+      const nextLineup: TeamLineupConfig = {
+        ...teamLineup,
+        starters: nextStarters,
+        bench: nextBench,
+      };
+      setTeamLineup(nextLineup);
+
+      const nextSeason = {
+        ...season,
+        budget: Math.round((season.budget + fee) * 10) / 10,
+        clubRosters: {
+          ...season.clubRosters,
+          [team.id]: nextUserRoster,
+        },
+        transfers: [
+          {
+            id: `tr-sell-${Date.now()}`,
+            round: season.currentRound,
+            type: 'sell' as const,
+            playerName: player.name,
+            position: player.position,
+            ovr: player.ovr,
+            otherClubName: 'Exterior / Série A',
+            fee,
+          },
+          ...season.transfers,
+        ],
+      };
+
+      onCareerUpdated({
+        ...careerRef.current,
+        season: nextSeason,
+        lineup: nextLineup,
+      });
+    },
+    [onCareerUpdated, season, team.id, teamLineup, userRoster]
+  );
+
+  const handleChangeTrainingFocus = useCallback(
+    (focus: TrainingFocus) => {
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          trainingFocus: focus,
+        },
+      });
+    },
+    [onCareerUpdated, season]
+  );
+
+  const handleChangeTrainingIntensity = useCallback(
+    (intensity: TrainingIntensity) => {
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          trainingIntensity: intensity,
+        },
+      });
+    },
+    [onCareerUpdated, season]
+  );
+
+  const userFacilities = season.clubFacilities[team.id] ?? {
+    trainingCenter: 2,
+    youthAcademy: 2,
+  };
+
+  const handleUpgradeFacility = useCallback(
+    (kind: 'trainingCenter' | 'youthAcademy') => {
+      const curLvl = userFacilities[kind];
+      const cost = FACILITY_UPGRADE_COSTS[curLvl];
+      if (typeof cost !== 'number' || season.budget < cost || curLvl >= 10) {
+        return;
+      }
+      const nextLvl = curLvl + 1;
+      const label =
+        kind === 'trainingCenter'
+          ? 'Centro de Treinamento'
+          : 'Academia de Base';
+
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          budget: Math.round((season.budget - cost) * 10) / 10,
+          clubFacilities: {
+            ...season.clubFacilities,
+            [team.id]: {
+              ...userFacilities,
+              [kind]: nextLvl,
+            },
+          },
+          newsFeed: [
+            {
+              id: `news-fac-${kind}-${Date.now()}`,
+              round: season.currentRound,
+              category: 'board' as const,
+              title: `${label} expandido para ${formatFacilityStars(nextLvl)}★!`,
+              body: `O clube investiu ${formatMoneyBRL(cost)} na modernização das instalações.`,
+            },
+            ...season.newsFeed,
+          ].slice(0, 30),
+        },
+      });
+      Alert.alert(
+        'Obra concluída!',
+        `${label} agora está em ${formatFacilityStars(nextLvl)} estrelas (Nv ${nextLvl}/10).`
+      );
+    },
+    [onCareerUpdated, season, team.id, userFacilities]
+  );
+
+  const handlePromoteYouth = useCallback(
+    (player: RosterPlayer) => {
+      const nextUserRoster = [...userRoster, { ...player }].sort(
+        (a, b) => b.ovr - a.ovr
+      );
+      const nextYouth = season.youthAcademy.filter((y) => y.id !== player.id);
+      onCareerUpdated({
+        ...careerRef.current,
+        season: {
+          ...season,
+          youthAcademy: nextYouth,
+          clubRosters: {
+            ...season.clubRosters,
+            [team.id]: nextUserRoster,
+          },
+        },
+      });
+      Alert.alert(
+        'Promovido da Base!',
+        `${player.name} (${player.position}, ${player.age} anos) agora faz parte do elenco profissional e pode ser relacionado na aba Tática.`
+      );
+    },
+    [onCareerUpdated, season, team.id, userRoster]
+  );
+
+  const handleSimulateUntil = useCallback((item: CalendarScheduleItem) => {
+    setSimTarget(item);
+  }, []);
+
+  const handleCalendarSimStep = useCallback(
+    (nextSeason: SeasonState) => {
+      onCareerUpdated({
+        ...careerRef.current,
+        season: nextSeason,
+        lineup: syncedLineup,
+      });
+    },
+    [onCareerUpdated, syncedLineup]
+  );
+
+  const hasLineupAlert = useMemo(() => {
+    const blocked = new Set([
+      ...season.userSuspendedIds,
+      ...Object.keys(season.userInjuries),
+    ]);
+    return teamLineup.starters.some((p) => blocked.has(p.id));
+  }, [season.userSuspendedIds, season.userInjuries, teamLineup.starters]);
+
+  const dmCount = Object.keys(season.userInjuries).length;
 
   const isCompact = width < 720;
 
   const handleSelectTab = (tab: SidebarTab) => {
-    if (tab === 'central' || tab === 'tatica') {
-      setActiveTab(tab);
-      return;
-    }
-    Alert.alert(
-      'Partida',
-      'A tela de simulação da partida será o próximo passo!'
-    );
+    if (tab === 'partida' && season.isFinished && !season.pendingCupStage) return;
+    setActiveTab(tab);
   };
 
   return (
@@ -70,7 +866,8 @@ export function CareerHomeScreen({
       />
 
       <View style={styles.layout}>
-          {/* Barra lateral esquerda encostada 100% nas bordas */}
+          {/* Barra lateral esquerda (oculta durante a partida para liberar 100% da tela) */}
+          {activeTab !== 'partida' && (
           <View
             style={[
               styles.sidebar,
@@ -83,67 +880,91 @@ export function CareerHomeScreen({
               },
             ]}
           >
-            <View>
+            <View style={{ flex: 1, minHeight: 0 }}>
               <Text style={styles.brand}>FootSIM</Text>
               <View style={styles.sidebarDivider} />
 
-              <Pressable
-                onPress={onBackToMenu}
-                style={({ pressed }) => [
-                  styles.navItem,
-                  pressed && styles.navItemPressed,
-                ]}
-              >
-                <Text style={styles.navText}>Menu</Text>
-              </Pressable>
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {(
+                  [
+                    { id: 'central', label: 'Central' },
+                    { id: 'tatica', label: 'Táticas' },
+                    { id: 'elenco', label: 'Elenco' },
+                    { id: 'calendario', label: 'Calendário' },
+                    { id: 'treino', label: 'Treino' },
+                    { id: 'base', label: 'Base' },
+                    { id: 'tabela', label: 'Tabela' },
+                    { id: 'diretoria', label: 'Diretoria' },
+                    { id: 'trofeus', label: 'Troféus' },
+                    { id: 'mercado', label: 'Mercado' },
+                  ] as { id: SidebarTab; label: string }[]
+                ).map((item) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => handleSelectTab(item.id)}
+                    style={({ pressed }) => [
+                      styles.navItem,
+                      activeTab === item.id && styles.navItemActive,
+                      pressed && styles.navItemPressed,
+                    ]}
+                  >
+                    {activeTab === item.id && (
+                      <View style={styles.navActiveBar} />
+                    )}
+                    <Text
+                      style={[
+                        styles.navText,
+                        activeTab === item.id && styles.navTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.label}
+                    </Text>
+                    {item.id === 'tatica' && hasLineupAlert && (
+                      <View style={[styles.navDot, { backgroundColor: '#F87171' }]} />
+                    )}
+                    {item.id === 'elenco' && dmCount > 0 && (
+                      <View style={styles.navCountBadge}>
+                        <Text style={styles.navCountTxt}>{dmCount}</Text>
+                      </View>
+                    )}
+                    {item.id === 'base' && season.youthAcademy.length > 0 && (
+                      <View style={[styles.navDot, { backgroundColor: '#FACC15' }]} />
+                    )}
+                    {item.id === 'tabela' && Boolean(season.pendingCupStage) && (
+                      <View style={[styles.navDot, { backgroundColor: '#FACC15' }]} />
+                    )}
+                    {item.id === 'mercado' && season.incomingOffers.length > 0 && (
+                      <View style={styles.navCountBadge}>
+                        <Text style={styles.navCountTxt}>
+                          {season.incomingOffers.length}
+                        </Text>
+                      </View>
+                    )}
+                  </Pressable>
+                ))}
 
-              <Pressable
-                onPress={() => handleSelectTab('central')}
-                style={({ pressed }) => [
-                  styles.navItem,
-                  activeTab === 'central' && styles.navItemActive,
-                  pressed && styles.navItemPressed,
-                ]}
-              >
-                {activeTab === 'central' && <View style={styles.navActiveBar} />}
-                <Text
-                  style={[
-                    styles.navText,
-                    activeTab === 'central' && styles.navTextActive,
+                <View style={[styles.sidebarDivider, { marginTop: 8, marginBottom: 8 }]} />
+
+                <Pressable
+                  onPress={() =>
+                    Alert.alert(
+                      'Sair da carreira',
+                      'Seu progresso é salvo automaticamente. Voltar ao menu principal?',
+                      [
+                        { text: 'Cancelar', style: 'cancel' },
+                        { text: 'Sair', onPress: onBackToMenu },
+                      ]
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.navItem,
+                    pressed && styles.navItemPressed,
                   ]}
                 >
-                  Central
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectTab('tatica')}
-                style={({ pressed }) => [
-                  styles.navItem,
-                  activeTab === 'tatica' && styles.navItemActive,
-                  pressed && styles.navItemPressed,
-                ]}
-              >
-                {activeTab === 'tatica' && <View style={styles.navActiveBar} />}
-                <Text
-                  style={[
-                    styles.navText,
-                    activeTab === 'tatica' && styles.navTextActive,
-                  ]}
-                >
-                  Tática
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSelectTab('partida')}
-                style={({ pressed }) => [
-                  styles.navItem,
-                  pressed && styles.navItemPressed,
-                ]}
-              >
-                <Text style={styles.navText}>Partida</Text>
-              </Pressable>
+                  <Text style={[styles.navText, { color: '#F87171' }]}>Sair</Text>
+                </Pressable>
+              </ScrollView>
             </View>
 
             <View>
@@ -154,6 +975,7 @@ export function CareerHomeScreen({
               <Text style={styles.sidebarYear}>{save.seasonYear}</Text>
             </View>
           </View>
+          )}
 
           {/* Conteúdo principal */}
           {activeTab === 'tatica' ? (
@@ -169,7 +991,220 @@ export function CareerHomeScreen({
                 },
               ]}
             >
-              <TacticsView team={team} />
+              <TacticsView
+                team={team}
+                opponentTeam={opponentTeam}
+                initialLineup={syncedLineup}
+                fullRoster={userRoster}
+                suspendedIds={season.userSuspendedIds}
+                injuredIds={Object.keys(season.userInjuries)}
+                playerCondition={season.playerCondition}
+                onOpenScout={() => setScoutModalOpen(true)}
+                onLineupChange={handleLineupChange}
+                onConfirmTeam={handleConfirmTactics}
+              />
+            </View>
+          ) : activeTab === 'elenco' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <SquadView
+                team={team}
+                roster={userRoster}
+                budget={season.budget}
+                playerStats={season.playerStats}
+                playerCondition={season.playerCondition}
+                yellowCards={season.userYellowCards}
+                suspendedIds={season.userSuspendedIds}
+                injuries={season.userInjuries}
+                transferListedIds={season.transferListedIds}
+                onToggleTransferList={handleToggleTransferList}
+                onSellPlayer={handleSellPlayer}
+              />
+            </View>
+          ) : activeTab === 'mercado' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <MarketView
+                userTeam={team}
+                season={season}
+                onDealClosed={handleDealClosed}
+                onSignFreeAgent={handleSignFreeAgent}
+                onStartScoutPlayer={handleStartScoutPlayer}
+                onHireScout={handleHireScout}
+                onCreateAssignment={handleCreateAssignment}
+                onRespondIncomingOffer={handleRespondIncomingOffer}
+                onExerciseLoanOption={handleExerciseLoanOption}
+              />
+            </View>
+          ) : activeTab === 'tabela' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <LeagueView
+                season={season}
+                userTeamId={team.id}
+                onGoToCupMatch={() => handleSelectTab('partida')}
+              />
+            </View>
+          ) : activeTab === 'calendario' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <CalendarView
+                team={team}
+                season={season}
+                onGoToMatch={() => handleSelectTab('partida')}
+                onSimulateUntil={handleSimulateUntil}
+              />
+            </View>
+          ) : activeTab === 'treino' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <TrainingView
+                roster={userRoster}
+                trainingCenterLevel={userFacilities.trainingCenter}
+                budget={season.budget}
+                playerCondition={season.playerCondition}
+                injuries={season.userInjuries}
+                nextRestDays={season.nextRestDays}
+                trainingFocus={season.trainingFocus}
+                trainingIntensity={season.trainingIntensity}
+                trainingLogs={season.trainingLogs}
+                onChangeTrainingFocus={handleChangeTrainingFocus}
+                onChangeTrainingIntensity={handleChangeTrainingIntensity}
+                onUpgradeTrainingCenter={() =>
+                  handleUpgradeFacility('trainingCenter')
+                }
+              />
+            </View>
+          ) : activeTab === 'base' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <YouthAcademyView
+                team={team}
+                year={season.year}
+                academyLevel={userFacilities.youthAcademy}
+                budget={season.budget}
+                youthAcademy={season.youthAcademy}
+                onPromoteYouth={handlePromoteYouth}
+                onUpgradeAcademy={() => handleUpgradeFacility('youthAcademy')}
+              />
+            </View>
+          ) : activeTab === 'diretoria' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <BoardView team={team} season={season} />
+            </View>
+          ) : activeTab === 'trofeus' ? (
+            <View
+              style={[
+                styles.main,
+                styles.mainContent,
+                isCompact && styles.mainContentCompact,
+                {
+                  paddingRight: Math.max(insets.right, isCompact ? 16 : 24),
+                  paddingTop: Math.max(insets.top, 14),
+                  paddingBottom: Math.max(insets.bottom, 14),
+                },
+              ]}
+            >
+              <TrophyRoomView team={team} season={season} />
+            </View>
+          ) : activeTab === 'partida' ? (
+            <View
+              style={[
+                styles.main,
+                {
+                  paddingLeft: Math.max(insets.left, 12),
+                  paddingRight: Math.max(insets.right, 12),
+                  paddingTop: Math.max(insets.top, 10),
+                  paddingBottom: Math.max(insets.bottom, 10),
+                },
+              ]}
+            >
+              <MatchView
+                homeTeam={isUserHome ? team : opponentTeam}
+                awayTeam={isUserHome ? opponentTeam : team}
+                userSide={isUserHome ? 'home' : 'away'}
+                stadium={matchStadium}
+                round={season.currentRound}
+                homeLineup={syncedLineup}
+                opponentRoster={season.clubRosters[opponentTeam.id]}
+                initialStamina={season.playerCondition}
+                homeMorale={season.teamMorale}
+                isKnockout={isCupMatchNext}
+                knockoutStageLabel={season.pendingCupStage ?? undefined}
+                onExitMatch={() => setActiveTab('central')}
+                onMatchFinished={handleMatchFinished}
+              />
             </View>
           ) : (
             <ScrollView
@@ -195,38 +1230,114 @@ export function CareerHomeScreen({
                   {team.name}
                 </Text>
               </View>
-              <Text style={styles.dateLabel}>{dashboard.currentDateLabel}</Text>
+              <View style={styles.headerRightRow}>
+                <Pressable
+                  onPress={() => setNewsModalOpen(true)}
+                  style={({ pressed }) => [
+                    styles.newsBtn,
+                    pressed && styles.navItemPressed,
+                  ]}
+                >
+                  <NewsIcon size={14} color="#5CE1B8" />
+                  <Text style={styles.newsBtnTxt}>
+                    Notícias ({season.newsFeed.length})
+                  </Text>
+                </Pressable>
+                <Text style={styles.dateLabel}>
+                  {getRoundDateLabel(season.currentRound, season.year)}
+                </Text>
+              </View>
             </View>
 
-            {/* Linha superior: Próximo Jogo + Classificação alinhados */}
+            {/* Linha superior: Próximo Jogo + Classificação real dos 20 clubes */}
             <View style={styles.topRow}>
               <View style={styles.leftColumn}>
                 <View style={styles.nextMatchCard}>
-                  <Text style={styles.cardKicker}>
-                    PRÓXIMO JOGO   /   RODADA {dashboard.round}
-                  </Text>
+                  {season.isFinished ? (
+                    <>
+                      <View>
+                        <Text style={styles.cardKicker}>
+                          TEMPORADA {season.year} ENCERRADA
+                        </Text>
+                        <Text style={styles.matchHomeTeam} numberOfLines={1}>
+                          Campeão: {season.standings[0]?.clubName}
+                        </Text>
+                        <Text style={styles.matchMeta}>
+                          Sua posição final:{' '}
+                          {season.standings.findIndex((s) => s.clubId === team.id) + 1}º
+                          lugar ({season.standings.find((s) => s.clubId === team.id)?.points ?? 0} pts)
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={handleStartNextSeason}
+                        style={({ pressed }) => [
+                          styles.ctaButton,
+                          pressed && styles.ctaButtonPressed,
+                        ]}
+                      >
+                        <Text style={styles.ctaButtonText}>
+                          Iniciar Temporada {season.year + 1}
+                        </Text>
+                        <Text style={styles.ctaButtonArrow}>→</Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <>
+                      <View>
+                        <View style={styles.kickerRow}>
+                          {isCupMatchNext && (
+                            <TrophyIcon size={12} color="#FACC15" />
+                          )}
+                          <Text style={styles.cardKicker}>
+                            {isCupMatchNext
+                              ? `COPA DO BRASIL   /   ${season.pendingCupStage?.toUpperCase()} (MATA-MATA)`
+                              : `PRÓXIMO JOGO   /   RODADA ${season.currentRound} DE 38`}
+                          </Text>
+                        </View>
 
-                  <Text style={styles.matchHomeTeam} numberOfLines={1}>
-                    {team.name}
-                  </Text>
-                  <Text style={styles.matchAwayTeam} numberOfLines={1}>
-                    × {dashboard.nextMatch.opponent}
-                  </Text>
+                        <Text style={styles.matchHomeTeam} numberOfLines={1}>
+                          {team.name}
+                        </Text>
+                        <Text style={styles.matchAwayTeam} numberOfLines={1}>
+                          × {opponentTeam.name}
+                        </Text>
 
-                  <Text style={styles.matchMeta}>
-                    {dashboard.nextMatch.dateTimeLabel} · {dashboard.nextMatch.stadium}
-                  </Text>
+                        <Text style={styles.matchMeta}>
+                          {isUserHome ? 'Casa' : 'Fora'} · {matchStadium} ·{' '}
+                          {season.nextRestDays}d de descanso
+                        </Text>
 
-                  <Pressable
-                    onPress={() => handleSelectTab('tatica')}
-                    style={({ pressed }) => [
-                      styles.ctaButton,
-                      pressed && styles.ctaButtonPressed,
-                    ]}
-                  >
-                    <Text style={styles.ctaButtonText}>Preparar equipe</Text>
-                    <Text style={styles.ctaButtonArrow}>→</Text>
-                  </Pressable>
+                        {season.userSuspendedIds.length > 0 && (
+                          <View style={styles.hintRow}>
+                            <CardIcon size={12} color="#F87171" />
+                            <Text style={styles.suspendedHint}>
+                              {season.userSuspendedIds.length} jogador(es) suspenso(s) nesta rodada
+                            </Text>
+                          </View>
+                        )}
+
+                        {dmCount > 0 && (
+                          <View style={styles.hintRow}>
+                            <MedicalIcon size={12} color="#FB923C" />
+                            <Text style={styles.dmHint}>
+                              {dmCount} jogador(es) no DM
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+
+                      <Pressable
+                        onPress={() => handleSelectTab('tatica')}
+                        style={({ pressed }) => [
+                          styles.ctaButton,
+                          pressed && styles.ctaButtonPressed,
+                        ]}
+                      >
+                        <Text style={styles.ctaButtonText}>Preparar equipe</Text>
+                        <Text style={styles.ctaButtonArrow}>→</Text>
+                      </Pressable>
+                    </>
+                  )}
                 </View>
               </View>
 
@@ -234,7 +1345,7 @@ export function CareerHomeScreen({
                 <View style={styles.standingsSection}>
                   <View style={styles.sectionHeader}>
                     <Text style={styles.sectionTitle}>Classificação</Text>
-                    <Text style={styles.seriesBadge}>SÉRIE A</Text>
+                    <Text style={styles.seriesBadge}>SÉRIE A · {season.year}</Text>
                   </View>
 
                   <View style={styles.tableHeader}>
@@ -245,90 +1356,114 @@ export function CareerHomeScreen({
                     <Text style={[styles.th, styles.colPts]}>PTS</Text>
                   </View>
 
-                  {dashboard.standings.map((row) => {
-                    const isUserClub = row.clubId === team.id;
-                    return (
-                      <View
-                        key={row.position}
-                        style={[
-                          styles.tableRow,
-                          isUserClub && styles.tableRowHighlight,
-                        ]}
-                      >
-                        {isUserClub && <View style={styles.rowHighlightBar} />}
-                        <Text
+                  <ScrollView
+                    style={styles.standingsScroll}
+                    nestedScrollEnabled
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {season.standings.map((row, idx) => {
+                      const pos = idx + 1;
+                      const isUserClub = row.clubId === team.id;
+                      const isG4 = pos <= 4;
+                      const isZ4 = pos >= 17;
+                      return (
+                        <View
+                          key={row.clubId}
                           style={[
-                            styles.tdMuted,
-                            styles.colPos,
-                            isUserClub && styles.tdHighlight,
+                            styles.tableRow,
+                            isUserClub && styles.tableRowHighlight,
                           ]}
                         >
-                          {row.position}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.tdClub,
-                            styles.colClub,
-                            isUserClub && styles.tdClubHighlight,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {row.clubName}
-                        </Text>
-                        <Text style={[styles.tdMuted, styles.colNum]}>
-                          {row.played}
-                        </Text>
-                        <Text style={[styles.tdMuted, styles.colNum]}>
-                          {row.goalDiff > 0 ? `+${row.goalDiff}` : row.goalDiff}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.tdPts,
-                            styles.colPts,
-                            isUserClub && styles.tdPtsHighlight,
-                          ]}
-                        >
-                          {row.points}
-                        </Text>
-                      </View>
-                    );
-                  })}
+                          {isUserClub && <View style={styles.rowHighlightBar} />}
+                          <Text
+                            style={[
+                              styles.tdMuted,
+                              styles.colPos,
+                              isG4 && styles.posG4,
+                              isZ4 && styles.posZ4,
+                              isUserClub && styles.tdHighlight,
+                            ]}
+                          >
+                            {pos}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.tdClub,
+                              styles.colClub,
+                              isUserClub && styles.tdClubHighlight,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {row.clubName}
+                          </Text>
+                          <Text style={[styles.tdMuted, styles.colNum]}>
+                            {row.played}
+                          </Text>
+                          <Text style={[styles.tdMuted, styles.colNum]}>
+                            {row.gd > 0 ? `+${row.gd}` : row.gd}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.tdPts,
+                              styles.colPts,
+                              isUserClub && styles.tdPtsHighlight,
+                            ]}
+                          >
+                            {row.points}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </ScrollView>
                 </View>
               </View>
             </View>
 
             <View style={styles.sectionDivider} />
 
-            {/* Linha inferior: Próximos jogos + Forma recente perfeitamente alinhados */}
+            {/* Linha inferior: Próximos jogos + Forma recente + Artilharia */}
             <View style={styles.bottomRow}>
               <View style={styles.leftColumn}>
                 <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>Próximos jogos</Text>
-                  <Pressable
-                    onPress={() =>
-                      Alert.alert('Calendário', 'Calendário completo em breve.')
-                    }
-                  >
-                    <Text style={styles.sectionArrow}>→</Text>
-                  </Pressable>
+                  <Text style={styles.sectionTitle}>Calendário</Text>
+                  <Text style={styles.formSummaryText}>
+                    Liga & Copa
+                  </Text>
                 </View>
 
-                {dashboard.upcomingMatches.map((match, idx) => (
-                  <View
-                    key={match.id}
-                    style={[
-                      styles.upcomingRow,
-                      idx > 0 && styles.upcomingRowBorder,
-                    ]}
-                  >
-                    <Text style={styles.upcomingDate}>{match.dateLabel}</Text>
-                    <Text style={styles.upcomingOpponent} numberOfLines={1}>
-                      {match.opponent}
-                    </Text>
-                    <Text style={styles.upcomingVenue}>{match.venue}</Text>
-                    <Text style={styles.upcomingTime}>{match.time}</Text>
-                  </View>
-                ))}
+                {upcomingSchedule.length === 0 ? (
+                  <Text style={styles.emptySmall}>Última rodada da temporada.</Text>
+                ) : (
+                  upcomingSchedule.map((item, idx) => (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.upcomingRow,
+                        idx > 0 && styles.upcomingRowBorder,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.upcomingDate,
+                          item.competition === 'Copa do Brasil' && {
+                            color: '#FACC15',
+                          },
+                        ]}
+                      >
+                        {item.competition === 'Copa do Brasil'
+                          ? 'COPA'
+                          : item.dateLabel}
+                      </Text>
+                      <Text style={styles.upcomingOpponent} numberOfLines={1}>
+                        {item.opponentName}
+                      </Text>
+                      <Text style={styles.upcomingVenue}>{item.venue}</Text>
+                      <Text style={styles.upcomingTime}>
+                        {item.label} · {item.restDays}d
+                      </Text>
+                    </View>
+                  ))
+                )}
               </View>
 
               <View style={styles.rightColumn}>
@@ -339,38 +1474,83 @@ export function CareerHomeScreen({
                   </Text>
                 </View>
 
-                <View style={styles.formRow}>
-                  {dashboard.recentForm.map((item) => {
-                    const badgeStyle =
-                      item.result === 'V'
-                        ? styles.formBadgeWin
-                        : item.result === 'D'
-                        ? styles.formBadgeLoss
-                        : styles.formBadgeDraw;
-                    const letterStyle =
-                      item.result === 'V'
-                        ? styles.formLetterWin
-                        : item.result === 'D'
-                        ? styles.formLetterLoss
-                        : styles.formLetterDraw;
+                {season.userRecentForm.length === 0 ? (
+                  <Text style={styles.emptySmall}>
+                    Jogue a 1ª rodada para registrar sua forma.
+                  </Text>
+                ) : (
+                  <View style={styles.formRow}>
+                    {season.userRecentForm.map((item) => {
+                      const badgeStyle =
+                        item.result === 'V'
+                          ? styles.formBadgeWin
+                          : item.result === 'D'
+                          ? styles.formBadgeLoss
+                          : styles.formBadgeDraw;
+                      const letterStyle =
+                        item.result === 'V'
+                          ? styles.formLetterWin
+                          : item.result === 'D'
+                          ? styles.formLetterLoss
+                          : styles.formLetterDraw;
 
-                    return (
-                      <View key={item.id} style={styles.formItem}>
-                        <View style={[styles.formBadge, badgeStyle]}>
-                          <Text style={[styles.formLetter, letterStyle]}>
-                            {item.result}
-                          </Text>
+                      return (
+                        <View key={item.id} style={styles.formItem}>
+                          <View style={[styles.formBadge, badgeStyle]}>
+                            <Text style={[styles.formLetter, letterStyle]}>
+                              {item.result}
+                            </Text>
+                          </View>
+                          <Text style={styles.formScore}>{item.score}</Text>
                         </View>
-                        <Text style={styles.formScore}>{item.score}</Text>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {topScorers.length > 0 && (
+                  <View style={styles.scorersSection}>
+                    <Text style={styles.scorersHeader}>Artilharia</Text>
+                    {topScorers.map((p, i) => (
+                      <View key={p.playerId} style={styles.scorerRow}>
+                        <Text style={styles.scorerPos}>{i + 1}.</Text>
+                        <Text style={styles.scorerName} numberOfLines={1}>
+                          {p.playerName} ({p.clubShort})
+                        </Text>
+                        <Text style={styles.scorerGoals}>{p.goals} G</Text>
                       </View>
-                    );
-                  })}
-                </View>
+                    ))}
+                  </View>
+                )}
               </View>
             </View>
             </ScrollView>
           )}
         </View>
+
+      <NewsModal
+        visible={newsModalOpen}
+        news={season.newsFeed}
+        onClose={() => setNewsModalOpen(false)}
+      />
+
+      <OpponentScoutModal
+        visible={scoutModalOpen}
+        userTeam={team}
+        opponentTeam={opponentTeam}
+        userStarters={syncedLineup.starters}
+        season={season}
+        onClose={() => setScoutModalOpen(false)}
+      />
+
+      <CalendarSimModal
+        visible={Boolean(simTarget)}
+        target={simTarget}
+        season={season}
+        userLineup={syncedLineup}
+        onSeasonStep={handleCalendarSimStep}
+        onClose={() => setSimTarget(null)}
+      />
     </View>
   );
 }
@@ -537,6 +1717,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   nextMatchCard: {
+    flex: 1,
+    justifyContent: 'space-between',
     backgroundColor: COLORS.card,
     borderRadius: 12,
     padding: 16,
@@ -647,7 +1829,9 @@ const styles = StyleSheet.create({
     width: 44,
     textAlign: 'right',
   },
-  standingsSection: {},
+  standingsSection: {
+    flex: 1,
+  },
   seriesBadge: {
     color: COLORS.mint,
     fontFamily: 'Outfit_600SemiBold',
@@ -657,6 +1841,7 @@ const styles = StyleSheet.create({
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 6,
     paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
@@ -784,5 +1969,122 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_500Medium',
     fontSize: 11,
     marginTop: 5,
+  },
+  standingsScroll: {
+    maxHeight: 162,
+  },
+  posG4: {
+    color: COLORS.mint,
+    fontFamily: 'Outfit_700Bold',
+  },
+  posZ4: {
+    color: '#F87171',
+    fontFamily: 'Outfit_700Bold',
+  },
+  suspendedHint: {
+    color: '#F87171',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  dmHint: {
+    color: '#FB923C',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11,
+    marginBottom: 6,
+  },
+  emptySmall: {
+    color: COLORS.textDim,
+    fontFamily: 'Outfit_400Regular',
+    fontSize: 12,
+    paddingVertical: 8,
+  },
+  scorersSection: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    gap: 4,
+  },
+  scorersHeader: {
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 11,
+    letterSpacing: 0.7,
+    marginBottom: 2,
+  },
+  scorerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  scorerPos: {
+    color: COLORS.textDim,
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11,
+    width: 16,
+  },
+  scorerName: {
+    flex: 1,
+    color: COLORS.text,
+    fontFamily: 'Outfit_500Medium',
+    fontSize: 12,
+  },
+  scorerGoals: {
+    color: COLORS.mint,
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 11.5,
+  },
+  navDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginLeft: 'auto',
+  },
+  navCountBadge: {
+    marginLeft: 'auto',
+    backgroundColor: 'rgba(251, 146, 60, 0.22)',
+    borderRadius: 99,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  navCountTxt: {
+    color: '#FB923C',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9.5,
+  },
+  headerRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  newsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(92, 225, 184, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(92, 225, 184, 0.35)',
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  newsBtnTxt: {
+    color: '#5CE1B8',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 10.5,
+  },
+  kickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 8,
+  },
+  hintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
   },
 });

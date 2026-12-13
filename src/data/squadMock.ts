@@ -15,6 +15,14 @@ export type TacticalStyle =
   | 'Contra-ataque'
   | 'Equilibrado';
 
+export interface PlayerStats {
+  fin: number;
+  pas: number;
+  dri: number;
+  fis: number;
+  def: number;
+}
+
 export interface Player {
   id: string;
   number: number;
@@ -23,6 +31,7 @@ export interface Player {
   positions?: string[];
   ovr: number;
   isGoalkeeper?: boolean;
+  stats?: PlayerStats;
 }
 
 export interface PitchSlot {
@@ -236,6 +245,7 @@ interface DbPlayer {
   positions: string[];
   isGoalkeeper: boolean;
   ovr: number;
+  stats?: PlayerStats;
 }
 
 interface DbClub {
@@ -311,6 +321,7 @@ export function getSquadForClub(clubId: string): {
         positions: picked.positions,
         ovr: picked.ovr,
         isGoalkeeper: picked.isGoalkeeper,
+        stats: picked.stats,
       });
     }
   });
@@ -332,6 +343,89 @@ export function getSquadForClub(clubId: string): {
     positions: p.positions,
     ovr: p.ovr,
     isGoalkeeper: p.isGoalkeeper,
+    stats: p.stats,
+  }));
+
+  return { starters, bench };
+}
+
+/**
+ * Monta o melhor 11 disponível + 7 reservas a partir do elenco dinâmico do clube
+ * (`season.clubRosters[clubId]`), levando em conta OVR, posição natural e condição física!
+ */
+export function buildBestSquadFromRoster(
+  roster: {
+    id: string;
+    name: string;
+    position: string;
+    positions: string[];
+    ovr: number;
+    isGoalkeeper: boolean;
+    stats: PlayerStats;
+  }[],
+  conditionMap?: Record<string, number>
+): { starters: Player[]; bench: Player[] } {
+  const effectiveScore = (p: { id: string; ovr: number }) => {
+    const cond = conditionMap?.[p.id] ?? 100;
+    return p.ovr + (cond - 80) * 0.28;
+  };
+
+  const pool = [...roster].sort((a, b) => effectiveScore(b) - effectiveScore(a));
+  const usedIds = new Set<string>();
+  const starters: Player[] = [];
+
+  DEFAULT_433_NEEDS.forEach((wantedPositions, slotIdx) => {
+    const isGkSlot = wantedPositions[0] === 'GOL';
+    let best: (typeof pool)[number] | undefined;
+    let bestVal = -9999;
+
+    for (const p of pool) {
+      if (usedIds.has(p.id)) continue;
+      let sc = effectiveScore(p);
+      if (p.position === wantedPositions[0]) sc += 14;
+      else if (wantedPositions.some((wp) => p.positions.includes(wp))) sc += 10;
+      if ((isGkSlot && !p.isGoalkeeper) || (!isGkSlot && p.isGoalkeeper)) {
+        sc -= 90;
+      }
+      if (sc > bestVal) {
+        bestVal = sc;
+        best = p;
+      }
+    }
+
+    if (best) {
+      usedIds.add(best.id);
+      starters.push({
+        id: best.id,
+        number: DEFAULT_SHIRT_NUMBERS[slotIdx] ?? slotIdx + 1,
+        name: shortenName(best.name),
+        position: best.position,
+        positions: best.positions,
+        ovr: best.ovr,
+        isGoalkeeper: best.isGoalkeeper,
+        stats: best.stats,
+      });
+    }
+  });
+
+  const remaining = pool.filter((p) => !usedIds.has(p.id));
+  const reserveGk = remaining.find((p) => p.isGoalkeeper);
+  const benchRaw: (typeof pool)[number][] = [];
+  if (reserveGk) benchRaw.push(reserveGk);
+  for (const p of remaining) {
+    if (benchRaw.length >= 7) break;
+    if (p.id !== reserveGk?.id) benchRaw.push(p);
+  }
+
+  const bench: Player[] = benchRaw.map((p, idx) => ({
+    id: p.id,
+    number: 12 + idx,
+    name: shortenName(p.name),
+    position: p.position,
+    positions: p.positions,
+    ovr: p.ovr,
+    isGoalkeeper: p.isGoalkeeper,
+    stats: p.stats,
   }));
 
   return { starters, bench };

@@ -1,0 +1,2749 @@
+import { FORMATION_SLOTS, Player, TacticalStyle } from '../data/squadMock';
+import { getPositionFit, PositionFitLevel } from './positionFit';
+import {
+  GoalType,
+  MatchEvent,
+  MatchInterruption,
+  MatchState,
+  MatchTeamInput,
+  PitchPoint,
+  TeamSide,
+} from '../types/match';
+
+export type PlayMode =
+  | 'kickoff'
+  | 'open_play'
+  | 'free_kick'
+  | 'penalty'
+  | 'corner'
+  | 'throw_in'
+  | 'offside'
+  | 'goal_celebration'
+  | 'half_time'
+  | 'full_time';
+
+export interface Agent2D {
+  id: string;
+  number: number;
+  name: string;
+  side: TeamSide;
+  position: string;
+  /** True quando o jogador está ocupando a função de goleiro em campo */
+  isGoalkeeper: boolean;
+  /** Posições naturais de origem do jogador */
+  naturalPositions: string[];
+  isNaturalGoalkeeper: boolean;
+  fitLevel: PositionFitLevel;
+  fitMultiplier: number;
+  baseOvr: number;
+  baseFin: number;
+  basePas: number;
+  baseDri: number;
+  baseFis: number;
+  baseDef: number;
+  ovr: number;
+  fin: number;
+  pas: number;
+  dri: number;
+  fis: number;
+  def: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  baseX: number;
+  baseY: number;
+  sentOff: boolean;
+  injured: boolean;
+  /** Energia/stamina atual (0..100) — cai ao longo dos 90 minutos */
+  stamina: number;
+  yellowCards: number;
+  decisionTimer: number;
+  /** Tempo sem poder tocar na bola (evita bate-rebate/ping-pong após passe ou desarme) */
+  touchCooldown: number;
+  /** Proteção breve após dominar/desarmar para evitar troca instantânea de posse */
+  protectTimer: number;
+  /** Breve desequilíbrio após perder uma dividida (fica mais lento por ~0.5s) */
+  stumbleTimer: number;
+  /** Último companheiro que tocou a bola para ele (evita tabelinha infinita sem sentido) */
+  receivedFromId: string | null;
+  runBiasX: number;
+  runBiasY: number;
+  runBiasTimer: number;
+}
+
+export interface Ball2D {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  curveY: number;
+  ownerId: string | null;
+  passTargetId: string | null;
+  lastTeam: TeamSide;
+  lastTouchId: string | null;
+  lastTouchTeam: TeamSide | null;
+  prevTouchId: string | null;
+  prevTouchTeam: TeamSide | null;
+  isShot: boolean;
+  isCross: boolean;
+  shotGoalType: GoalType;
+  shotCountedOnTarget: boolean;
+  /** Garante que o goleiro teste a defesa apenas 1 vez por chute (não em vários frames seguidos) */
+  shotSaveChecked: boolean;
+  /** IDs de companheiros em posição irregular no instante exato em que o passe/chute saiu */
+  offsidePlayerIds: string[];
+  /** Coordenada X da linha de impedimento no momento do passe */
+  offsideLineAtPass: number | null;
+}
+
+export interface TeamSubTracker {
+  used: number;
+  max: number;
+  windowsUsed: number;
+  maxWindows: number;
+  bench: Player[];
+  subbedOutIds: string[];
+  injuredIds: string[];
+}
+
+export type LiveMentality =
+  | 'Retranca'
+  | 'Equilibrado'
+  | 'Pressão Alta'
+  | 'Tudo ou Nada';
+
+export const LIVE_MENTALITIES: LiveMentality[] = [
+  'Retranca',
+  'Equilibrado',
+  'Pressão Alta',
+  'Tudo ou Nada',
+];
+
+export interface Sim2DWorld {
+  home: MatchTeamInput;
+  away: MatchTeamInput;
+  userSide: TeamSide;
+  homeMentality: LiveMentality;
+  agents: Agent2D[];
+  ball: Ball2D;
+  playMode: PlayMode;
+  setPieceSide: TeamSide;
+  setPieceSpot: PitchPoint;
+  setPieceTimer: number;
+  /** Linha de impedimento visível no campo 2D quando um impedimento é marcado */
+  offsideLineX: number | null;
+  /** Regras oficiais de substituição (5 trocas em 3 paradas + intervalo grátis) */
+  subs: {
+    home: TeamSubTracker;
+    away: TeamSubTracker;
+  };
+  /** Interrupção obrigatória para o usuário (expulsão ou lesão no seu time) */
+  pendingInterruption: MatchInterruption | null;
+  /** Watchdog anti-bate-rebate: monitora se a bola está presa numa zona pequena */
+  stuckAnchor: PitchPoint;
+  stuckTimer: number;
+  matchClockMin: number;
+  secondsPerMatchMin: number;
+  state: MatchState;
+  eventSeq: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function dist(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 0.0001) return dist(px, py, ax, ay);
+  const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+  return dist(px, py, ax + abx * t, ay + aby * t);
+}
+
+function getStat(p: Player, key: 'fin' | 'pas' | 'dri' | 'fis' | 'def'): number {
+  if (p.stats && typeof p.stats[key] === 'number') return p.stats[key];
+  const base = clamp((p.ovr - 50) * 0.45, 8, 19);
+  if (key === 'fin' && (p.position === 'ATA' || p.position === 'PE' || p.position === 'PD')) {
+    return base + 1.8;
+  }
+  if (key === 'pas' && (p.position === 'MEI' || p.position === 'MC' || p.position === 'VOL')) {
+    return base + 1.5;
+  }
+  if (key === 'def' && (p.position === 'ZAG' || p.position === 'VOL' || p.position === 'LE' || p.position === 'LD')) {
+    return base + 1.8;
+  }
+  return base;
+}
+
+function formatClock(minute: number, addedTime: number): string {
+  return addedTime > 0 ? `${minute}+${addedTime}'` : `${minute}'`;
+}
+
+function isDefenderRole(pos: string): boolean {
+  return pos === 'ZAG' || pos === 'LE' || pos === 'LD';
+}
+
+function isCenterBackRole(pos: string): boolean {
+  return pos === 'ZAG';
+}
+
+function isFullbackRole(pos: string): boolean {
+  return pos === 'LE' || pos === 'LD';
+}
+
+function isMidfielderRole(pos: string): boolean {
+  return pos === 'VOL' || pos === 'MC' || pos === 'MEI' || pos === 'ME' || pos === 'MD';
+}
+
+function isWingerRole(pos: string): boolean {
+  return pos === 'PE' || pos === 'PD' || pos === 'ME' || pos === 'MD';
+}
+
+function isForwardRole(pos: string): boolean {
+  return pos === 'ATA' || pos === 'PE' || pos === 'PD';
+}
+
+function applyPositionFitToAgent(agent: Agent2D): void {
+  const fit = getPositionFit(
+    agent.naturalPositions,
+    agent.position,
+    agent.isNaturalGoalkeeper
+  );
+  agent.fitLevel = fit.level;
+  agent.fitMultiplier = fit.multiplier;
+  agent.ovr = Math.round(agent.baseOvr * fit.multiplier);
+  agent.fin = agent.baseFin * fit.multiplier;
+  agent.pas = agent.basePas * fit.multiplier;
+  agent.dri = agent.baseDri * fit.multiplier;
+  agent.fis = agent.baseFis * fit.multiplier;
+  agent.def = agent.baseDef * fit.multiplier;
+}
+
+function createAgentsForSide(
+  input: MatchTeamInput,
+  side: TeamSide,
+  initialStamina?: Record<string, number>
+): Agent2D[] {
+  const slots = input.slots ?? FORMATION_SLOTS[input.formation];
+  return input.starters.map((p, idx) => {
+    const raw = slots[idx] ?? { x: 50, y: 50 };
+    const baseX = side === 'home' ? raw.x : 100 - raw.x;
+    const baseY = side === 'home' ? raw.y : 100 - raw.y;
+    const effectivePos = input.effectivePositions?.[idx] ?? p.position;
+    const isGkRole = effectivePos === 'GOL';
+    const naturalPositions =
+      p.positions && p.positions.length > 0 ? p.positions : [p.position];
+    const isNaturalGk = Boolean(p.isGoalkeeper || naturalPositions.includes('GOL'));
+    const startX = side === 'home' ? Math.min(baseX, 47) : Math.max(baseX, 53);
+
+    const baseFin = getStat(p, 'fin');
+    const basePas = getStat(p, 'pas');
+    const baseDri = getStat(p, 'dri');
+    const baseFis = getStat(p, 'fis');
+    const baseDef = getStat(p, 'def');
+    const startingStamina = clamp(initialStamina?.[p.id] ?? 100, 35, 100);
+
+    const agent: Agent2D = {
+      id: p.id,
+      number: p.number,
+      name: p.name,
+      side,
+      position: effectivePos,
+      isGoalkeeper: isGkRole,
+      naturalPositions,
+      isNaturalGoalkeeper: isNaturalGk,
+      fitLevel: 'natural',
+      fitMultiplier: 1.0,
+      baseOvr: p.ovr,
+      baseFin,
+      basePas,
+      baseDri,
+      baseFis,
+      baseDef,
+      ovr: p.ovr,
+      fin: baseFin,
+      pas: basePas,
+      dri: baseDri,
+      fis: baseFis,
+      def: baseDef,
+      x: startX,
+      y: baseY,
+      vx: 0,
+      vy: 0,
+      baseX,
+      baseY,
+      sentOff: false,
+      injured: false,
+      stamina: startingStamina,
+      yellowCards: 0,
+      decisionTimer: 0.3 + Math.random() * 0.3,
+      touchCooldown: 0,
+      protectTimer: 0,
+      stumbleTimer: 0,
+      receivedFromId: null,
+      runBiasX: (Math.random() - 0.5) * 6,
+      runBiasY: (Math.random() - 0.5) * 8,
+      runBiasTimer: 1.5 + Math.random() * 2.5,
+    };
+    applyPositionFitToAgent(agent);
+    return agent;
+  });
+}
+
+export function createSim2DWorld(
+  home: MatchTeamInput,
+  away: MatchTeamInput,
+  allInitialStamina?: Record<string, number>,
+  userMorale = 70,
+  userSide: TeamSide = 'home'
+): Sim2DWorld {
+  const homeAgents = createAgentsForSide(home, 'home', allInitialStamina);
+  const awayAgents = createAgentsForSide(away, 'away', allInitialStamina);
+
+  // Fator casa sutil e controlado (+1.5% no mandante)
+  for (const a of homeAgents) {
+    a.fin *= 1.015;
+    a.pas *= 1.015;
+    a.dri *= 1.015;
+    a.def *= 1.015;
+  }
+  // Moral do elenco influencia levemente o rendimento em campo (+4% moral alta, -5% moral baixa)
+  // Capitão escalado entre os titulares adiciona +1% de compostura coletiva
+  const userInput = userSide === 'home' ? home : away;
+  const captainBonus =
+    userInput.setPieceTakers?.captainId &&
+    userInput.starters.some(
+      (p) => p.id === userInput.setPieceTakers?.captainId
+    )
+      ? 0.01
+      : 0;
+  const moraleMult =
+    (userMorale >= 80 ? 1.04 : userMorale <= 40 ? 0.95 : 1.0) + captainBonus;
+  if (moraleMult !== 1.0) {
+    const targetAgents = userSide === 'home' ? homeAgents : awayAgents;
+    for (const a of targetAgents) {
+      a.fin *= moraleMult;
+      a.pas *= moraleMult;
+      a.dri *= moraleMult;
+      a.def *= moraleMult;
+    }
+  }
+
+  const agents = [...homeAgents, ...awayAgents];
+
+  const state: MatchState = {
+    phase: 'pre_match',
+    minute: 0,
+    addedTime: 0,
+    clockLabel: "0'",
+    firstHalfAddedTime: 2,
+    secondHalfAddedTime: 3,
+    score: { home: 0, away: 0 },
+    stats: {
+      home: {
+        possessionTicks: 0,
+        possessionPct: 50,
+        shots: 0,
+        shotsOnTarget: 0,
+        fouls: 0,
+        offsides: 0,
+        yellowCards: 0,
+        redCards: 0,
+      },
+      away: {
+        possessionTicks: 0,
+        possessionPct: 50,
+        shots: 0,
+        shotsOnTarget: 0,
+        fouls: 0,
+        offsides: 0,
+        yellowCards: 0,
+        redCards: 0,
+      },
+    },
+    ballPosition: { x: 50, y: 50 },
+    possessionSide: 'home',
+    yellowCardsByPlayer: {},
+    sentOffPlayerIds: [],
+    events: [],
+  };
+
+  return {
+    home,
+    away,
+    userSide,
+    homeMentality: 'Equilibrado',
+    agents,
+    ball: {
+      x: 50,
+      y: 50,
+      vx: 0,
+      vy: 0,
+      curveY: 0,
+      ownerId: null,
+      passTargetId: null,
+      lastTeam: 'home',
+      lastTouchId: null,
+      lastTouchTeam: null,
+      prevTouchId: null,
+      prevTouchTeam: null,
+      isShot: false,
+      isCross: false,
+      shotGoalType: 'open_play',
+      shotCountedOnTarget: false,
+      shotSaveChecked: false,
+      offsidePlayerIds: [],
+      offsideLineAtPass: null,
+    },
+    playMode: 'kickoff',
+    setPieceSide: 'home',
+    setPieceSpot: { x: 50, y: 50 },
+    setPieceTimer: 0.5,
+    offsideLineX: null,
+    subs: {
+      home: {
+        used: 0,
+        max: 5,
+        windowsUsed: 0,
+        maxWindows: 3,
+        bench: [...home.bench],
+        subbedOutIds: [],
+        injuredIds: [],
+      },
+      away: {
+        used: 0,
+        max: 5,
+        windowsUsed: 0,
+        maxWindows: 3,
+        bench: [...away.bench],
+        subbedOutIds: [],
+        injuredIds: [],
+      },
+    },
+    pendingInterruption: null,
+    stuckAnchor: { x: 50, y: 50 },
+    stuckTimer: 0,
+    matchClockMin: 0,
+    secondsPerMatchMin: 1.25,
+    state,
+    eventSeq: 1,
+  };
+}
+
+function pushEvent(
+  world: Sim2DWorld,
+  partial: Omit<MatchEvent, 'id' | 'minute' | 'addedTime' | 'displayMinute' | 'half'>
+): void {
+  world.eventSeq += 1;
+  const { minute, addedTime, phase } = world.state;
+  const half: 1 | 2 = phase === 'second_half' || phase === 'full_time' ? 2 : 1;
+  world.state.events.push({
+    id: `ev-${world.eventSeq}`,
+    minute: Math.max(1, minute),
+    addedTime: addedTime > 0 ? addedTime : undefined,
+    displayMinute:
+      partial.type === 'half_time'
+        ? 'INT'
+        : partial.type === 'full_time'
+        ? 'FIM'
+        : formatClock(Math.max(1, minute), addedTime),
+    half,
+    ...partial,
+  });
+}
+
+function getTeamInput(world: Sim2DWorld, side: TeamSide): MatchTeamInput {
+  return side === 'home' ? world.home : world.away;
+}
+
+export function setHomeMentality2D(
+  world: Sim2DWorld,
+  mentality: LiveMentality
+): void {
+  world.homeMentality = mentality;
+}
+
+function getTacticalMods(
+  style: TacticalStyle,
+  mentality: LiveMentality = 'Equilibrado'
+): {
+  lineHeight: number;
+  pressIntensity: number;
+  passShortBias: number;
+  directRunBias: number;
+} {
+  let base: {
+    lineHeight: number;
+    pressIntensity: number;
+    passShortBias: number;
+    directRunBias: number;
+  };
+  switch (style) {
+    case 'Pressão alta':
+      base = { lineHeight: 7, pressIntensity: 1.25, passShortBias: 0, directRunBias: 3 };
+      break;
+    case 'Posse de bola':
+      base = { lineHeight: 4, pressIntensity: 1.0, passShortBias: 5, directRunBias: -2 };
+      break;
+    case 'Contra-ataque':
+      base = { lineHeight: -7, pressIntensity: 0.85, passShortBias: -3, directRunBias: 7 };
+      break;
+    case 'Equilibrado':
+    default:
+      base = { lineHeight: 0, pressIntensity: 1.0, passShortBias: 0, directRunBias: 0 };
+      break;
+  }
+
+  if (mentality === 'Retranca') {
+    return {
+      lineHeight: base.lineHeight - 11,
+      pressIntensity: base.pressIntensity * 0.82,
+      passShortBias: base.passShortBias - 2,
+      directRunBias: base.directRunBias + 5,
+    };
+  }
+  if (mentality === 'Pressão Alta') {
+    return {
+      lineHeight: base.lineHeight + 7,
+      pressIntensity: base.pressIntensity * 1.22,
+      passShortBias: base.passShortBias,
+      directRunBias: base.directRunBias + 2,
+    };
+  }
+  if (mentality === 'Tudo ou Nada') {
+    return {
+      lineHeight: base.lineHeight + 13,
+      pressIntensity: base.pressIntensity * 1.35,
+      passShortBias: base.passShortBias - 2,
+      directRunBias: base.directRunBias + 7,
+    };
+  }
+  return base;
+}
+
+interface FormationShapeMetrics {
+  defenders: number;
+  midfielders: number;
+  attackers: number;
+  /** 0 = sólido (>=3 def), 1 = vulnerável (2 def), 2 = colapso (<=1 def) */
+  defenseExposure: 0 | 1 | 2;
+  /** True quando há menos de 2 meias (sem ligação defesa-ataque) */
+  midfieldVoid: boolean;
+  /** Excesso de atacantes (>= 5) gerando congestionamento na frente */
+  attackCrowding: number;
+}
+
+function getFormationShapeMetrics(
+  world: Sim2DWorld,
+  side: TeamSide
+): FormationShapeMetrics {
+  let defenders = 0;
+  let midfielders = 0;
+  let attackers = 0;
+
+  for (const a of world.agents) {
+    if (a.side !== side || a.sentOff || a.isGoalkeeper) continue;
+    const attBaseX = side === 'home' ? a.baseX : 100 - a.baseX;
+    if (isDefenderRole(a.position) || attBaseX < 36) defenders += 1;
+    else if (isMidfielderRole(a.position) || attBaseX < 72) midfielders += 1;
+    else attackers += 1;
+  }
+
+  const defenseExposure: 0 | 1 | 2 =
+    defenders <= 1 ? 2 : defenders === 2 ? 1 : 0;
+  const midfieldVoid = midfielders < 2;
+  const attackCrowding = Math.max(0, attackers - 4);
+
+  return {
+    defenders,
+    midfielders,
+    attackers,
+    defenseExposure,
+    midfieldVoid,
+    attackCrowding,
+  };
+}
+
+function getAgentById(world: Sim2DWorld, id: string | null): Agent2D | undefined {
+  if (!id) return undefined;
+  return world.agents.find((a) => a.id === id);
+}
+
+function recordTouch(world: Sim2DWorld, agent: Agent2D): void {
+  const b = world.ball;
+  if (b.lastTouchId !== agent.id) {
+    if (b.lastTouchTeam === agent.side) {
+      b.prevTouchId = b.lastTouchId;
+      b.prevTouchTeam = b.lastTouchTeam;
+      agent.receivedFromId = b.lastTouchId;
+    } else {
+      b.prevTouchId = null;
+      b.prevTouchTeam = null;
+      agent.receivedFromId = null;
+    }
+    b.lastTouchId = agent.id;
+    b.lastTouchTeam = agent.side;
+  }
+  b.lastTeam = agent.side;
+  world.state.possessionSide = agent.side;
+}
+
+function setupKickoff(world: Sim2DWorld, side: TeamSide, delay = 0.7): void {
+  world.playMode = 'kickoff';
+  world.setPieceSide = side;
+  world.setPieceSpot = { x: 50, y: 50 };
+  world.setPieceTimer = delay;
+  world.stuckTimer = 0;
+  world.stuckAnchor = { x: 50, y: 50 };
+  world.ball.x = 50;
+  world.ball.y = 50;
+  world.ball.vx = 0;
+  world.ball.vy = 0;
+  world.ball.curveY = 0;
+  world.ball.ownerId = null;
+  world.ball.passTargetId = null;
+  world.ball.isShot = false;
+  world.ball.isCross = false;
+  world.ball.shotCountedOnTarget = false;
+  world.ball.shotSaveChecked = false;
+  world.ball.offsidePlayerIds = [];
+  world.ball.offsideLineAtPass = null;
+  world.offsideLineX = null;
+  world.ball.lastTeam = side;
+
+  for (const a of world.agents) {
+    if (a.sentOff) continue;
+    a.vx = 0;
+    a.vy = 0;
+    a.touchCooldown = 0;
+    a.protectTimer = 0;
+    a.stumbleTimer = 0;
+    a.receivedFromId = null;
+    a.x = a.side === 'home' ? Math.min(a.baseX, 47) : Math.max(a.baseX, 53);
+    a.y = a.baseY;
+  }
+}
+
+function pickSpecialist(
+  world: Sim2DWorld,
+  side: TeamSide,
+  mode: 'penalty' | 'free_kick' | 'corner' | 'throw_in'
+): Agent2D {
+  const pool = world.agents.filter(
+    (a) => a.side === side && !a.sentOff && !a.isGoalkeeper
+  );
+  if (pool.length === 0) return world.agents.find((a) => a.side === side)!;
+
+  // Respeita batedores oficiais escolhidos na Tática se estiverem em campo!
+  const takers = getTeamInput(world, side).setPieceTakers;
+  if (mode === 'penalty' && takers?.penaltyTakerId) {
+    const chosen = pool.find((a) => a.id === takers.penaltyTakerId);
+    if (chosen) return chosen;
+  }
+  if ((mode === 'free_kick' || mode === 'corner') && takers?.freeKickTakerId) {
+    const chosen = pool.find((a) => a.id === takers.freeKickTakerId);
+    if (chosen) return chosen;
+  }
+
+  if (mode === 'throw_in') {
+    // Jogador de linha mais próximo da cobrança lateral (preferindo laterais)
+    return [...pool].sort((a, b) => {
+      const da = dist(a.x, a.y, world.setPieceSpot.x, world.setPieceSpot.y) - (isFullbackRole(a.position) ? 8 : 0);
+      const db = dist(b.x, b.y, world.setPieceSpot.x, world.setPieceSpot.y) - (isFullbackRole(b.position) ? 8 : 0);
+      return da - db;
+    })[0];
+  }
+  return [...pool].sort((a, b) => {
+    if (mode === 'penalty') return b.fin * 1.4 + b.ovr - (a.fin * 1.4 + a.ovr);
+    if (mode === 'free_kick') return b.fin + b.pas - (a.fin + a.pas);
+    return b.pas * 1.5 + b.fin * 0.4 - (a.pas * 1.5 + a.fin * 0.4);
+  })[0];
+}
+
+/**
+ * Calcula a linha oficial de impedimento (Lei 11 FIFA):
+ * - Nunca no próprio campo (meio-campo = 50)
+ * - Nunca atrás da linha da bola
+ * - Alinhada com o penúltimo defensor adversário (normalmente último jogador de linha)
+ */
+function computeOffsideLine(
+  world: Sim2DWorld,
+  attackingSide: TeamSide,
+  ballX: number
+): number {
+  const opps = world.agents.filter((a) => a.side !== attackingSide && !a.sentOff);
+  if (opps.length < 2) return attackingSide === 'home' ? 95 : 5;
+
+  if (attackingSide === 'home') {
+    const sortedDesc = opps.map((o) => o.x).sort((a, b) => b - a);
+    const secondLastDef = sortedDesc[1];
+    return Math.max(50, secondLastDef, ballX);
+  } else {
+    const sortedAsc = opps.map((o) => o.x).sort((a, b) => a - b);
+    const secondLastDef = sortedAsc[1];
+    return Math.min(50, secondLastDef, ballX);
+  }
+}
+
+function isPlayerOffside(
+  agentX: number,
+  attackingSide: TeamSide,
+  offsideLine: number
+): boolean {
+  // Tolerância fina de 0.4u para "mesma linha"
+  return attackingSide === 'home'
+    ? agentX > offsideLine + 0.4
+    : agentX < offsideLine - 0.4;
+}
+
+function triggerOffside(world: Sim2DWorld, offender: Agent2D): void {
+  const attSide = offender.side;
+  const defSide: TeamSide = attSide === 'home' ? 'away' : 'home';
+  const attTeam = getTeamInput(world, attSide).team;
+  const lineX =
+    world.ball.offsideLineAtPass ?? computeOffsideLine(world, attSide, offender.x);
+
+  world.state.stats[attSide].offsides += 1;
+  pushEvent(world, {
+    type: 'offside',
+    side: attSide,
+    playerId: offender.id,
+    playerName: offender.name,
+    text: `IMPEDIMENTO! Bandeirinha ergue a bandeira para ${offender.name} (${attTeam.shortName}).`,
+    pitchPosition: { x: offender.x, y: offender.y },
+    isKeyEvent: true,
+  });
+
+  world.ball.ownerId = null;
+  world.ball.passTargetId = null;
+  world.ball.vx = 0;
+  world.ball.vy = 0;
+  world.ball.curveY = 0;
+  world.ball.isShot = false;
+  world.ball.isCross = false;
+  world.ball.offsidePlayerIds = [];
+  world.ball.offsideLineAtPass = null;
+  world.stuckTimer = 0;
+
+  world.playMode = 'offside';
+  world.setPieceSide = defSide;
+  world.setPieceSpot = {
+    x: clamp(offender.x, 10, 90),
+    y: clamp(offender.y, 10, 90),
+  };
+  world.ball.x = world.setPieceSpot.x;
+  world.ball.y = world.setPieceSpot.y;
+  world.offsideLineX = lineX;
+  world.setPieceTimer = 1.25;
+}
+
+function kickBallTo(
+  world: Sim2DWorld,
+  from: Agent2D,
+  targetX: number,
+  targetY: number,
+  speed: number,
+  options?: {
+    passTargetId?: string | null;
+    isShot?: boolean;
+    isCross?: boolean;
+    goalType?: GoalType;
+    curveY?: number;
+    /** False para tiro de meta, lateral, escanteio e kickoff (sem impedimento pela regra!) */
+    checkOffside?: boolean;
+  }
+): void {
+  const b = world.ball;
+  const dx = targetX - b.x;
+  const dy = targetY - b.y;
+  const d = Math.max(1, Math.hypot(dx, dy));
+  b.vx = (dx / d) * speed;
+  b.vy = (dy / d) * speed;
+  b.curveY = options?.curveY ?? 0;
+  b.ownerId = null;
+  b.passTargetId = options?.passTargetId ?? null;
+  b.isShot = Boolean(options?.isShot);
+  b.isCross = Boolean(options?.isCross);
+  b.shotGoalType = options?.goalType ?? 'open_play';
+  b.shotCountedOnTarget = false;
+  b.shotSaveChecked = false;
+
+  // Registra quais companheiros estavam impedidos no instante EXATO do passe/chute
+  const shouldCheckOffside = options?.checkOffside !== false && !from.isGoalkeeper;
+  if (shouldCheckOffside) {
+    const lineX = computeOffsideLine(world, from.side, b.x);
+    b.offsideLineAtPass = lineX;
+    b.offsidePlayerIds = world.agents
+      .filter(
+        (m) =>
+          m.side === from.side &&
+          !m.sentOff &&
+          m.id !== from.id &&
+          isPlayerOffside(m.x, from.side, lineX)
+      )
+      .map((m) => m.id);
+  } else {
+    b.offsidePlayerIds = [];
+    b.offsideLineAtPass = null;
+  }
+
+  from.touchCooldown = options?.isShot ? 0.65 : 0.55;
+  from.protectTimer = 0;
+}
+
+/** Alívio / virada de jogo longa quando a bola fica presa em zona congestionada (anti-bate-rebate) */
+function clearOrSwitchPlay(world: Sim2DWorld, owner: Agent2D): void {
+  const side = owner.side;
+  const attDir = side === 'home' ? 1 : -1;
+  // Mira no lado oposto do campo à frente
+  const targetY = owner.y < 50 ? 74 + Math.random() * 14 : 12 + Math.random() * 14;
+  const targetX = clamp(owner.x + attDir * (24 + Math.random() * 14), 14, 86);
+  const mates = world.agents.filter(
+    (a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.id !== owner.id
+  );
+  const closestMate = [...mates].sort(
+    (a, c) => dist(a.x, a.y, targetX, targetY) - dist(c.x, c.y, targetX, targetY)
+  )[0];
+  kickBallTo(
+    world,
+    owner,
+    closestMate ? closestMate.x : targetX,
+    closestMate ? closestMate.y : targetY,
+    48,
+    { passTargetId: closestMate?.id ?? null }
+  );
+  world.stuckTimer = 0;
+}
+
+function executeSetPiece(world: Sim2DWorld): void {
+  const side = world.setPieceSide;
+  const attXDir = side === 'home' ? 1 : -1;
+  const goalX = side === 'home' ? 100 : 0;
+  const b = world.ball;
+  world.stuckTimer = 0;
+  world.offsideLineX = null;
+
+  if (world.playMode === 'kickoff') {
+    const kicker =
+      world.agents.find(
+        (a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.position === 'ATA'
+      ) ?? world.agents.find((a) => a.side === side && !a.sentOff && !a.isGoalkeeper);
+    const receiver = world.agents.find(
+      (a) =>
+        a.side === side &&
+        !a.sentOff &&
+        !a.isGoalkeeper &&
+        a.id !== kicker?.id &&
+        (a.position === 'MC' || a.position === 'VOL' || a.position === 'MEI')
+    );
+
+    if (kicker && receiver) {
+      kicker.x = 50 - attXDir * 1.2;
+      kicker.y = 50;
+      recordTouch(world, kicker);
+      kickBallTo(world, kicker, receiver.x, receiver.y, 36, {
+        passTargetId: receiver.id,
+        checkOffside: false,
+      });
+    }
+    world.playMode = 'open_play';
+    return;
+  }
+
+  if (world.playMode === 'throw_in') {
+    const taker = pickSpecialist(world, side, 'throw_in');
+    taker.x = clamp(b.x, 4, 96);
+    taker.y = b.y < 50 ? 2 : 98;
+    recordTouch(world, taker);
+
+    const mates = world.agents.filter(
+      (a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.id !== taker.id
+    );
+    const opps = world.agents.filter((a) => a.side !== side && !a.sentOff);
+    const best = [...mates]
+      .filter((m) => dist(taker.x, taker.y, m.x, m.y) < 32)
+      .sort((m1, m2) => {
+        const s1 = Math.min(...opps.map((o) => dist(m1.x, m1.y, o.x, o.y)));
+        const s2 = Math.min(...opps.map((o) => dist(m2.x, m2.y, o.x, o.y)));
+        return s2 - s1;
+      })[0] ?? mates[0];
+
+    if (best) {
+      kickBallTo(world, taker, best.x, clamp(best.y, 12, 88), 32, {
+        passTargetId: best.id,
+        checkOffside: false,
+      });
+    }
+    world.playMode = 'open_play';
+    return;
+  }
+
+  if (world.playMode === 'offside') {
+    // Tiro livre indireto para a defesa após impedimento
+    const taker = pickSpecialist(world, side, 'free_kick');
+    taker.x = clamp(b.x - attXDir * 1.6, 4, 96);
+    taker.y = clamp(b.y, 6, 94);
+    recordTouch(world, taker);
+    const mates = world.agents.filter(
+      (a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.id !== taker.id
+    );
+    const opps = world.agents.filter((a) => a.side !== side && !a.sentOff);
+    const best = [...mates].sort((m1, m2) => {
+      const d1 = Math.min(...opps.map((o) => dist(m1.x, m1.y, o.x, o.y)));
+      const d2 = Math.min(...opps.map((o) => dist(m2.x, m2.y, o.x, o.y)));
+      return d2 - d1;
+    })[0];
+    if (best) {
+      kickBallTo(world, taker, best.x, best.y, 40, {
+        passTargetId: best.id,
+        checkOffside: false,
+      });
+    }
+    world.playMode = 'open_play';
+    return;
+  }
+
+  if (world.playMode === 'penalty') {
+    const taker = pickSpecialist(world, side, 'penalty');
+    taker.x = b.x - attXDir * 1.8;
+    taker.y = 50;
+    recordTouch(world, taker);
+
+    world.state.stats[side].shots += 1;
+    const missRoll = Math.random();
+    const finalY =
+      missRoll < 0.08
+        ? Math.random() < 0.5
+          ? 39
+          : 61
+        : 43.5 + Math.random() * 13;
+    kickBallTo(world, taker, goalX, finalY, 64, {
+      isShot: true,
+      goalType: 'penalty',
+    });
+    world.playMode = 'open_play';
+    return;
+  }
+
+  if (world.playMode === 'free_kick') {
+    const taker = pickSpecialist(world, side, 'free_kick');
+    taker.x = clamp(b.x - attXDir * 1.6, 4, 96);
+    taker.y = clamp(b.y, 6, 94);
+    recordTouch(world, taker);
+
+    const distToGoal = dist(b.x, b.y, goalX, 50);
+    if (distToGoal < 33) {
+      world.state.stats[side].shots += 1;
+      const spread = clamp(15 - taker.fin * 0.45, 5, 12);
+      const targetY = 50 + (Math.random() - 0.5) * spread;
+      kickBallTo(world, taker, goalX, targetY, 56, {
+        isShot: true,
+        goalType: 'free_kick',
+        curveY: (50 - b.y) * 0.25,
+      });
+    } else {
+      const mates = world.agents.filter(
+        (a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.id !== taker.id
+      );
+      const opps = world.agents.filter((a) => a.side !== side && !a.sentOff);
+      const best = [...mates].sort((m1, m2) => {
+        const d1 = Math.min(...opps.map((o) => dist(m1.x, m1.y, o.x, o.y)));
+        const d2 = Math.min(...opps.map((o) => dist(m2.x, m2.y, o.x, o.y)));
+        return d2 - d1;
+      })[0];
+      if (best) {
+        kickBallTo(world, taker, best.x, best.y, 42, { passTargetId: best.id });
+      }
+    }
+    world.playMode = 'open_play';
+    return;
+  }
+
+  if (world.playMode === 'corner') {
+    const taker = pickSpecialist(world, side, 'corner');
+    taker.x = b.x;
+    taker.y = b.y;
+    recordTouch(world, taker);
+
+    if (Math.random() < 0.012) {
+      world.state.stats[side].shots += 1;
+      kickBallTo(world, taker, goalX, 50, 46, {
+        isShot: true,
+        goalType: 'olympic',
+        curveY: b.y < 50 ? 6.5 : -6.5,
+      });
+    } else {
+      const headers = world.agents.filter(
+        (a) =>
+          a.side === side &&
+          !a.sentOff &&
+          !a.isGoalkeeper &&
+          a.id !== taker.id &&
+          (a.position === 'ATA' || a.position === 'ZAG' || a.position === 'PE' || a.position === 'PD')
+      );
+      const target =
+        headers[Math.floor(Math.random() * headers.length)] ??
+        world.agents.find((a) => a.side === side && a.id !== taker.id && !a.sentOff);
+      const boxX = target ? target.x : side === 'home' ? 90 : 10;
+      const boxY = target ? target.y : 44 + Math.random() * 12;
+      kickBallTo(world, taker, boxX, boxY, 45, {
+        passTargetId: target?.id ?? null,
+        isCross: true,
+        checkOffside: false,
+      });
+    }
+    world.playMode = 'open_play';
+  }
+}
+
+function triggerFoul(
+  world: Sim2DWorld,
+  fouler: Agent2D,
+  victim: Agent2D
+): void {
+  const defSide = fouler.side;
+  const attSide = victim.side;
+  const defTeam = getTeamInput(world, defSide).team;
+  world.state.stats[defSide].fouls += 1;
+
+  const isInsideBox =
+    (attSide === 'home' && victim.x > 84 && victim.y > 26 && victim.y < 74) ||
+    (attSide === 'away' && victim.x < 16 && victim.y > 26 && victim.y < 74);
+
+  const roll = Math.random();
+  const redChance = isInsideBox ? 0.02 : 0.006;
+  const yellowChance = isInsideBox ? 0.32 : 0.15;
+
+  if (roll < redChance) {
+    fouler.sentOff = true;
+    world.state.stats[defSide].redCards += 1;
+    world.state.sentOffPlayerIds.push(fouler.id);
+    pushEvent(world, {
+      type: 'red_card',
+      side: defSide,
+      playerId: fouler.id,
+      playerName: fouler.name,
+      text: `CARTÃO VERMELHO DIRETO! ${fouler.name} (${defTeam.shortName}) faz falta duríssima e está expulso!`,
+      pitchPosition: { x: victim.x, y: victim.y },
+      isKeyEvent: true,
+    });
+    if (defSide === world.userSide) {
+      world.pendingInterruption = {
+        type: 'red_card',
+        side: defSide,
+        playerId: fouler.id,
+        playerName: fouler.name,
+      };
+    }
+  } else if (roll < redChance + yellowChance) {
+    fouler.yellowCards += 1;
+    world.state.yellowCardsByPlayer[fouler.id] = fouler.yellowCards;
+    world.state.stats[defSide].yellowCards += 1;
+    if (fouler.yellowCards >= 2) {
+      fouler.sentOff = true;
+      world.state.stats[defSide].redCards += 1;
+      world.state.sentOffPlayerIds.push(fouler.id);
+      pushEvent(world, {
+        type: 'second_yellow',
+        side: defSide,
+        playerId: fouler.id,
+        playerName: fouler.name,
+        text: `SEGUNDO AMARELO E EXPULSÃO! ${fouler.name} (${defTeam.shortName}) deixa o time com um a menos!`,
+        pitchPosition: { x: victim.x, y: victim.y },
+        isKeyEvent: true,
+      });
+      if (defSide === world.userSide) {
+        world.pendingInterruption = {
+          type: 'red_card',
+          side: defSide,
+          playerId: fouler.id,
+          playerName: fouler.name,
+        };
+      }
+    } else {
+      pushEvent(world, {
+        type: 'yellow_card',
+        side: defSide,
+        playerId: fouler.id,
+        playerName: fouler.name,
+        text: `Cartão amarelo para ${fouler.name} (${defTeam.shortName}) após falta em ${victim.name}.`,
+        pitchPosition: { x: victim.x, y: victim.y },
+        isKeyEvent: true,
+      });
+    }
+  } else {
+    pushEvent(world, {
+      type: 'foul',
+      side: defSide,
+      playerId: fouler.id,
+      playerName: fouler.name,
+      text: `Falta de ${fouler.name} (${defTeam.shortName}) em ${victim.name}.`,
+      pitchPosition: { x: victim.x, y: victim.y },
+      isKeyEvent: false,
+    });
+  }
+
+  // Chance realista de lesão na falta (~3.2%) se o jogador não for o goleiro
+  if (!victim.isGoalkeeper && !victim.injured && Math.random() < 0.032) {
+    triggerInjury(world, victim);
+  }
+
+  world.ball.ownerId = null;
+  world.ball.passTargetId = null;
+  world.ball.vx = 0;
+  world.ball.vy = 0;
+  world.ball.curveY = 0;
+  world.ball.isShot = false;
+  world.ball.isCross = false;
+  world.setPieceSide = attSide;
+  world.stuckTimer = 0;
+
+  if (isInsideBox) {
+    world.playMode = 'penalty';
+    const penX = attSide === 'home' ? 88.5 : 11.5;
+    world.setPieceSpot = { x: penX, y: 50 };
+    world.ball.x = penX;
+    world.ball.y = 50;
+    world.setPieceTimer = 1.4;
+  } else {
+    world.playMode = 'free_kick';
+    world.setPieceSpot = { x: clamp(victim.x, 8, 92), y: clamp(victim.y, 8, 92) };
+    world.ball.x = world.setPieceSpot.x;
+    world.ball.y = world.setPieceSpot.y;
+    const goalX = attSide === 'home' ? 100 : 0;
+    const dangerous = dist(world.setPieceSpot.x, world.setPieceSpot.y, goalX, 50) < 33;
+    world.setPieceTimer = dangerous ? 1.1 : 0.75;
+  }
+}
+
+function ownerMakeDecision(world: Sim2DWorld, owner: Agent2D): void {
+  const b = world.ball;
+  const side = owner.side;
+  const attDir = side === 'home' ? 1 : -1;
+  const goalX = side === 'home' ? 100 : 0;
+  const attProgress = side === 'home' ? owner.x : 100 - owner.x;
+  const distToGoal = dist(owner.x, owner.y, goalX, 50);
+  const styleMods = getTacticalMods(
+    getTeamInput(world, side).tacticalStyle,
+    side === world.userSide ? world.homeMentality : 'Equilibrado'
+  );
+
+  const opponents = world.agents.filter((a) => a.side !== side && !a.sentOff);
+  const teammates = world.agents.filter(
+    (a) => a.side === side && !a.sentOff && a.id !== owner.id
+  );
+  const oppGk = opponents.find((o) => o.isGoalkeeper);
+  const myShape = getFormationShapeMetrics(world, side);
+  const oppShape = getFormationShapeMetrics(world, side === 'home' ? 'away' : 'home');
+
+  // 0. GOLEIRO: escolhe saída segura ou reposição longa se pressionado
+  if (owner.isGoalkeeper) {
+    const safeShort = teammates.filter((m) => {
+      const d = dist(owner.x, owner.y, m.x, m.y);
+      if (d < 10 || d > 36) return false;
+      const minOpp = Math.min(99, ...opponents.map((o) => dist(m.x, m.y, o.x, o.y)));
+      return minOpp > 7.5;
+    });
+    if (safeShort.length > 0 && Math.random() < 0.72) {
+      const pick = safeShort[Math.floor(Math.random() * safeShort.length)];
+      kickBallTo(world, owner, pick.x, pick.y, 38, { passTargetId: pick.id });
+    } else {
+      // Ligação direta pro meio-campo / ataque
+      const longTargets = teammates.filter((m) => {
+        const d = dist(owner.x, owner.y, m.x, m.y);
+        return d > 32;
+      });
+      const target =
+        longTargets[Math.floor(Math.random() * longTargets.length)] ?? teammates[0];
+      if (target) {
+        kickBallTo(world, owner, target.x, target.y, 52, { passTargetId: target.id });
+      }
+    }
+    return;
+  }
+
+  const nearbyOpps = opponents.filter(
+    (o) => !o.isGoalkeeper && dist(owner.x, owner.y, o.x, o.y) < 10
+  );
+  const nearestOppDist = Math.min(
+    99,
+    ...opponents.map((o) => dist(owner.x, owner.y, o.x, o.y))
+  );
+  const underHeavyPressure = nearestOppDist < 6.5;
+
+  // 1. CHUTE AO GOL (colocando no canto oposto ao goleiro no mano a mano!)
+  const goodAngle = Math.abs(owner.y - 50) < 28;
+  const inShootRange = attProgress > 69 && distToGoal < 33 && goodAngle;
+
+  if (inShootRange) {
+    const blockers = opponents.filter(
+      (o) =>
+        !o.isGoalkeeper &&
+        pointToSegmentDist(o.x, o.y, owner.x, owner.y, goalX, 50) < 2.2 &&
+        dist(owner.x, owner.y, o.x, o.y) < distToGoal
+    );
+    const shootChance =
+      distToGoal < 16 ? 0.88 : blockers.length === 0 ? 0.65 : 0.24;
+
+    if (Math.random() < shootChance) {
+      world.state.stats[side].shots += 1;
+      // Spread realista; piora se o ataque estiver superlotado (ex: 6 atacantes),
+      // e melhora muito contra uma defesa exposta (< 3 defensores)!
+      const crowdingPenalty = myShape.attackCrowding * 4.5;
+      const oppExposureBonus = oppShape.defenseExposure * 4.5;
+      const spread = clamp(
+        39 - owner.fin * 1.18 + crowdingPenalty - oppExposureBonus,
+        7.5,
+        38
+      );
+      // No mano a mano, mira o canto oposto ao posicionamento do goleiro
+      const cornerBias =
+        distToGoal < 18 && oppGk ? (oppGk.y >= 50 ? -2.8 : 2.8) : 0;
+      const targetY = 50 + cornerBias + (Math.random() - 0.5) * spread;
+      const shotSpeed = 54 + owner.fin * 0.78;
+      kickBallTo(world, owner, goalX, targetY, shotSpeed, {
+        isShot: true,
+        goalType: 'open_play',
+      });
+      return;
+    }
+  }
+
+  // 2. CRUZAMENTO DAS PONTAS perto da linha de fundo
+  const isWideAttack = attProgress > 75 && (owner.y < 24 || owner.y > 76);
+  if (isWideAttack) {
+    const matesInBox = teammates.filter((m) => {
+      const mProg = side === 'home' ? m.x : 100 - m.x;
+      return !m.isGoalkeeper && mProg > 77 && m.y > 26 && m.y < 74;
+    });
+    if (matesInBox.length > 0 && Math.random() < 0.75) {
+      const target = matesInBox[Math.floor(Math.random() * matesInBox.length)];
+      const leadX = clamp(target.x + attDir * 3, 8, 92);
+      const leadY = clamp(target.y + target.vy * 0.25, 32, 68);
+      kickBallTo(world, owner, leadX, leadY, 45, {
+        passTargetId: target.id,
+        isCross: true,
+      });
+      return;
+    }
+  }
+
+  // 3. ESPAÇO LIVRE À FRENTE -> CONDUÇÃO
+  const aheadPointX = clamp(owner.x + attDir * 12, 8, 92);
+  const oppsAhead = opponents.filter(
+    (o) =>
+      !o.isGoalkeeper &&
+      pointToSegmentDist(o.x, o.y, owner.x, owner.y, aheadPointX, owner.y) < 5.5
+  );
+  if (!underHeavyPressure && oppsAhead.length === 0 && attProgress < 80 && Math.random() < 0.5) {
+    return;
+  }
+
+  // 4. PASSE INTELIGENTE (linha limpa + inversão de jogo + enfiada + anti-ping-pong + impedimento)
+  const isCongested = nearbyOpps.length >= 2;
+  const currentOffsideLine = computeOffsideLine(world, side, b.x);
+  let bestMate: Agent2D | null = null;
+  let bestTargetPoint: PitchPoint = { x: 50, y: 50 };
+  let bestScore = -999;
+
+  for (const mate of teammates) {
+    if (mate.isGoalkeeper && attProgress > 35) continue;
+    const d = dist(owner.x, owner.y, mate.x, mate.y);
+    if (d < 8 || d > 54) continue;
+
+    const isThroughBall =
+      isForwardRole(mate.position) &&
+      (side === 'home' ? mate.x > owner.x + 6 : mate.x < owner.x - 6) &&
+      d < 38;
+    const leadX = clamp(
+      mate.x + mate.vx * 0.35 + (isThroughBall ? attDir * 5.5 : 0),
+      5,
+      95
+    );
+    const leadY = clamp(mate.y + mate.vy * 0.35, 6, 94);
+
+    let minLaneClearance = 99;
+    let minMateSpace = 99;
+    for (const opp of opponents) {
+      if (opp.isGoalkeeper) continue;
+      const laneDist = pointToSegmentDist(
+        opp.x,
+        opp.y,
+        owner.x,
+        owner.y,
+        leadX,
+        leadY
+      );
+      if (laneDist < minLaneClearance) minLaneClearance = laneDist;
+      const mateDist = dist(leadX, leadY, opp.x, opp.y);
+      if (mateDist < minMateSpace) minMateSpace = mateDist;
+    }
+
+    const lanePenalty = minLaneClearance < 3.2 ? -36 : minLaneClearance < 5.2 ? -14 : 0;
+    const forwardGain = side === 'home' ? leadX - owner.x : owner.x - leadX;
+    const forwardScore =
+      forwardGain * (0.78 + styleMods.directRunBias * 0.05) +
+      (isThroughBall && minMateSpace > 5 ? 9 : 0);
+
+    // Bônus de INVERSÃO DE JOGO quando o lado atual está congestionado!
+    const oppositeFlank = Math.abs(leadY - owner.y) > 34;
+    const switchBonus =
+      isCongested && oppositeFlank && minMateSpace > 9 && owner.pas >= 13 ? 14 : 0;
+
+    // Penalidade anti-ping-pong (evita devolver imediatamente pra quem acabou de passar)
+    const pingPongPenalty =
+      owner.receivedFromId === mate.id && !underHeavyPressure ? -14 : 0;
+
+    // Consciência de impedimento: evita passes claramente impedidos, mas arrisca no limite!
+    const mateIsOffside = isPlayerOffside(mate.x, side, currentOffsideLine);
+    const offsideOverrun = mateIsOffside
+      ? Math.abs(mate.x - currentOffsideLine)
+      : 0;
+    const offsidePenalty = mateIsOffside
+      ? offsideOverrun > 4.0
+        ? -18
+        : -4
+      : 0;
+
+    const spaceScore = Math.min(minMateSpace, 15) * 1.75;
+    const idealDist = 19 - styleMods.passShortBias * 0.6;
+    const distScore = -Math.abs(d - idealDist) * 0.3;
+    const safetyBonus = underHeavyPressure && minLaneClearance > 4.8 ? 11 : 0;
+
+    const total =
+      forwardScore +
+      spaceScore +
+      distScore +
+      lanePenalty +
+      switchBonus +
+      pingPongPenalty +
+      offsidePenalty +
+      safetyBonus +
+      (Math.random() - 0.5) * 5;
+
+    if (total > bestScore) {
+      bestScore = total;
+      bestMate = mate;
+      bestTargetPoint = { x: leadX, y: leadY };
+    }
+  }
+
+  if (bestMate && (underHeavyPressure || bestScore > -6)) {
+    // Sem meio-campo (<2 meias), a ligação defesa-ataque sofre muito mais erros de passe!
+    const voidPassErr = myShape.midfieldVoid ? 3.8 : 0;
+    const err = clamp((19 - owner.pas) * 0.13 + voidPassErr, 0.25, 6.0);
+    const tx = clamp(bestTargetPoint.x + (Math.random() - 0.5) * err, 4, 96);
+    const ty = clamp(bestTargetPoint.y + (Math.random() - 0.5) * err, 4, 96);
+    const d = dist(b.x, b.y, tx, ty);
+    const passSpeed = clamp(33 + d * 0.6, 35, 55);
+    kickBallTo(world, owner, tx, ty, passSpeed, {
+      passTargetId: bestMate.id,
+    });
+  } else if (underHeavyPressure) {
+    // Sem opção limpa sob pressão -> alívio/inversão longa
+    clearOrSwitchPlay(world, owner);
+  }
+}
+
+function updateClock(world: Sim2DWorld, dtSec: number): void {
+  const st = world.state;
+  if (st.phase === 'pre_match') {
+    st.phase = 'first_half';
+    st.minute = 1;
+    st.clockLabel = "1'";
+    pushEvent(world, {
+      type: 'kickoff',
+      text: `Bola rolando! Começa ${world.home.team.name} × ${world.away.team.name}!`,
+      pitchPosition: { x: 50, y: 50 },
+      isKeyEvent: true,
+    });
+    setupKickoff(world, 'home', 0.45);
+    return;
+  }
+
+  if (st.phase === 'half_time' || st.phase === 'full_time') return;
+
+  world.matchClockMin += dtSec / world.secondsPerMatchMin;
+
+  if (st.phase === 'first_half') {
+    const total1H = 45 + st.firstHalfAddedTime;
+    if (world.matchClockMin >= total1H) {
+      st.phase = 'half_time';
+      st.minute = 45;
+      st.addedTime = st.firstHalfAddedTime;
+      st.clockLabel = 'INT';
+      world.playMode = 'half_time';
+      pushEvent(world, {
+        type: 'half_time',
+        text: `Fim do 1º tempo! ${world.home.team.shortName} ${st.score.home} × ${st.score.away} ${world.away.team.shortName}.`,
+        pitchPosition: { x: 50, y: 50 },
+        isKeyEvent: true,
+      });
+      return;
+    }
+
+    const floored = Math.max(1, Math.floor(world.matchClockMin));
+    if (floored <= 45) {
+      st.minute = floored;
+      st.addedTime = 0;
+    } else {
+      st.minute = 45;
+      st.addedTime = floored - 45;
+    }
+    st.clockLabel = formatClock(st.minute, st.addedTime);
+    return;
+  }
+
+  if (st.phase === 'second_half') {
+    const total2H = 90 + st.secondHalfAddedTime;
+    if (world.matchClockMin >= total2H) {
+      st.phase = 'full_time';
+      st.minute = 90;
+      st.addedTime = st.secondHalfAddedTime;
+      st.clockLabel = 'FIM';
+      world.playMode = 'full_time';
+      pushEvent(world, {
+        type: 'full_time',
+        text: `FIM DE JOGO! ${world.home.team.name} ${st.score.home} × ${st.score.away} ${world.away.team.name}.`,
+        pitchPosition: { x: 50, y: 50 },
+        isKeyEvent: true,
+      });
+      return;
+    }
+
+    const floored = Math.max(46, Math.floor(world.matchClockMin));
+    if (floored <= 90) {
+      st.minute = floored;
+      st.addedTime = 0;
+    } else {
+      st.minute = 90;
+      st.addedTime = floored - 90;
+    }
+    st.clockLabel = formatClock(st.minute, st.addedTime);
+  }
+}
+
+export function startSecondHalf2D(world: Sim2DWorld): void {
+  if (world.state.phase !== 'half_time') return;
+  world.state.phase = 'second_half';
+  world.matchClockMin = 46;
+  world.state.minute = 46;
+  world.state.addedTime = 0;
+  world.state.clockLabel = "46'";
+  pushEvent(world, {
+    type: 'second_half_start',
+    text: 'Começa o 2º tempo!',
+    pitchPosition: { x: 50, y: 50 },
+    isKeyEvent: true,
+  });
+  setupKickoff(world, 'away', 0.5);
+}
+
+function getSetPieceTarget(
+  world: Sim2DWorld,
+  agent: Agent2D,
+  takerId: string
+): PitchPoint | null {
+  const side = world.setPieceSide;
+  const spot = world.setPieceSpot;
+  const attDir = side === 'home' ? 1 : -1;
+  const goalX = side === 'home' ? 100 : 0;
+
+  if (world.playMode === 'throw_in') {
+    if (agent.id === takerId) {
+      return { x: clamp(spot.x, 4, 96), y: spot.y < 50 ? 2 : 98 };
+    }
+    // Companheiros próximos se aproximam para oferecer opção no lateral
+    if (agent.side === side && !agent.isGoalkeeper && dist(agent.baseX, agent.baseY, spot.x, spot.y) < 34) {
+      return {
+        x: clamp(spot.x + (agent.baseX - spot.x) * 0.45, 10, 90),
+        y: spot.y < 50 ? clamp(16 + (agent.number % 4) * 5, 12, 34) : clamp(84 - (agent.number % 4) * 5, 66, 88),
+      };
+    }
+    return null;
+  }
+
+  if (world.playMode === 'penalty') {
+    if (agent.isGoalkeeper) {
+      return { x: agent.side === 'home' ? 3 : 97, y: 50 };
+    }
+    if (agent.id === takerId) {
+      return { x: spot.x - attDir * 3.5, y: 50 };
+    }
+    const edgeX = side === 'home' ? 80 : 20;
+    const spreadY = clamp(22 + ((agent.number * 7) % 56), 20, 80);
+    return { x: edgeX - attDir * (agent.side === side ? 2 : 0), y: spreadY };
+  }
+
+  if (world.playMode === 'corner') {
+    if (agent.isGoalkeeper) {
+      return { x: agent.side === 'home' ? 4 : 96, y: 50 };
+    }
+    if (agent.id === takerId) {
+      return { x: spot.x, y: spot.y };
+    }
+    const isAttacking = agent.side === side;
+    if (isAttacking) {
+      if (agent.position === 'ATA' || agent.position === 'ZAG' || isWingerRole(agent.position)) {
+        const bx = side === 'home' ? 88 + (agent.number % 5) : 12 - (agent.number % 5);
+        const by = 34 + ((agent.number * 9) % 32);
+        return { x: bx, y: by };
+      }
+      return { x: side === 'home' ? 74 : 26, y: agent.baseY };
+    } else {
+      if (isDefenderRole(agent.position) || agent.position === 'VOL' || agent.position === 'MC') {
+        const bx = side === 'home' ? 91 - (agent.number % 4) : 9 + (agent.number % 4);
+        const by = 32 + ((agent.number * 11) % 36);
+        return { x: bx, y: by };
+      }
+      return { x: 52 - attDir * 8, y: agent.baseY };
+    }
+  }
+
+  if (world.playMode === 'free_kick') {
+    if (agent.isGoalkeeper) {
+      return { x: agent.side === 'home' ? 4 : 96, y: clamp(50 + (spot.y - 50) * 0.25, 42, 58) };
+    }
+    if (agent.id === takerId) {
+      return { x: clamp(spot.x - attDir * 2.5, 4, 96), y: spot.y };
+    }
+    const distGoal = dist(spot.x, spot.y, goalX, 50);
+    if (
+      distGoal < 33 &&
+      agent.side !== side &&
+      (agent.position === 'VOL' || agent.position === 'MC' || agent.position === 'MEI')
+    ) {
+      const dx = goalX - spot.x;
+      const dy = 50 - spot.y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      const wallX = spot.x + (dx / d) * 9.5;
+      const wallY =
+        spot.y +
+        (dy / d) * 9.5 +
+        (agent.position === 'VOL' ? -2.2 : agent.position === 'MC' ? 0 : 2.2);
+      return { x: clamp(wallX, 6, 94), y: clamp(wallY, 10, 90) };
+    }
+  }
+
+  return null;
+}
+
+export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
+  const dt = clamp(dtSec, 0.004, 0.05);
+  updateClock(world, dt);
+
+  const st = world.state;
+  if (st.phase === 'half_time' || st.phase === 'full_time') return;
+
+  const b = world.ball;
+
+  // Acumula posse continuamente
+  st.stats[b.lastTeam].possessionTicks += dt;
+  const totalTicks =
+    st.stats.home.possessionTicks + st.stats.away.possessionTicks;
+  if (totalTicks > 0) {
+    const homePct = clamp(
+      Math.round((st.stats.home.possessionTicks / totalTicks) * 100),
+      15,
+      85
+    );
+    st.stats.home.possessionPct = homePct;
+    st.stats.away.possessionPct = 100 - homePct;
+  }
+
+  if (world.playMode === 'goal_celebration') {
+    world.setPieceTimer -= dt;
+    if (world.setPieceTimer <= 0) {
+      setupKickoff(world, world.setPieceSide, 0.55);
+    }
+    st.ballPosition = { x: b.x, y: b.y };
+    return;
+  }
+
+  const isSetPiece =
+    world.playMode === 'kickoff' ||
+    world.playMode === 'free_kick' ||
+    world.playMode === 'penalty' ||
+    world.playMode === 'corner' ||
+    world.playMode === 'throw_in' ||
+    world.playMode === 'offside';
+
+  let setPieceTakerId = '';
+  if (isSetPiece) {
+    if (world.playMode !== 'kickoff') {
+      const specialistMode =
+        world.playMode === 'offside' ? 'free_kick' : world.playMode;
+      setPieceTakerId = pickSpecialist(
+        world,
+        world.setPieceSide,
+        specialistMode as 'penalty' | 'free_kick' | 'corner' | 'throw_in'
+      ).id;
+    }
+    world.setPieceTimer -= dt;
+    if (world.setPieceTimer <= 0) {
+      executeSetPiece(world);
+    }
+  }
+
+  // Atualiza timers de cada jogador
+  for (const a of world.agents) {
+    if (a.touchCooldown > 0) a.touchCooldown = Math.max(0, a.touchCooldown - dt);
+    if (a.protectTimer > 0) a.protectTimer = Math.max(0, a.protectTimer - dt);
+    if (a.stumbleTimer > 0) a.stumbleTimer = Math.max(0, a.stumbleTimer - dt);
+    a.runBiasTimer -= dt;
+    if (a.runBiasTimer <= 0) {
+      a.runBiasTimer = 2.0 + Math.random() * 2.8;
+      a.runBiasX = (Math.random() - 0.5) * 9;
+      a.runBiasY = (Math.random() - 0.5) * 12;
+    }
+  }
+
+  // Watchdog anti-bate-rebate: se a bola ficar numa área < 6.5 unidades por > 2.4s em open_play
+  if (world.playMode === 'open_play') {
+    if (dist(b.x, b.y, world.stuckAnchor.x, world.stuckAnchor.y) < 6.5) {
+      world.stuckTimer += dt;
+    } else {
+      world.stuckAnchor = { x: b.x, y: b.y };
+      world.stuckTimer = 0;
+    }
+  } else {
+    world.stuckTimer = 0;
+  }
+
+  // ---------- Física e lógica da bola ----------
+  const owner = getAgentById(world, b.ownerId);
+
+  if (owner && !owner.sentOff && world.playMode === 'open_play') {
+    // Se ficou travado em bate-rebate, força alívio/virada limpa!
+    if (world.stuckTimer > 2.4) {
+      clearOrSwitchPlay(world, owner);
+    } else {
+      const speedMag = Math.hypot(owner.vx, owner.vy);
+      const dirX = speedMag > 1 ? owner.vx / speedMag : owner.side === 'home' ? 1 : -1;
+      const dirY = speedMag > 1 ? owner.vy / speedMag : 0;
+
+      b.x = clamp(owner.x + dirX * 1.5, 2, 98);
+      b.y = clamp(owner.y + dirY * 1.5, 2, 98);
+      b.vx = owner.vx;
+      b.vy = owner.vy;
+      b.passTargetId = null;
+
+      owner.decisionTimer -= dt;
+      if (owner.decisionTimer <= 0) {
+        owner.decisionTimer = 0.28 + Math.random() * 0.34;
+        ownerMakeDecision(world, owner);
+      }
+
+      // Duelo / dividida (GOLEIRO É INTOCÁVEL com a bola nas mãos! E respeita protectTimer)
+      if (b.ownerId === owner.id && owner.protectTimer <= 0 && !owner.isGoalkeeper) {
+        for (const opp of world.agents) {
+          if (
+            opp.side === owner.side ||
+            opp.sentOff ||
+            opp.touchCooldown > 0 ||
+            opp.stumbleTimer > 0
+          ) {
+            continue;
+          }
+          if (dist(owner.x, owner.y, opp.x, opp.y) < 3.4) {
+            const ownerShape = getFormationShapeMetrics(world, owner.side);
+            const oppShape = getFormationShapeMetrics(world, opp.side);
+            // Defesa exposta (<3 defensores) perde força nos duelos; meio-campo vazio perde retenção!
+            const oppDefMult =
+              oppShape.defenseExposure === 2
+                ? 0.42
+                : oppShape.defenseExposure === 1
+                ? 0.72
+                : 1.0;
+            const ownerDriMult = ownerShape.midfieldVoid ? 0.72 : 1.0;
+            const defPower = opp.def * 1.45 * oppDefMult + Math.random() * 6.8;
+            const driPower = owner.dri * 1.45 * ownerDriMult + Math.random() * 8.4;
+            if (defPower > driPower) {
+              if (Math.random() < 0.38) {
+                triggerFoul(world, opp, owner);
+              } else {
+                // Desarme limpo: quem perdeu fica desequilibrado e sem poder tocar por 1.15s!
+                b.ownerId = opp.id;
+                b.passTargetId = null;
+                recordTouch(world, opp);
+                owner.touchCooldown = 1.15;
+                owner.stumbleTimer = 0.65;
+                opp.protectTimer = 0.55;
+                opp.decisionTimer = 0.24;
+                // Empurrão suave afastando os dois para limpar espaço visual
+                const dx = opp.x - owner.x;
+                const dy = opp.y - owner.y;
+                const d = Math.max(0.5, Math.hypot(dx, dy));
+                opp.x = clamp(opp.x + (dx / d) * 1.1, 4, 96);
+                opp.y = clamp(opp.y + (dy / d) * 1.1, 5, 95);
+              }
+            } else {
+              // Portador driblou o marcador! Marcador fica para trás brevemente
+              opp.touchCooldown = 0.95;
+              opp.stumbleTimer = 0.5;
+              owner.protectTimer = 0.4;
+            }
+            break;
+          }
+        }
+      }
+    }
+  } else if (world.playMode === 'open_play') {
+    // Bola rolando / voando com atrito e curva
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.vy += b.curveY * dt;
+    const friction = Math.pow(0.46, dt);
+    b.vx *= friction;
+    b.vy *= friction;
+
+    // BUG FIX #3: se um chute perder força antes do gol, vira bola viva (rebote disputável!)
+    const ballSpeed = Math.hypot(b.vx, b.vy);
+    if (b.isShot && ballSpeed < 14) {
+      b.isShot = false;
+      b.curveY = 0;
+    }
+
+    // 1. Checa GOL (linha de fundo entre traves y: 42..58)
+    const inGoalMouth = b.y >= 42 && b.y <= 58;
+    if ((b.x >= 99.5 || b.x <= 0.5) && inGoalMouth) {
+      const scoringSide: TeamSide = b.x >= 99.5 ? 'home' : 'away';
+      const scoringTeam = getTeamInput(world, scoringSide).team;
+      const scorer = getAgentById(world, b.lastTouchId);
+      const isValidAssist =
+        b.shotGoalType === 'open_play' &&
+        b.prevTouchId &&
+        b.prevTouchId !== b.lastTouchId &&
+        b.prevTouchTeam === scoringSide;
+      const assister = isValidAssist ? getAgentById(world, b.prevTouchId) : undefined;
+
+      if (!b.shotCountedOnTarget) {
+        st.stats[scoringSide].shotsOnTarget += 1;
+        b.shotCountedOnTarget = true;
+      }
+      st.score[scoringSide] += 1;
+
+      const labelPrefix =
+        b.shotGoalType === 'penalty'
+          ? 'GOL DE PÊNALTI!'
+          : b.shotGoalType === 'free_kick'
+          ? 'GOLAÇO DE FALTA!'
+          : b.shotGoalType === 'olympic'
+          ? 'GOL OLÍMPICO!!'
+          : 'GOOOL!';
+
+      pushEvent(world, {
+        type: 'goal',
+        goalType: b.shotGoalType,
+        side: scoringSide,
+        playerId: scorer?.id,
+        playerName: scorer?.name ?? scoringTeam.shortName,
+        assistPlayerId: assister?.id,
+        assistPlayerName: assister?.name,
+        text: `${labelPrefix} ${scorer?.name ?? scoringTeam.name} marca para o ${scoringTeam.name}${
+          assister ? ` (assistência de ${assister.name})` : ''
+        }!`,
+        pitchPosition: { x: clamp(b.x, 2, 98), y: 50 },
+        isKeyEvent: true,
+      });
+
+      world.playMode = 'goal_celebration';
+      world.setPieceSide = scoringSide === 'home' ? 'away' : 'home';
+      world.setPieceTimer = 1.3;
+      b.vx = 0;
+      b.vy = 0;
+      b.isShot = false;
+      b.isCross = false;
+      b.passTargetId = null;
+      st.ballPosition = { x: clamp(b.x, 1, 99), y: 50 };
+      return;
+    }
+
+    // 2. Defesa do goleiro em chutes (testada exatamente 1 vez quando o chute entra na pequena área!)
+    if (b.isShot && !b.shotSaveChecked) {
+      const defSide: TeamSide = b.vx > 0 ? 'away' : 'home';
+      const attSide: TeamSide = defSide === 'home' ? 'away' : 'home';
+      const gk = world.agents.find(
+        (a) => a.side === defSide && a.isGoalkeeper && !a.sentOff
+      );
+      const nearGoalLine = defSide === 'away' ? b.x > 92 : b.x < 8;
+      const gkDist = gk ? dist(b.x, b.y, gk.x, gk.y) : 99;
+      if (gk && nearGoalLine && b.y >= 41.5 && b.y <= 58.5 && gkDist < 9.5) {
+        b.shotSaveChecked = true;
+        // Quanto mais perto do ângulo/longe do goleiro, mais difícil defender
+        // Se for um jogador de linha improvisado no gol, cai drasticamente a chance de defesa!
+        // Defesa exposta (<3 defensores) deixa o goleiro constantemente no 1v1!
+        const defShape = getFormationShapeMetrics(world, defSide);
+        const reachPenalty = clamp((gkDist - 2.5) * 0.045, 0, 0.25);
+        const gkImprovisedPenalty = gk.isNaturalGoalkeeper ? 0 : 0.32;
+        const exposedDefensePenalty =
+          defShape.defenseExposure === 2
+            ? 0.28
+            : defShape.defenseExposure === 1
+            ? 0.14
+            : 0;
+        const shooterForSave = getAgentById(world, b.lastTouchId);
+        const shooterFinPenalty = ((shooterForSave?.fin ?? 13) - 13) * 0.018;
+        const saveProb = clamp(
+          (b.shotGoalType === 'penalty' ? 0.24 : 0.55) +
+            (gk.ovr - 80) * 0.02 -
+            shooterFinPenalty -
+            reachPenalty -
+            gkImprovisedPenalty -
+            exposedDefensePenalty,
+          0.08,
+          0.78
+        );
+        if (Math.random() < saveProb) {
+          if (!b.shotCountedOnTarget) {
+            st.stats[attSide].shotsOnTarget += 1;
+            b.shotCountedOnTarget = true;
+          }
+          const shooter = getAgentById(world, b.lastTouchId);
+          pushEvent(world, {
+            type: b.shotGoalType === 'penalty' ? 'penalty_missed' : 'shot_saved',
+            side: attSide,
+            playerId: shooter?.id,
+            playerName: shooter?.name,
+            text:
+              b.shotGoalType === 'penalty'
+                ? `DEFENDEU O PÊNALTI! ${gk.name} busca a cobrança de ${shooter?.name ?? 'adversário'}!`
+                : `GRANDE DEFESA! ${gk.name} segura o chute de ${shooter?.name ?? 'adversário'}!`,
+            pitchPosition: { x: gk.x, y: gk.y },
+            isKeyEvent: true,
+          });
+          b.isShot = false;
+          b.isCross = false;
+          b.passTargetId = null;
+
+          if (Math.random() < 0.35) {
+            world.playMode = 'corner';
+            world.setPieceSide = attSide;
+            const cornerX = attSide === 'home' ? 98.5 : 1.5;
+            const cornerY = b.y < 50 ? 2 : 98;
+            world.setPieceSpot = { x: cornerX, y: cornerY };
+            b.x = cornerX;
+            b.y = cornerY;
+            b.vx = 0;
+            b.vy = 0;
+            world.setPieceTimer = 1.3;
+            return;
+          } else {
+            b.ownerId = gk.id;
+            recordTouch(world, gk);
+            gk.protectTimer = 0.8;
+            gk.decisionTimer = 0.6;
+          }
+        }
+      }
+    }
+
+    // 3. Saiu pela linha de fundo fora do gol -> escanteio ou tiro de meta
+    if (b.x <= 0.5 || b.x >= 99.5) {
+      const wentRight = b.x >= 99.5;
+      const defSide: TeamSide = wentRight ? 'away' : 'home';
+      const attSide: TeamSide = wentRight ? 'home' : 'away';
+
+      if (b.isShot && !b.shotCountedOnTarget) {
+        const shooter = getAgentById(world, b.lastTouchId);
+        pushEvent(world, {
+          type: b.shotGoalType === 'penalty' ? 'penalty_missed' : 'shot_off_target',
+          side: attSide,
+          playerId: shooter?.id,
+          playerName: shooter?.name,
+          text:
+            b.shotGoalType === 'penalty'
+              ? `PÊNALTI PERDIDO! ${shooter?.name ?? 'O batedor'} manda para fora!`
+              : `${shooter?.name ?? 'Finalização'} chuta para fora pela linha de fundo.`,
+          pitchPosition: { x: clamp(b.x, 2, 98), y: clamp(b.y, 10, 90) },
+          isKeyEvent: b.shotGoalType === 'penalty',
+        });
+      }
+
+      b.isShot = false;
+      b.isCross = false;
+      b.passTargetId = null;
+
+      if (b.lastTouchTeam === defSide) {
+        world.playMode = 'corner';
+        world.setPieceSide = attSide;
+        const cornerX = attSide === 'home' ? 98.5 : 1.5;
+        const cornerY = b.y < 50 ? 2 : 98;
+        world.setPieceSpot = { x: cornerX, y: cornerY };
+        b.x = cornerX;
+        b.y = cornerY;
+        b.vx = 0;
+        b.vy = 0;
+        world.setPieceTimer = 1.3;
+      } else {
+        const gk = world.agents.find(
+          (a) => a.side === defSide && a.isGoalkeeper && !a.sentOff
+        );
+        if (gk) {
+          b.x = gk.x;
+          b.y = gk.y;
+          b.vx = 0;
+          b.vy = 0;
+          b.ownerId = gk.id;
+          recordTouch(world, gk);
+          gk.protectTimer = 0.8;
+          gk.decisionTimer = 0.55;
+        }
+      }
+      return;
+    }
+
+    // 4. Saiu pela linha lateral -> cobrança de LATERAL real (elimina bola presa na linha!)
+    if (b.y <= 0.8 || b.y >= 99.2) {
+      const throwSide: TeamSide = b.lastTouchTeam === 'home' ? 'away' : 'home';
+      world.playMode = 'throw_in';
+      world.setPieceSide = throwSide;
+      const spotX = clamp(b.x, 8, 92);
+      const spotY = b.y <= 0.8 ? 1.5 : 98.5;
+      world.setPieceSpot = { x: spotX, y: spotY };
+      b.x = spotX;
+      b.y = spotY;
+      b.vx = 0;
+      b.vy = 0;
+      b.curveY = 0;
+      b.isShot = false;
+      b.isCross = false;
+      b.passTargetId = null;
+      world.setPieceTimer = 0.65;
+      return;
+    }
+
+    // 5. Recepção / cabeceio / bloqueio / interceptação (sem viés de ordem home vs away!)
+    let bestReceiver: Agent2D | null = null;
+    let bestRecvScore = Infinity;
+
+    for (const a of world.agents) {
+      if (a.sentOff || a.touchCooldown > 0 || a.stumbleTimer > 0) continue;
+
+      // Bloqueio defensivo realista em chute de longe
+      if (b.isShot && !a.isGoalkeeper) {
+        if (
+          a.side !== b.lastTouchTeam &&
+          dist(a.x, a.y, b.x, b.y) < 1.55 &&
+          Math.random() < 0.25
+        ) {
+          b.isShot = false;
+          b.vx = -b.vx * 0.25 + (Math.random() - 0.5) * 14;
+          b.vy = (Math.random() - 0.5) * 18;
+          recordTouch(world, a);
+          a.touchCooldown = 0.5;
+        }
+        continue;
+      }
+
+      const d = dist(a.x, a.y, b.x, b.y);
+      if (d < 2.65) {
+        // Pontuação justa: distância real - bônus de OVR/antecipação (zero viés de ordem!)
+        const score =
+          d -
+          (a.ovr - 78) * 0.09 -
+          (a.id === b.passTargetId ? 0.2 : 0) +
+          (Math.random() - 0.5) * 0.35;
+        if (score < bestRecvScore) {
+          bestRecvScore = score;
+          bestReceiver = a;
+        }
+      }
+    }
+
+    if (bestReceiver) {
+      const a = bestReceiver;
+      // REGRA DO IMPEDIMENTO: jogador que estava irregular no passe participou do lance!
+      if (b.offsidePlayerIds.includes(a.id)) {
+        triggerOffside(world, a);
+      } else {
+        b.offsidePlayerIds = [];
+        b.offsideLineAtPass = null;
+
+        // Cabeceio / finalização de primeira em cruzamento na área
+        const attProg = a.side === 'home' ? a.x : 100 - a.x;
+        if (
+          b.isCross &&
+          a.side === b.lastTouchTeam &&
+          !a.isGoalkeeper &&
+          attProg > 79 &&
+          a.y > 26 &&
+          a.y < 74
+        ) {
+          recordTouch(world, a);
+          world.state.stats[a.side].shots += 1;
+          const goalX = a.side === 'home' ? 100 : 0;
+          const spread = clamp(24 - a.fin * 0.72, 7.5, 19);
+          const targetY = 50 + (Math.random() - 0.5) * spread;
+          kickBallTo(world, a, goalX, targetY, 52, {
+            isShot: true,
+            goalType: 'open_play',
+          });
+        } else {
+          b.ownerId = a.id;
+          b.passTargetId = null;
+          b.isShot = false;
+          b.isCross = false;
+          b.curveY = 0;
+          recordTouch(world, a);
+          // Proteção breve ao dominar (evita bate-rebate sem impedir marcação normal)
+          a.protectTimer = 0.22;
+          a.decisionTimer = a.isGoalkeeper ? 0.5 : 0.34 + Math.random() * 0.36;
+        }
+      }
+    }
+  }
+
+  // ---------- IA DE MOVIMENTAÇÃO TÁTICA DOS 22 AGENTES ----------
+  const homeMods = getTacticalMods(
+    world.home.tacticalStyle,
+    world.userSide === 'home' ? world.homeMentality : 'Equilibrado'
+  );
+  const awayMods = getTacticalMods(
+    world.away.tacticalStyle,
+    world.userSide === 'away' ? world.homeMentality : 'Equilibrado'
+  );
+  const homeShape = getFormationShapeMetrics(world, 'home');
+  const awayShape = getFormationShapeMetrics(world, 'away');
+
+  const getPressers = (side: TeamSide): { first: string | null; second: string | null } => {
+    const candidates = world.agents
+      .filter((a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.stumbleTimer <= 0)
+      .sort((a, c) => dist(a.x, a.y, b.x, b.y) - dist(c.x, c.y, b.x, b.y));
+    return {
+      first: candidates[0]?.id ?? null,
+      second: candidates[1]?.id ?? null,
+    };
+  };
+
+  const looseBallChaserHome =
+    !b.ownerId && world.playMode === 'open_play' ? getPressers('home').first : null;
+  const looseBallChaserAway =
+    !b.ownerId && world.playMode === 'open_play' ? getPressers('away').first : null;
+
+  const defSideNow: TeamSide = b.lastTeam === 'home' ? 'away' : 'home';
+  const defPressers = getPressers(defSideNow);
+
+  const getLastDefenderX = (side: TeamSide): number => {
+    const defs = world.agents.filter(
+      (a) => a.side === side && !a.sentOff && !a.isGoalkeeper
+    );
+    if (defs.length === 0) return side === 'home' ? 22 : 78;
+    const xs = defs.map((d) => d.x).sort((x1, x2) => x1 - x2);
+    return side === 'home' ? xs[0] : xs[xs.length - 1];
+  };
+
+  // Linha coordenada de zagueiros (mantém linha de 4 alinhada!)
+  const getBacklineX = (side: TeamSide): number => {
+    const mods = side === 'home' ? homeMods : awayMods;
+    const hasPoss = b.lastTeam === side;
+    if (side === 'home') {
+      const target = hasPoss
+        ? clamp(22 + (b.x - 40) * 0.5 + mods.lineHeight * 0.7, 15, 56)
+        : clamp(16 + (b.x - 30) * 0.45 + mods.lineHeight * 0.5, 11, 46);
+      return Math.min(target, b.x - 4);
+    } else {
+      const target = hasPoss
+        ? clamp(78 + (b.x - 60) * 0.5 - mods.lineHeight * 0.7, 44, 85)
+        : clamp(84 + (b.x - 70) * 0.45 - mods.lineHeight * 0.5, 54, 89);
+      return Math.max(target, b.x + 4);
+    }
+  };
+
+  const homeLastDefX = getLastDefenderX('home');
+  const awayLastDefX = getLastDefenderX('away');
+  const homeBacklineX = getBacklineX('home');
+  const awayBacklineX = getBacklineX('away');
+
+  for (const a of world.agents) {
+    if (a.sentOff) continue;
+
+    let tx = a.baseX;
+    let ty = a.baseY;
+    let maxSpeed = 14.5;
+
+    if (isSetPiece) {
+      const spTarget = getSetPieceTarget(world, a, setPieceTakerId);
+      if (spTarget) {
+        tx = spTarget.x;
+        ty = spTarget.y;
+        maxSpeed = 24;
+      }
+    } else if (a.isGoalkeeper) {
+      const ownGoalX = a.side === 'home' ? 3.5 : 96.5;
+      const distBallGoal = dist(b.x, b.y, ownGoalX, 50);
+      const stepOut = clamp((30 - distBallGoal) * 0.16, 0, 5.5);
+      tx = a.side === 'home' ? 4.2 + stepOut : 95.8 - stepOut;
+      ty = clamp(50 + (b.y - 50) * 0.28, 39, 61);
+      maxSpeed = 16.5;
+    } else if (b.ownerId === a.id) {
+      // Portador da bola conduz desviando dos marcadores à frente
+      const attDir = a.side === 'home' ? 1 : -1;
+      let moveX = attDir * 14;
+      let moveY = (50 - a.y) * 0.25;
+
+      if (isWingerRole(a.position) && Math.abs(a.y - 50) > 22) {
+        moveY = a.y < 50 ? -2 : 2;
+      }
+
+      for (const opp of world.agents) {
+        if (opp.side === a.side || opp.sentOff || opp.isGoalkeeper) continue;
+        const d = dist(a.x, a.y, opp.x, opp.y);
+        if (d < 11 && d > 0.1) {
+          const awayX = (a.x - opp.x) / d;
+          const awayY = (a.y - opp.y) / d;
+          const force = ((11 - d) / 11) * 10;
+          moveX += awayX * force * 0.45;
+          moveY += awayY * force * 1.15;
+        }
+      }
+
+      tx = clamp(a.x + moveX, 6, 94);
+      ty = clamp(a.y + moveY, 6, 94);
+      maxSpeed = 14.0 + (a.dri - 13) * 0.22;
+    } else if (b.passTargetId === a.id && !b.isShot) {
+      tx = clamp(b.x + b.vx * 0.18, 4, 96);
+      ty = clamp(b.y + b.vy * 0.18, 4, 96);
+      maxSpeed = 17.8;
+    } else if (
+      !b.ownerId &&
+      !b.isShot &&
+      (a.id === looseBallChaserHome || a.id === looseBallChaserAway)
+    ) {
+      tx = clamp(b.x + b.vx * 0.12, 4, 96);
+      ty = clamp(b.y + b.vy * 0.12, 4, 96);
+      maxSpeed = 17.5;
+    } else {
+      const hasPoss = b.lastTeam === a.side;
+      const attDir = a.side === 'home' ? 1 : -1;
+      const mods = a.side === 'home' ? homeMods : awayMods;
+      const ballProg = a.side === 'home' ? b.x : 100 - b.x;
+      const myBacklineX = a.side === 'home' ? homeBacklineX : awayBacklineX;
+
+      if (hasPoss) {
+        const oppLastDef = a.side === 'home' ? awayLastDefX : homeLastDefX;
+
+        if (a.position === 'ATA') {
+          // Joga agressivo no limite da linha de impedimento (como centroavante real!)
+          const maxLegalX =
+            a.side === 'home'
+              ? Math.max(50, oppLastDef, b.x)
+              : Math.min(50, oppLastDef, b.x);
+          const timingDrift = a.runBiasX * 0.55; // oscila no limite da linha
+          const targetLineX =
+            a.side === 'home'
+              ? clamp(Math.min(b.x + 22, maxLegalX + 0.6 + timingDrift), 50, 93)
+              : clamp(Math.max(b.x - 22, maxLegalX - 0.6 + timingDrift), 7, 50);
+          const cutY = b.y < 50 ? 56 + a.runBiasY * 0.6 : 44 + a.runBiasY * 0.6;
+          tx = targetLineX;
+          ty = clamp(cutY, 26, 74);
+          maxSpeed = 16.5;
+        } else if (isWingerRole(a.position)) {
+          const maxLegalX =
+            a.side === 'home'
+              ? Math.max(50, oppLastDef, b.x)
+              : Math.min(50, oppLastDef, b.x);
+          const timingDrift = a.runBiasX * 0.48;
+          const isTopWing = a.baseY < 50;
+          const ballOnMySide = (isTopWing && b.y < 50) || (!isTopWing && b.y >= 50);
+          if (ballOnMySide) {
+            tx =
+              a.side === 'home'
+                ? clamp(Math.min(b.x + 19, maxLegalX + 0.5 + timingDrift), 18, 93)
+                : clamp(Math.max(b.x - 19, maxLegalX - 0.5 + timingDrift), 7, 82);
+            ty = isTopWing
+              ? clamp(12 + a.runBiasY * 0.4, 6, 26)
+              : clamp(88 + a.runBiasY * 0.4, 74, 94);
+          } else {
+            tx =
+              a.side === 'home'
+                ? clamp(Math.min(b.x + 17, maxLegalX + 0.4 + timingDrift), 16, 92)
+                : clamp(Math.max(b.x - 17, maxLegalX - 0.4 + timingDrift), 8, 84);
+            ty = isTopWing ? 36 + a.runBiasY * 0.4 : 64 + a.runBiasY * 0.4;
+          }
+          maxSpeed = 16.5;
+        } else if (isMidfielderRole(a.position)) {
+          if (a.position === 'VOL') {
+            tx = clamp(b.x - attDir * 14 + mods.lineHeight * attDir * 0.4, 18, 82);
+            ty = clamp(50 + (b.y - 50) * 0.45 + a.runBiasY * 0.3, 22, 78);
+          } else if (a.position === 'MEI') {
+            tx = clamp(b.x + attDir * 12 + a.runBiasX * 0.5, 22, 86);
+            ty = clamp(50 + (50 - b.y) * 0.35 + a.runBiasY * 0.6, 20, 80);
+          } else {
+            tx = clamp(b.x + attDir * 4 + a.runBiasX * 0.5, 20, 84);
+            ty = clamp(
+              a.baseY + (b.y - a.baseY) * 0.35 + (b.y < 50 ? 10 : -10),
+              16,
+              84
+            );
+          }
+          maxSpeed = 15.2;
+        } else if (isFullbackRole(a.position)) {
+          const isTopFb = a.baseY < 50;
+          const ballOnMySide = (isTopFb && b.y < 50) || (!isTopFb && b.y >= 50);
+          if (ballOnMySide && ballProg > 40) {
+            tx = clamp(b.x + attDir * 8, 22, 86);
+            ty = isTopFb ? 10 : 90;
+          } else {
+            tx = clamp(myBacklineX + attDir * 5, 14, 86);
+            ty = isTopFb ? 24 : 76;
+          }
+          maxSpeed = 15.8;
+        } else {
+          // Zagueiros mantêm linha coordenada
+          tx = clamp(myBacklineX, 12, 88);
+          ty = clamp(a.baseY + (b.y - 50) * 0.24, 22, 78);
+          maxSpeed = 13.8;
+        }
+      } else {
+        const isFirstPresser = a.id === defPressers.first;
+        const isSecondPresser = a.id === defPressers.second;
+        const ownGoalX = a.side === 'home' ? 0 : 100;
+
+        if (isFirstPresser) {
+          // Respeita o goleiro quando ele está com a bola nas mãos (não invade a pequena área!)
+          if (owner?.isGoalkeeper) {
+            tx = a.side === 'home' ? clamp(b.x - 16, 18, 78) : clamp(b.x + 16, 22, 82);
+            ty = clamp(50 + (a.baseY - 50) * 0.4, 24, 76);
+            maxSpeed = 13.5;
+          } else {
+            const goalDx = ownGoalX - b.x;
+            const goalDy = 50 - b.y;
+            const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+            tx = clamp(b.x + (goalDx / gd) * 1.2, 6, 94);
+            ty = clamp(b.y + (goalDy / gd) * 1.2, 6, 94);
+            maxSpeed = 16.8 * mods.pressIntensity;
+          }
+        } else if (isSecondPresser) {
+          const goalDx = ownGoalX - b.x;
+          const goalDy = 50 - b.y;
+          const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+          tx = clamp(b.x + (goalDx / gd) * 8.5, 8, 92);
+          ty = clamp(b.y + (goalDy / gd) * 8.5 + (a.baseY < 50 ? -4 : 4), 8, 92);
+          maxSpeed = 15.8;
+        } else if (isDefenderRole(a.position) && ballProg < 44) {
+          // Marcação ativa na área / último terço
+          const oppAttackers = world.agents.filter(
+            (o) =>
+              o.side !== a.side &&
+              !o.sentOff &&
+              !o.isGoalkeeper &&
+              (a.side === 'home' ? o.x < 46 : o.x > 54)
+          );
+          const closestAtt = [...oppAttackers].sort(
+            (o1, o2) => dist(a.x, a.y, o1.x, o1.y) - dist(a.x, a.y, o2.x, o2.y)
+          )[0];
+
+          if (closestAtt && dist(a.x, a.y, closestAtt.x, closestAtt.y) < 20) {
+            const goalDx = ownGoalX - closestAtt.x;
+            const goalDy = 50 - closestAtt.y;
+            const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+            tx = clamp(closestAtt.x + (goalDx / gd) * 2.6, 8, 92);
+            ty = clamp(closestAtt.y + (goalDy / gd) * 2.6, 8, 92);
+            maxSpeed = 15.8;
+          } else {
+            tx = clamp(myBacklineX, 10, 90);
+            ty = clamp(a.baseY + (b.y - 50) * 0.35, 10, 90);
+            maxSpeed = 14.5;
+          }
+        } else if (isCenterBackRole(a.position)) {
+          // Linha de zaga alinhada
+          tx = clamp(myBacklineX, 11, 89);
+          ty = clamp(a.baseY + (b.y - 50) * 0.32, 20, 80);
+          maxSpeed = 14.2;
+        } else if (a.position === 'ATA') {
+          tx = a.side === 'home' ? clamp(b.x + 26, 44, 68) : clamp(b.x - 26, 32, 56);
+          ty = clamp(50 + (50 - b.y) * 0.25 + a.runBiasY * 0.3, 25, 75);
+          maxSpeed = 13.5;
+        } else {
+          const shiftX = (b.x - 50) * 0.5 + mods.lineHeight * attDir * 0.6 - attDir * 7;
+          const compactY = a.baseY + (b.y - a.baseY) * 0.38;
+          tx = clamp(a.baseX + shiftX, 11, 89);
+          ty = clamp(compactY, 10, 90);
+          maxSpeed = 14.6;
+        }
+      }
+    }
+
+    // Jogador que acabou de perder dividida fica brevemente mais lento
+    if (a.stumbleTimer > 0) {
+      maxSpeed *= 0.45;
+    }
+    // Punição de agilidade/posicionamento quando fora de posição
+    if (a.fitLevel === 'critical') {
+      maxSpeed *= 0.82;
+    } else if (a.fitLevel === 'out_of_position') {
+      maxSpeed *= 0.93;
+    }
+
+    // Dreno de stamina diferenciado por esforço real (sprint vs trote), posição, FIS e estilo tático
+    if (world.playMode === 'open_play') {
+      const currentSpeed = Math.hypot(a.vx, a.vy);
+      const speedRatio = clamp(currentSpeed / 16.5, 0, 1.2);
+      // Sprints (> 11 u/s) consomem muito mais energia que trote/posicionamento
+      const sprintEffort =
+        speedRatio > 0.65
+          ? 0.55 + Math.pow(speedRatio, 2) * 1.15
+          : 0.14 + speedRatio * 0.35;
+
+      // Diferença forte por atributo FIS (FIS 10 cansa ~2x mais rápido que FIS 18)
+      const fisFactor = clamp(1.62 - a.baseFis * 0.052, 0.65, 1.38);
+
+      // Diferença por papel tático em campo
+      let roleFactor = 1.0;
+      if (a.isGoalkeeper) {
+        roleFactor = 0.14;
+      } else if (isCenterBackRole(a.position)) {
+        roleFactor = 0.58;
+      } else if (a.position === 'ATA') {
+        roleFactor = 0.88;
+      } else if (a.position === 'MEI') {
+        roleFactor = 0.96;
+      } else if (isFullbackRole(a.position) || isWingerRole(a.position)) {
+        roleFactor = 1.24;
+      } else if (a.position === 'MC' || a.position === 'VOL') {
+        roleFactor = 1.16;
+      }
+
+      // Estilo "Pressão alta" desgasta mais o elenco
+      const teamStyle = getTeamInput(world, a.side).tacticalStyle;
+      const styleFactor =
+        teamStyle === 'Pressão alta'
+          ? 1.22
+          : teamStyle === 'Contra-ataque'
+          ? 0.92
+          : 1.0;
+
+      // Conduzir a bola ou pressionar diretamente drena energia extra
+      const actionBonus = b.ownerId === a.id ? 1.25 : 1.0;
+
+      const drain =
+        0.48 * sprintEffort * fisFactor * roleFactor * styleFactor * actionBonus * dt;
+      a.stamina = clamp(a.stamina - drain, 12, 100);
+    }
+
+    // Fadiga reduz velocidade abaixo de 55% de stamina
+    if (a.stamina < 55) {
+      const fatiguePenalty = ((55 - a.stamina) / 43) * 0.25;
+      maxSpeed *= 1 - clamp(fatiguePenalty, 0, 0.25);
+    }
+
+    // Adversário acelera em contra-ataques livres quando o oponente tem defesa exposta (<3 defensores)!
+    const oppShapeNow = a.side === 'home' ? awayShape : homeShape;
+    if (b.lastTeam === a.side && !a.isGoalkeeper && oppShapeNow.defenseExposure > 0) {
+      maxSpeed *= oppShapeNow.defenseExposure === 2 ? 1.24 : 1.12;
+    }
+
+    const dx = tx - a.x;
+    const dy = ty - a.y;
+    const d = Math.hypot(dx, dy);
+
+    if (d > 0.35) {
+      const speed = Math.min(maxSpeed, d * 2.8);
+      const desiredVx = (dx / d) * speed;
+      const desiredVy = (dy / d) * speed;
+      a.vx += (desiredVx - a.vx) * clamp(dt * 7.5, 0, 1);
+      a.vy += (desiredVy - a.vy) * clamp(dt * 7.5, 0, 1);
+    } else {
+      a.vx *= 0.8;
+      a.vy *= 0.8;
+    }
+
+    a.x = clamp(a.x + a.vx * dt, 3, 97);
+    a.y = clamp(a.y + a.vy * dt, 4, 96);
+  }
+
+  // Separação suave (coerente com raio de dividida para nunca causar ping-pong)
+  for (let i = 0; i < world.agents.length; i += 1) {
+    const a = world.agents[i];
+    if (a.sentOff) continue;
+    for (let j = i + 1; j < world.agents.length; j += 1) {
+      const c = world.agents[j];
+      if (c.sentOff) continue;
+      const dx = a.x - c.x;
+      const dy = a.y - c.y;
+      const d = Math.hypot(dx, dy);
+      const minSep = a.side === c.side ? 4.5 : 2.2;
+      if (d > 0.01 && d < minSep) {
+        const push = (minSep - d) * 0.26;
+        const nx = dx / d;
+        const ny = dy / d;
+        a.x = clamp(a.x + nx * push, 3, 97);
+        a.y = clamp(a.y + ny * push, 4, 96);
+        c.x = clamp(c.x - nx * push, 3, 97);
+        c.y = clamp(c.y - ny * push, 4, 96);
+      }
+    }
+  }
+
+  st.ballPosition = { x: b.x, y: b.y };
+
+  // Chance muito rara de lesão muscular em corrida no jogo aberto (~0.2 por partida)
+  if (
+    world.playMode === 'open_play' &&
+    !world.pendingInterruption &&
+    Math.random() < 0.0018 * dt
+  ) {
+    const candidates = world.agents.filter(
+      (a) => !a.sentOff && !a.injured && !a.isGoalkeeper
+    );
+    if (candidates.length > 0) {
+      const victim = candidates[Math.floor(Math.random() * candidates.length)];
+      triggerInjury(world, victim);
+    }
+  }
+}
+
+// ---------- Sistema oficial de substituições e lesões ----------
+
+/**
+ * Regra real FIFA/Brasileirão:
+ * - Até 5 substituições por partida
+ * - Em até 3 paradas com bola rolando (intervalo e pré-jogo NÃO consomem parada!)
+ */
+export function canMakeSubstitution(world: Sim2DWorld, side: TeamSide): boolean {
+  const tracker = world.subs[side];
+  if (tracker.used >= tracker.max) return false;
+  if (tracker.bench.length === 0) return false;
+  const isFreeWindow =
+    world.state.phase === 'half_time' || world.state.phase === 'pre_match';
+  if (!isFreeWindow && tracker.windowsUsed >= tracker.maxWindows) return false;
+  return true;
+}
+
+export function applySubstitutions2D(
+  world: Sim2DWorld,
+  side: TeamSide,
+  changes: { outPlayerId: string; inPlayerId: string }[],
+  swaps?: { idA: string; idB: string }[]
+): { ok: boolean; error?: string } {
+  const tracker = world.subs[side];
+  const isFreeWindow =
+    world.state.phase === 'half_time' || world.state.phase === 'pre_match';
+
+  if (changes.length > 0) {
+    if (tracker.used + changes.length > tracker.max) {
+      return { ok: false, error: 'Limite máximo de 5 substituições atingido.' };
+    }
+    if (!isFreeWindow && tracker.windowsUsed >= tracker.maxWindows) {
+      return { ok: false, error: 'Limite de 3 paradas de substituição atingido.' };
+    }
+  }
+
+  const teamShort = getTeamInput(world, side).team.shortName;
+
+  for (const ch of changes) {
+    const outIdx = world.agents.findIndex(
+      (a) => a.id === ch.outPlayerId && a.side === side && !a.sentOff
+    );
+    const inIdx = tracker.bench.findIndex((p) => p.id === ch.inPlayerId);
+    if (outIdx === -1 || inIdx === -1) continue;
+
+    const outAgent = world.agents[outIdx];
+    const inPlayer = tracker.bench[inIdx];
+
+    const naturalPositions =
+      inPlayer.positions && inPlayer.positions.length > 0
+        ? inPlayer.positions
+        : [inPlayer.position];
+    const isNaturalGk = Boolean(
+      inPlayer.isGoalkeeper || naturalPositions.includes('GOL')
+    );
+    const baseFin = getStat(inPlayer, 'fin');
+    const basePas = getStat(inPlayer, 'pas');
+    const baseDri = getStat(inPlayer, 'dri');
+    const baseFis = getStat(inPlayer, 'fis');
+    const baseDef = getStat(inPlayer, 'def');
+
+    // Reserva entra herdando a posição tática e coordenadas do jogador que saiu
+    const newAgent: Agent2D = {
+      id: inPlayer.id,
+      number: inPlayer.number,
+      name: inPlayer.name,
+      side,
+      position: outAgent.position,
+      isGoalkeeper: outAgent.position === 'GOL',
+      naturalPositions,
+      isNaturalGoalkeeper: isNaturalGk,
+      fitLevel: 'natural',
+      fitMultiplier: 1.0,
+      baseOvr: inPlayer.ovr,
+      baseFin,
+      basePas,
+      baseDri,
+      baseFis,
+      baseDef,
+      ovr: inPlayer.ovr,
+      fin: baseFin,
+      pas: basePas,
+      dri: baseDri,
+      fis: baseFis,
+      def: baseDef,
+      x: outAgent.x,
+      y: outAgent.y,
+      vx: 0,
+      vy: 0,
+      baseX: outAgent.baseX,
+      baseY: outAgent.baseY,
+      sentOff: false,
+      injured: false,
+      stamina: 100,
+      yellowCards: 0,
+      decisionTimer: 0.35,
+      touchCooldown: 0,
+      protectTimer: 0,
+      stumbleTimer: 0,
+      receivedFromId: null,
+      runBiasX: 0,
+      runBiasY: 0,
+      runBiasTimer: 2.0,
+    };
+    applyPositionFitToAgent(newAgent);
+
+    world.agents[outIdx] = newAgent;
+    if (world.ball.ownerId === outAgent.id) {
+      world.ball.ownerId = newAgent.id;
+    }
+
+    tracker.bench.splice(inIdx, 1);
+    tracker.subbedOutIds.push(outAgent.id);
+    tracker.used += 1;
+
+    pushEvent(world, {
+      type: 'substitution',
+      side,
+      playerId: newAgent.id,
+      playerName: newAgent.name,
+      text: `Substituição (${teamShort}): entra ${newAgent.name} (#${newAgent.number}), sai ${outAgent.name}.`,
+      pitchPosition: { x: newAgent.x, y: newAgent.y },
+      isKeyEvent: true,
+    });
+  }
+
+  if (changes.length > 0 && !isFreeWindow) {
+    tracker.windowsUsed += 1;
+  }
+
+  // Trocas de posição tática entre jogadores em campo (útil após expulsão!)
+  if (swaps && swaps.length > 0) {
+    for (const sw of swaps) {
+      const a = world.agents.find((x) => x.id === sw.idA && x.side === side);
+      const c = world.agents.find((x) => x.id === sw.idB && x.side === side);
+      if (!a || !c) continue;
+      const tmpBaseX = a.baseX;
+      const tmpBaseY = a.baseY;
+      const tmpPos = a.position;
+      const tmpGk = a.isGoalkeeper;
+      a.baseX = c.baseX;
+      a.baseY = c.baseY;
+      a.position = c.position;
+      a.isGoalkeeper = c.isGoalkeeper;
+      c.baseX = tmpBaseX;
+      c.baseY = tmpBaseY;
+      c.position = tmpPos;
+      c.isGoalkeeper = tmpGk;
+      applyPositionFitToAgent(a);
+      applyPositionFitToAgent(c);
+    }
+  }
+
+  world.pendingInterruption = null;
+  return { ok: true };
+}
+
+/** Caso um jogador lesione e o time não tenha mais substituições/paradas, sai de campo */
+export function dismissInjuryWithoutSub(
+  world: Sim2DWorld,
+  side: TeamSide,
+  playerId: string
+): void {
+  const agent = world.agents.find((a) => a.id === playerId && a.side === side);
+  if (agent && agent.injured) {
+    agent.sentOff = true;
+    if (world.ball.ownerId === agent.id) {
+      world.ball.ownerId = null;
+    }
+  }
+  world.pendingInterruption = null;
+}
+
+function triggerInjury(world: Sim2DWorld, victim: Agent2D): void {
+  const side = victim.side;
+  const teamShort = getTeamInput(world, side).team.shortName;
+  victim.injured = true;
+  world.subs[side].injuredIds.push(victim.id);
+
+  pushEvent(world, {
+    type: 'injury',
+    side,
+    playerId: victim.id,
+    playerName: victim.name,
+    text: `LESÃO! ${victim.name} (${teamShort}) cai sentindo e não consegue continuar na partida!`,
+    pitchPosition: { x: victim.x, y: victim.y },
+    isKeyEvent: true,
+  });
+
+  if (side === world.userSide) {
+    world.pendingInterruption = {
+      type: 'injury',
+      side,
+      playerId: victim.id,
+      playerName: victim.name,
+    };
+  } else {
+    // IA adversária substitui automaticamente o lesionado
+    if (canMakeSubstitution(world, side)) {
+      const bench = world.subs[side].bench;
+      const bestSub =
+        bench.find((p) => p.position === victim.position) ??
+        bench.find((p) => !p.isGoalkeeper) ??
+        bench[0];
+      if (bestSub) {
+        applySubstitutions2D(world, 'away', [
+          { outPlayerId: victim.id, inPlayerId: bestSub.id },
+        ]);
+        return;
+      }
+    }
+    dismissInjuryWithoutSub(world, 'away', victim.id);
+  }
+}
+
+export interface PlayerMatchRating {
+  playerId: string;
+  name: string;
+  number: number;
+  position: string;
+  side: TeamSide;
+  rating: number;
+  goals: number;
+  assists: number;
+  yellowCards: number;
+  redCard: boolean;
+}
+
+/**
+ * Calcula notas pós-jogo (3.5 a 10.0) de todos os jogadores e elege o Craque da Partida (MOTM).
+ */
+export function computeMatchRatings(world: Sim2DWorld): {
+  ratings: PlayerMatchRating[];
+  motm: PlayerMatchRating | null;
+} {
+  const { events, score } = world.state;
+  const ratings: PlayerMatchRating[] = world.agents.map((a) => {
+    let rating = 6.2 + (a.ovr - 78) * 0.025;
+    let goals = 0;
+    let assists = 0;
+    let yellowCards = a.yellowCards;
+    const redCard = a.sentOff && !a.injured;
+
+    for (const ev of events) {
+      if (ev.type === 'goal') {
+        if (ev.playerId === a.id) {
+          goals += 1;
+          rating += ev.goalType === 'olympic' ? 1.8 : 1.25;
+        }
+        if (ev.assistPlayerId === a.id) {
+          assists += 1;
+          rating += 0.75;
+        }
+      } else if (ev.type === 'shot_saved' && a.isGoalkeeper && ev.side !== a.side) {
+        rating += 0.35;
+      } else if (ev.type === 'penalty_missed' && a.isGoalkeeper && ev.side !== a.side) {
+        rating += 0.9;
+      }
+    }
+
+    if (yellowCards > 0) rating -= 0.45 * yellowCards;
+    if (redCard) rating -= 1.6;
+
+    const myScore = a.side === 'home' ? score.home : score.away;
+    const oppScore = a.side === 'home' ? score.away : score.home;
+    if (myScore > oppScore) rating += 0.35;
+    else if (myScore < oppScore) rating -= 0.25;
+
+    if (oppScore === 0 && (a.isGoalkeeper || isDefenderRole(a.position))) {
+      rating += 0.55;
+    }
+
+    const clamped = Math.round(clamp(rating, 3.5, 10.0) * 10) / 10;
+    return {
+      playerId: a.id,
+      name: a.name,
+      number: a.number,
+      position: a.position,
+      side: a.side,
+      rating: clamped,
+      goals,
+      assists,
+      yellowCards,
+      redCard,
+    };
+  });
+
+  ratings.sort((x, y) => y.rating - x.rating);
+  return {
+    ratings,
+    motm: ratings[0] ?? null,
+  };
+}
+
+/** Extrai a stamina final de TODOS os 22 atletas em campo (usuário + adversário) ao apito final */
+export function extractHomeFinalStamina(
+  world: Sim2DWorld
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const a of world.agents) {
+    out[a.id] = Math.round(a.stamina);
+  }
+  return out;
+}
+
+export function fastForwardSim2D(world: Sim2DWorld): void {
+  let guard = 0;
+  while (world.state.phase !== 'full_time' && guard < 15000) {
+    if (world.state.phase === 'half_time') {
+      startSecondHalf2D(world);
+    }
+    // Se houver interrupção durante "Simular Fim", resolve automaticamente
+    if (world.pendingInterruption) {
+      const intr = world.pendingInterruption;
+      if (intr.type === 'injury') {
+        if (canMakeSubstitution(world, intr.side)) {
+          const bench = world.subs[intr.side].bench;
+          const victim = world.agents.find((a) => a.id === intr.playerId);
+          const bestSub =
+            bench.find((p) => p.position === victim?.position) ??
+            bench.find((p) => !p.isGoalkeeper) ??
+            bench[0];
+          if (bestSub) {
+            applySubstitutions2D(world, intr.side, [
+              { outPlayerId: intr.playerId, inPlayerId: bestSub.id },
+            ]);
+          } else {
+            dismissInjuryWithoutSub(world, intr.side, intr.playerId);
+          }
+        } else {
+          dismissInjuryWithoutSub(world, intr.side, intr.playerId);
+        }
+      } else {
+        world.pendingInterruption = null;
+      }
+    }
+    stepSim2D(world, 0.05);
+    guard += 1;
+  }
+}

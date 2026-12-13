@@ -10,6 +10,10 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.pedrodavii.footsim",
+      "permissions": [
+        "VIBRATE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -23,6 +27,12 @@
     },
     "plugins": [
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "69a50052-2ee6-4e3e-8a9a-4cdbdb832325"
+      }
+    },
+    "owner": "pedro_davii"
   }
 }

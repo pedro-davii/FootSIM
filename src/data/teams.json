@@ -3,8 +3,9 @@
     "id": "flamengo",
     "name": "Flamengo",
     "shortName": "FLA",
+    "stadium": "Maracanã",
     "primaryColor": "#C8200A",
-    "secondaryColor": "#000000",
+    "secondaryColor": "#111111",
     "accentColor": "#FFFFFF",
     "crestStyle": "flamengo"
   },
@@ -12,27 +13,190 @@
     "id": "fluminense",
     "name": "Fluminense",
     "shortName": "FLU",
+    "stadium": "Maracanã",
     "primaryColor": "#005A2B",
     "secondaryColor": "#8C0E28",
     "accentColor": "#FFFFFF",
     "crestStyle": "fluminense"
   },
   {
-    "id": "botafogo",
-    "name": "Botafogo",
-    "shortName": "BOT",
-    "primaryColor": "#000000",
-    "secondaryColor": "#FFFFFF",
-    "accentColor": "#FFFFFF",
-    "crestStyle": "botafogo"
-  },
-  {
     "id": "vasco",
     "name": "Vasco da Gama",
     "shortName": "VAS",
-    "primaryColor": "#000000",
+    "stadium": "São Januário",
+    "primaryColor": "#111111",
     "secondaryColor": "#FFFFFF",
     "accentColor": "#E30613",
     "crestStyle": "vasco"
+  },
+  {
+    "id": "palmeiras",
+    "name": "Palmeiras",
+    "shortName": "PAL",
+    "stadium": "Allianz Parque",
+    "primaryColor": "#006437",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "corinthians",
+    "name": "Corinthians",
+    "shortName": "COR",
+    "stadium": "Neo Química Arena",
+    "primaryColor": "#F8FAFC",
+    "secondaryColor": "#111111",
+    "accentColor": "#111111",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "sao-paulo",
+    "name": "São Paulo",
+    "shortName": "SAO",
+    "stadium": "MorumBIS",
+    "primaryColor": "#C8102E",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#111111",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "santos",
+    "name": "Santos",
+    "shortName": "SAN",
+    "stadium": "Vila Belmiro",
+    "primaryColor": "#F8FAFC",
+    "secondaryColor": "#111111",
+    "accentColor": "#FACC15",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "cruzeiro",
+    "name": "Cruzeiro",
+    "shortName": "CRU",
+    "stadium": "Mineirão",
+    "primaryColor": "#003DA5",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "atletico-mg",
+    "name": "Atlético Mineiro",
+    "shortName": "CAM",
+    "stadium": "Arena MRV",
+    "primaryColor": "#111111",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "gremio",
+    "name": "Grêmio",
+    "shortName": "GRE",
+    "stadium": "Arena do Grêmio",
+    "primaryColor": "#0D80BF",
+    "secondaryColor": "#111111",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "bahia",
+    "name": "Bahia",
+    "shortName": "BAH",
+    "stadium": "Arena Fonte Nova",
+    "primaryColor": "#005CA9",
+    "secondaryColor": "#E30613",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "vitoria",
+    "name": "Vitória",
+    "shortName": "VIT",
+    "stadium": "Barradão",
+    "primaryColor": "#C8102E",
+    "secondaryColor": "#111111",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "fortaleza",
+    "name": "Fortaleza",
+    "shortName": "FOR",
+    "stadium": "Castelão",
+    "primaryColor": "#003DA5",
+    "secondaryColor": "#D51920",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "athletico-pr",
+    "name": "Athletico Paranaense",
+    "shortName": "CAP",
+    "stadium": "Ligga Arena",
+    "primaryColor": "#C8102E",
+    "secondaryColor": "#111111",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "coritiba",
+    "name": "Coritiba",
+    "shortName": "CFC",
+    "stadium": "Couto Pereira",
+    "primaryColor": "#005A32",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "bragantino",
+    "name": "Red Bull Bragantino",
+    "shortName": "RBB",
+    "stadium": "Nabi Abi Chedid",
+    "primaryColor": "#F8FAFC",
+    "secondaryColor": "#D51920",
+    "accentColor": "#D51920",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "juventude",
+    "name": "Juventude",
+    "shortName": "JUV",
+    "stadium": "Alfredo Jaconi",
+    "primaryColor": "#00843D",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "mirassol",
+    "name": "Mirassol",
+    "shortName": "MIR",
+    "stadium": "Maião",
+    "primaryColor": "#FACC15",
+    "secondaryColor": "#007A3D",
+    "accentColor": "#007A3D",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "novorizontino",
+    "name": "Novorizontino",
+    "shortName": "NOV",
+    "stadium": "Jorge Ismael de Biasi",
+    "primaryColor": "#FACC15",
+    "secondaryColor": "#111111",
+    "accentColor": "#111111",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "vila-nova",
+    "name": "Vila Nova",
+    "shortName": "VIL",
+    "stadium": "OBA",
+    "primaryColor": "#C8102E",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
   }
 ]

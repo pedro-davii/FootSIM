@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-13T16:49:37.555Z",
-  "clubCount": 15,
-  "playerCount": 517,
+  "generatedAt": "2026-12-13T18:59:01.444Z",
+  "clubCount": 20,
+  "playerCount": 692,
   "clubs": {
     "athletico-pr": {
       "id": "athletico-pr",
@@ -10106,6 +10106,3445 @@
             "def": 5
           },
           "ovr": 77
+        }
+      ]
+    },
+    "vila-nova": {
+      "id": "vila-nova",
+      "name": "Vila Nova",
+      "players": [
+        {
+          "id": "vila-nova-1-junior-todinho",
+          "name": "Júnior Todinho",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 13,
+            "dri": 16,
+            "fis": 16,
+            "def": 7
+          },
+          "ovr": 84
+        },
+        {
+          "id": "vila-nova-2-bruno-xavier",
+          "name": "Bruno Xavier",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 12,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-3-elias",
+          "name": "Elias",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-4-higor",
+          "name": "Higor",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 16
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-5-higor-meritao",
+          "name": "Higor Meritão",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-6-joao-vieira",
+          "name": "João Vieira",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-7-tiago-pagnussat",
+          "name": "Tiago Pagnussat",
+          "age": 36,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 8,
+            "fis": 14,
+            "def": 15
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-8-walisson-maia",
+          "name": "Walisson Maia",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 8,
+            "fis": 14,
+            "def": 15
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vila-nova-9-arilson",
+          "name": "Arílson",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-10-dodo",
+          "name": "Dodô",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 14,
+            "fis": 12,
+            "def": 9
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-11-emerson-urso",
+          "name": "Emerson Urso",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-12-guilherme-parede",
+          "name": "Guilherme Parede",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 12,
+            "dri": 14,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-13-halls",
+          "name": "Halls",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-14-kozlinski",
+          "name": "Kozlinski",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-15-pedro-romano",
+          "name": "Pedro Romano",
+          "age": 23,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-16-weverton",
+          "name": "Weverton",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-17-willian-formiga",
+          "name": "Willian Formiga",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vila-nova-18-andre-luis",
+          "name": "André Luís",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 14,
+            "fis": 14,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-19-diego-torres",
+          "name": "Diego Torres",
+          "age": 36,
+          "nationality": "Argentina",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 14,
+            "dri": 14,
+            "fis": 11,
+            "def": 8
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-20-hericles",
+          "name": "Héricles",
+          "age": 24,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-21-lucas-gabriel",
+          "name": "Lucas Gabriel",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 13,
+            "dri": 14,
+            "fis": 13,
+            "def": 9
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-22-lucas-sena",
+          "name": "Lucas Sena",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-23-leo-cesar",
+          "name": "Léo César",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-24-marcondes",
+          "name": "Marcondes",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vila-nova-25-gabriel-poveda",
+          "name": "Gabriel Poveda",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 11,
+            "dri": 11,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 79
+        },
+        {
+          "id": "vila-nova-26-gustavo-paje",
+          "name": "Gustavo Pajé",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 12,
+            "dri": 14,
+            "fis": 14,
+            "def": 7
+          },
+          "ovr": 79
+        },
+        {
+          "id": "vila-nova-27-ruan-ribeiro",
+          "name": "Ruan Ribeiro",
+          "age": 23,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 10,
+            "dri": 12,
+            "fis": 15,
+            "def": 6
+          },
+          "ovr": 79
+        },
+        {
+          "id": "vila-nova-28-vitor-graziani",
+          "name": "Vitor Graziani",
+          "age": 23,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 79
+        },
+        {
+          "id": "vila-nova-29-vinicius-azevedo",
+          "name": "Vinícius Azevedo",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        },
+        {
+          "id": "vila-nova-30-daniel-amorim",
+          "name": "Daniel Amorim",
+          "age": 37,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 10,
+            "dri": 10,
+            "fis": 13,
+            "def": 6
+          },
+          "ovr": 77
+        }
+      ]
+    },
+    "mirassol": {
+      "id": "mirassol",
+      "name": "Mirassol",
+      "players": [
+        {
+          "id": "mirassol-1-reinaldo",
+          "name": "Reinaldo",
+          "age": 37,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 16,
+            "dri": 14,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 84
+        },
+        {
+          "id": "mirassol-2-willian-machado",
+          "name": "Willian Machado",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 8,
+            "fis": 16,
+            "def": 16
+          },
+          "ovr": 84
+        },
+        {
+          "id": "mirassol-3-chico",
+          "name": "Chico",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 15,
+            "dri": 15,
+            "fis": 13,
+            "def": 9
+          },
+          "ovr": 83
+        },
+        {
+          "id": "mirassol-4-negueba",
+          "name": "Negueba",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 16,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 83
+        },
+        {
+          "id": "mirassol-5-neto-moura",
+          "name": "Neto Moura",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 13,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "mirassol-6-alesson",
+          "name": "Alesson",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 13,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-7-denilson",
+          "name": "Denilson",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 14,
+            "dri": 13,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-8-gustavo-cazonatti",
+          "name": "Gustavo Cazonatti",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-9-igor-formiga",
+          "name": "Igor Formiga",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-10-jose-aldo",
+          "name": "José Aldo",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 14,
+            "fis": 14,
+            "def": 11
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-11-lucas-oliveira",
+          "name": "Lucas Oliveira",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-12-wallisson",
+          "name": "Wallisson",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-13-walter",
+          "name": "Walter",
+          "age": 39,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 16
+          },
+          "ovr": 82
+        },
+        {
+          "id": "mirassol-14-alex-muralha",
+          "name": "Alex Muralha",
+          "age": 37,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-15-daniel-borges",
+          "name": "Daniel Borges",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-16-elias",
+          "name": "Elias",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-17-fernandinho",
+          "name": "Fernandinho",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-18-georgemy",
+          "name": "Georgemy",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-19-gustavo-mosquito",
+          "name": "Gustavo Mosquito",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-20-japa",
+          "name": "Japa",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 13,
+            "dri": 13,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-21-joao-victor",
+          "name": "João Victor",
+          "age": 24,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-22-shaylon",
+          "name": "Shaylon",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 15,
+            "dri": 14,
+            "fis": 12,
+            "def": 9
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-23-victor-luis",
+          "name": "Victor Luis",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "mirassol-24-andre-luis",
+          "name": "André Luis",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 11,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 80
+        },
+        {
+          "id": "mirassol-25-carlos-eduardo",
+          "name": "Carlos Eduardo",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 14,
+            "fis": 14,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "mirassol-26-edson-carioca",
+          "name": "Edson Carioca",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 14,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "mirassol-27-eduardo",
+          "name": "Eduardo",
+          "age": 36,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 13,
+            "fis": 12,
+            "def": 9
+          },
+          "ovr": 80
+        },
+        {
+          "id": "mirassol-28-gabriel-knesowitsch",
+          "name": "Gabriel Knesowitsch",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "mirassol-29-luiz-filipe",
+          "name": "Luiz Filipe",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 12,
+            "dri": 14,
+            "fis": 14,
+            "def": 7
+          },
+          "ovr": 79
+        },
+        {
+          "id": "mirassol-30-thomazella",
+          "name": "Thomazella",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 11,
+            "dri": 6,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 79
+        },
+        {
+          "id": "mirassol-31-ze-roberto",
+          "name": "Zé Roberto",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 11,
+            "dri": 11,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 79
+        },
+        {
+          "id": "mirassol-32-bruno-santos",
+          "name": "Bruno Santos",
+          "age": 23,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        }
+      ]
+    },
+    "santos": {
+      "id": "santos",
+      "name": "Santos",
+      "players": [
+        {
+          "id": "santos-1-neymar",
+          "name": "Neymar",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 16,
+            "pas": 18,
+            "dri": 18,
+            "fis": 12,
+            "def": 8
+          },
+          "ovr": 87
+        },
+        {
+          "id": "santos-2-benjamin-rollheiser",
+          "name": "Benjamín Rollheiser",
+          "age": 26,
+          "nationality": "Argentina",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 15,
+            "dri": 16,
+            "fis": 14,
+            "def": 8
+          },
+          "ovr": 84
+        },
+        {
+          "id": "santos-3-gabriel-barbosa",
+          "name": "Gabriel Barbosa",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 16,
+            "pas": 13,
+            "dri": 14,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 84
+        },
+        {
+          "id": "santos-4-gabriel-menino",
+          "name": "Gabriel Menino",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 15,
+            "dri": 14,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 84
+        },
+        {
+          "id": "santos-5-lucas-verissimo",
+          "name": "Lucas Veríssimo",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 9,
+            "fis": 16,
+            "def": 16
+          },
+          "ovr": 84
+        },
+        {
+          "id": "santos-6-philippe-coutinho",
+          "name": "Philippe Coutinho",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 17,
+            "dri": 16,
+            "fis": 12,
+            "def": 8
+          },
+          "ovr": 84
+        },
+        {
+          "id": "santos-7-arthur",
+          "name": "Arthur",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 16,
+            "dri": 15,
+            "fis": 13,
+            "def": 13
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-8-everton-cebolinha",
+          "name": "Everton Cebolinha",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 14,
+            "dri": 16,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-9-gabriel-brazao",
+          "name": "Gabriel Brazão",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 13,
+            "dri": 7,
+            "fis": 14,
+            "def": 16
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-10-igor-vinicius",
+          "name": "Igor Vinícius",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-11-rodinei",
+          "name": "Rodinei",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 14,
+            "dri": 14,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-12-willian-arao",
+          "name": "Willian Arão",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 15
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-13-alvaro-barreal",
+          "name": "Álvaro Barreal",
+          "age": 26,
+          "nationality": "Argentina",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 14,
+            "dri": 15,
+            "fis": 15,
+            "def": 9
+          },
+          "ovr": 83
+        },
+        {
+          "id": "santos-14-alexis-duarte",
+          "name": "Alexis Duarte",
+          "age": 26,
+          "nationality": "Paraguai",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-15-christian-oliva",
+          "name": "Christian Oliva",
+          "age": 30,
+          "nationality": "Uruguai",
+          "position": "VOL",
+          "positions": [
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-16-gabriel-bontempo",
+          "name": "Gabriel Bontempo",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 14,
+            "dri": 15,
+            "fis": 14,
+            "def": 9
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-17-gonzalo-escobar",
+          "name": "Gonzalo Escobar",
+          "age": 29,
+          "nationality": "Argentina",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 14,
+            "dri": 12,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-18-gustavo-caballero",
+          "name": "Gustavo Caballero",
+          "age": 25,
+          "nationality": "Paraguai",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-19-moises",
+          "name": "Moisés",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "santos-20-diogenes",
+          "name": "Diógenes",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 14,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-21-gustavo-henrique",
+          "name": "Gustavo Henrique",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-22-ivaldo",
+          "name": "Ivaldo",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-23-joao-paulo",
+          "name": "João Paulo",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-24-joao-schmidt",
+          "name": "João Schmidt",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-25-luan-peres",
+          "name": "Luan Peres",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG",
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 10,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-26-luisao",
+          "name": "Luisão",
+          "age": 23,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-27-marcelo-torrez",
+          "name": "Marcelo Torrez",
+          "age": 21,
+          "nationality": "Bolívia",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-28-miguel-terceros",
+          "name": "Miguel Terceros",
+          "age": 22,
+          "nationality": "Bolívia",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 15,
+            "fis": 14,
+            "def": 8
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-29-nathan-santos",
+          "name": "Nathan Santos",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-30-rony",
+          "name": "Rony",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 12,
+            "dri": 14,
+            "fis": 16,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-31-thaciano",
+          "name": "Thaciano",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 9
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-32-vinicius-lira",
+          "name": "Vinicius Lira",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 16,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "santos-33-davizinho",
+          "name": "Davizinho",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 12,
+            "dri": 14,
+            "fis": 15,
+            "def": 10
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-34-hyan",
+          "name": "Hyan",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 13,
+            "dri": 13,
+            "fis": 14,
+            "def": 11
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-35-joao-ananias",
+          "name": "João Ananias",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-36-kevyson",
+          "name": "Kevyson",
+          "age": 22,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-37-lima",
+          "name": "Lima",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 13,
+            "fis": 13,
+            "def": 9
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-38-patrick",
+          "name": "Patrick",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 13,
+            "dri": 13,
+            "fis": 13,
+            "def": 10
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-39-pepe-fermino",
+          "name": "Pepê Fermino",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 13,
+            "dri": 14,
+            "fis": 13,
+            "def": 9
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-40-rafael-gonzaga",
+          "name": "Rafael Gonzaga",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-41-robinho-jr",
+          "name": "Robinho Jr.",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 12,
+            "dri": 15,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-42-samuel-pierri",
+          "name": "Samuel Pierri",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 11,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 80
+        },
+        {
+          "id": "santos-43-enzo-boer",
+          "name": "Enzo Boer",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 10,
+            "pas": 13,
+            "dri": 13,
+            "fis": 13,
+            "def": 8
+          },
+          "ovr": 79
+        },
+        {
+          "id": "santos-44-hayner",
+          "name": "Hayner",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD",
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 79
+        },
+        {
+          "id": "santos-45-joao-alencar",
+          "name": "João Alencar",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 79
+        },
+        {
+          "id": "santos-46-mateus-xavier",
+          "name": "Mateus Xavier",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 14,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 79
+        },
+        {
+          "id": "santos-47-rodrigo-falcao",
+          "name": "Rodrigo Falcão",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 11,
+            "dri": 6,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 79
+        },
+        {
+          "id": "santos-48-andrey-quintino",
+          "name": "Andrey Quintino",
+          "age": 20,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        },
+        {
+          "id": "santos-49-joao-pedro",
+          "name": "João Pedro",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 11,
+            "dri": 6,
+            "fis": 13,
+            "def": 13
+          },
+          "ovr": 78
+        },
+        {
+          "id": "santos-50-rafael-freitas",
+          "name": "Rafael Freitas",
+          "age": 20,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        },
+        {
+          "id": "santos-51-davi-fernandes",
+          "name": "Davi Fernandes",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 77
+        },
+        {
+          "id": "santos-52-fernando-pradella",
+          "name": "Fernando Pradella",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 77
+        },
+        {
+          "id": "santos-53-nadson",
+          "name": "Nadson",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 77
+        },
+        {
+          "id": "santos-54-pedro-assis",
+          "name": "Pedro Assis",
+          "age": 19,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 77
+        }
+      ]
+    },
+    "vitoria": {
+      "id": "vitoria",
+      "name": "Vitória",
+      "players": [
+        {
+          "id": "vitoria-1-matheuzinho",
+          "name": "Matheuzinho",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 16,
+            "dri": 16,
+            "fis": 14,
+            "def": 10
+          },
+          "ovr": 85
+        },
+        {
+          "id": "vitoria-2-gabriel-baralhas",
+          "name": "Gabriel Baralhas",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 12,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "vitoria-3-jamerson",
+          "name": "Jamerson",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "vitoria-4-lucas-arcanjo",
+          "name": "Lucas Arcanjo",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 13,
+            "dri": 7,
+            "fis": 14,
+            "def": 16
+          },
+          "ovr": 83
+        },
+        {
+          "id": "vitoria-5-leo-naldi",
+          "name": "Léo Naldi",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 14,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "vitoria-6-wagner-leonardo",
+          "name": "Wagner Leonardo",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 9,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 83
+        },
+        {
+          "id": "vitoria-7-claudinho",
+          "name": "Claudinho",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-8-erick",
+          "name": "Erick",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-9-filipe-machado",
+          "name": "Filipe Machado",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 14,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-10-lucas-esteves",
+          "name": "Lucas Esteves",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE",
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-11-ronald",
+          "name": "Ronald",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-12-willian-oliveira",
+          "name": "Willian Oliveira",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "vitoria-13-alerrandro",
+          "name": "Alerrandro",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 15,
+            "pas": 11,
+            "dri": 12,
+            "fis": 15,
+            "def": 6
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-14-edu",
+          "name": "Edu",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-15-gustavo-mosquito",
+          "name": "Gustavo Mosquito",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-16-leo-pereira",
+          "name": "Léo Pereira",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-17-matheus-goncalves",
+          "name": "Matheus Gonçalves",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 15,
+            "fis": 14,
+            "def": 8
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-18-pepe",
+          "name": "Pepê",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 14,
+            "fis": 13,
+            "def": 10
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-19-raul-caceres",
+          "name": "Raúl Cáceres",
+          "age": 35,
+          "nationality": "Paraguai",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-20-renato-kayzer",
+          "name": "Renato Kayzer",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 15,
+            "pas": 11,
+            "dri": 12,
+            "fis": 15,
+            "def": 6
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-21-ryller",
+          "name": "Ryller",
+          "age": 32,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 11,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "vitoria-22-alexandre-fintelman",
+          "name": "Alexandre Fintelman",
+          "age": 33,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-23-carlos-eduardo",
+          "name": "Carlos Eduardo",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 14,
+            "fis": 14,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-24-fabri",
+          "name": "Fabri",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 14,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-25-janderson",
+          "name": "Janderson",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 11,
+            "dri": 14,
+            "fis": 16,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-26-kauan",
+          "name": "Kauan",
+          "age": 21,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 13,
+            "dri": 14,
+            "fis": 13,
+            "def": 8
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-27-muriel",
+          "name": "Muriel",
+          "age": 39,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-28-neris",
+          "name": "Neris",
+          "age": 34,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-29-osvaldo",
+          "name": "Osvaldo",
+          "age": 39,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 15,
+            "fis": 12,
+            "def": 7
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-30-thiaguinho",
+          "name": "Thiaguinho",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 13,
+            "dri": 14,
+            "fis": 14,
+            "def": 9
+          },
+          "ovr": 80
+        },
+        {
+          "id": "vitoria-31-everaldo",
+          "name": "Everaldo",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 11,
+            "dri": 11,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        },
+        {
+          "id": "vitoria-32-fabio-soares",
+          "name": "Fábio Soares",
+          "age": 24,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 10,
+            "dri": 12,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 78
+        },
+        {
+          "id": "vitoria-33-luiz-adriano",
+          "name": "Luiz Adriano",
+          "age": 39,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 12,
+            "dri": 10,
+            "fis": 12,
+            "def": 6
+          },
+          "ovr": 78
+        }
+      ]
+    },
+    "bahia": {
+      "id": "bahia",
+      "name": "Bahia",
+      "players": [
+        {
+          "id": "bahia-1-jean-lucas",
+          "name": "Jean Lucas",
+          "age": 28,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 15,
+            "dri": 15,
+            "fis": 16,
+            "def": 13
+          },
+          "ovr": 86
+        },
+        {
+          "id": "bahia-2-luciano-juba",
+          "name": "Luciano Juba",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 16,
+            "dri": 15,
+            "fis": 15,
+            "def": 13
+          },
+          "ovr": 86
+        },
+        {
+          "id": "bahia-3-everton-ribeiro",
+          "name": "Éverton Ribeiro",
+          "age": 37,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 17,
+            "dri": 16,
+            "fis": 11,
+            "def": 9
+          },
+          "ovr": 85
+        },
+        {
+          "id": "bahia-4-erick-pulga",
+          "name": "Erick Pulga",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "PE",
+          "positions": [
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 13,
+            "dri": 16,
+            "fis": 16,
+            "def": 8
+          },
+          "ovr": 84
+        },
+        {
+          "id": "bahia-5-rodrigo-nestor",
+          "name": "Rodrigo Nestor",
+          "age": 26,
+          "nationality": "Brasil",
+          "position": "MC",
+          "positions": [
+            "MC",
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 16,
+            "dri": 15,
+            "fis": 14,
+            "def": 11
+          },
+          "ovr": 84
+        },
+        {
+          "id": "bahia-6-caio-alexandre",
+          "name": "Caio Alexandre",
+          "age": 27,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 9,
+            "pas": 15,
+            "dri": 13,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "bahia-7-cristian-olivera",
+          "name": "Cristian Olivera",
+          "age": 24,
+          "nationality": "Uruguai",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 13,
+            "pas": 13,
+            "dri": 15,
+            "fis": 17,
+            "def": 7
+          },
+          "ovr": 83
+        },
+        {
+          "id": "bahia-8-erick",
+          "name": "Erick",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "VOL",
+          "positions": [
+            "VOL",
+            "MC"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 12,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 83
+        },
+        {
+          "id": "bahia-9-nicolas-acevedo",
+          "name": "Nicolás Acevedo",
+          "age": 27,
+          "nationality": "Uruguai",
+          "position": "VOL",
+          "positions": [
+            "VOL"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 14,
+            "dri": 12,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 83
+        },
+        {
+          "id": "bahia-10-ronaldo",
+          "name": "Ronaldo",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 4,
+            "pas": 13,
+            "dri": 7,
+            "fis": 14,
+            "def": 16
+          },
+          "ovr": 83
+        },
+        {
+          "id": "bahia-11-alejo-veliz",
+          "name": "Alejo Véliz",
+          "age": 23,
+          "nationality": "Argentina",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 15,
+            "pas": 11,
+            "dri": 12,
+            "fis": 16,
+            "def": 6
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-12-cauly",
+          "name": "Cauly",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "MEI",
+          "positions": [
+            "MEI"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 15,
+            "dri": 15,
+            "fis": 12,
+            "def": 8
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-13-david-duarte",
+          "name": "David Duarte",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 15
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-14-mateo-sanabria",
+          "name": "Mateo Sanabria",
+          "age": 22,
+          "nationality": "Argentina",
+          "position": "PE",
+          "positions": [
+            "PE",
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 13,
+            "dri": 15,
+            "fis": 15,
+            "def": 7
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-15-michel-araujo",
+          "name": "Michel Araújo",
+          "age": 30,
+          "nationality": "Uruguai",
+          "position": "MEI",
+          "positions": [
+            "MEI",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 14,
+            "dri": 14,
+            "fis": 14,
+            "def": 10
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-16-roman-gomez",
+          "name": "Román Gómez",
+          "age": 22,
+          "nationality": "Argentina",
+          "position": "LD",
+          "positions": [
+            "LD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 13,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 82
+        },
+        {
+          "id": "bahia-17-ademir",
+          "name": "Ademir",
+          "age": 31,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 12,
+            "dri": 15,
+            "fis": 16,
+            "def": 6
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-18-gabriel-xavier",
+          "name": "Gabriel Xavier",
+          "age": 25,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 6,
+            "pas": 12,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-19-iago",
+          "name": "Iago",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "LE",
+          "positions": [
+            "LE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 8,
+            "pas": 13,
+            "dri": 12,
+            "fis": 14,
+            "def": 13
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-20-kanu",
+          "name": "Kanu",
+          "age": 29,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 11,
+            "dri": 8,
+            "fis": 15,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-21-marcos-victor",
+          "name": "Marcos Victor",
+          "age": 24,
+          "nationality": "Brasil",
+          "position": "ZAG",
+          "positions": [
+            "ZAG"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 7,
+            "pas": 12,
+            "dri": 9,
+            "fis": 14,
+            "def": 14
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-22-willian-jose",
+          "name": "Willian José",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 15,
+            "pas": 13,
+            "dri": 12,
+            "fis": 13,
+            "def": 6
+          },
+          "ovr": 81
+        },
+        {
+          "id": "bahia-23-everaldo",
+          "name": "Everaldo",
+          "age": 35,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 14,
+            "pas": 11,
+            "dri": 11,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 80
+        },
+        {
+          "id": "bahia-24-leo-vieira",
+          "name": "Léo Vieira",
+          "age": 30,
+          "nationality": "Brasil",
+          "position": "GOL",
+          "positions": [
+            "GOL"
+          ],
+          "isGoalkeeper": true,
+          "stats": {
+            "fin": 3,
+            "pas": 12,
+            "dri": 6,
+            "fis": 13,
+            "def": 14
+          },
+          "ovr": 80
+        },
+        {
+          "id": "bahia-25-ruan-pablo",
+          "name": "Ruan Pablo",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "PD",
+          "positions": [
+            "PD",
+            "PE"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 11,
+            "pas": 12,
+            "dri": 15,
+            "fis": 14,
+            "def": 6
+          },
+          "ovr": 80
+        },
+        {
+          "id": "bahia-26-dell",
+          "name": "Dell",
+          "age": 18,
+          "nationality": "Brasil",
+          "position": "ATA",
+          "positions": [
+            "ATA"
+          ],
+          "isGoalkeeper": false,
+          "stats": {
+            "fin": 12,
+            "pas": 11,
+            "dri": 13,
+            "fis": 14,
+            "def": 5
+          },
+          "ovr": 79
         }
       ]
     }

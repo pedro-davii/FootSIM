@@ -13,18 +13,35 @@ const OFFICIAL_CRESTS: Record<string, ImageSourcePropType> = {
   fluminense: require('../../assets/crests/fluminense.png'),
   botafogo: require('../../assets/crests/botafogo.png'),
   vasco: require('../../assets/crests/vasco.png'),
+  palmeiras: require('../../assets/crests/palmeiras.png'),
+  corinthians: require('../../assets/crests/corinthians.png'),
+  'sao-paulo': require('../../assets/crests/sao-paulo.png'),
+  santos: require('../../assets/crests/santos.png'),
+  cruzeiro: require('../../assets/crests/cruzeiro.png'),
+  'atletico-mg': require('../../assets/crests/atletico-mg.png'),
+  gremio: require('../../assets/crests/gremio.png'),
+  bahia: require('../../assets/crests/bahia.png'),
+  vitoria: require('../../assets/crests/vitoria.png'),
+  fortaleza: require('../../assets/crests/fortaleza.png'),
+  'athletico-pr': require('../../assets/crests/athletico-pr.png'),
+  coritiba: require('../../assets/crests/coritiba.png'),
+  bragantino: require('../../assets/crests/bragantino.png'),
+  juventude: require('../../assets/crests/juventude.png'),
+  mirassol: require('../../assets/crests/mirassol.png'),
+  novorizontino: require('../../assets/crests/novorizontino.png'),
+  'vila-nova': require('../../assets/crests/vila-nova.png'),
 };
 
 const SHIELD_PATH =
-  'M 100 10 L 185 38 L 178 130 C 174 178 142 212 100 232 C 58 212 26 178 22 130 L 15 38 Z';
+  'M100 10 L182 34 L175 126 C171 174 139 205 100 220 C61 205 29 174 25 126 L18 34 Z';
 
 export function TeamCrest({ team, size = 380 }: TeamCrestProps) {
-  const officialSource = OFFICIAL_CRESTS[team.id];
+  const official = OFFICIAL_CRESTS[team.id] ?? OFFICIAL_CRESTS[team.crestStyle];
 
-  if (officialSource) {
+  if (official) {
     return (
       <Image
-        source={officialSource}
+        source={official}
         style={{ width: size, height: size * 1.15 }}
         resizeMode="contain"
       />
@@ -32,18 +49,18 @@ export function TeamCrest({ team, size = 380 }: TeamCrestProps) {
   }
 
   return (
-    <Svg width={size} height={size * 1.2} viewBox="0 0 200 240">
+    <Svg width={size} height={size * 1.15} viewBox="0 0 200 230">
       <Path
         d={SHIELD_PATH}
-        fill={team.secondaryColor}
-        stroke={team.accentColor}
-        strokeWidth="12"
+        fill={team.primaryColor}
+        stroke="#FFFFFF"
+        strokeWidth="7"
       />
       <SvgText
         x="100"
-        y="138"
-        fill={team.accentColor}
-        fontSize="52"
+        y="128"
+        fill="#FFFFFF"
+        fontSize="48"
         fontWeight="900"
         textAnchor="middle"
       >

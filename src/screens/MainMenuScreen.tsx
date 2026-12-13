@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -11,156 +10,239 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import teamsData from '../data/teams.json';
-import { CareerSave, Team } from '../types/game';
+import { Team } from '../types/game';
 import { TeamCrest } from '../components/TeamCrest';
 import { BackgroundTexture } from '../components/BackgroundTexture';
+import {
+  createNewStoredCareer,
+  deleteCareer,
+  loadAllCareers,
+  saveCareer,
+  StoredCareer,
+} from '../storage/careerStorage';
 
 const TEAMS: Team[] = teamsData as Team[];
 
-const INITIAL_SAVES: CareerSave[] = [
-  {
-    id: 'save-flamengo',
-    teamId: 'flamengo',
-    leagueName: 'Brasileirão',
-    seasonYear: 2027,
-    lastPlayed: 'Hoje',
-  },
-  {
-    id: 'save-fluminense',
-    teamId: 'fluminense',
-    leagueName: 'Brasileirão',
-    seasonYear: 2027,
-    lastPlayed: 'Ontem',
-  },
-  {
-    id: 'save-botafogo',
-    teamId: 'botafogo',
-    leagueName: 'Brasileirão',
-    seasonYear: 2027,
-    lastPlayed: '3 dias atrás',
-  },
-  {
-    id: 'save-vasco',
-    teamId: 'vasco',
-    leagueName: 'Brasileirão',
-    seasonYear: 2027,
-    lastPlayed: '1 semana atrás',
-  },
-];
-
 interface MainMenuScreenProps {
-  onContinueCareer: (team: Team, save: CareerSave) => void;
+  onContinueCareer: (team: Team, career: StoredCareer) => void;
 }
 
 export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const { width, height } = useWindowDimensions();
-  const [activeSaveId, setActiveSaveId] = useState<string>(INITIAL_SAVES[0].id);
+  const [careers, setCareers] = useState<StoredCareer[]>([]);
+  const [loadedStorage, setLoadedStorage] = useState(false);
+  const [activeSaveId, setActiveSaveId] = useState<string>('');
   const [savesModalVisible, setSavesModalVisible] = useState(false);
+  const [newCareerModalVisible, setNewCareerModalVisible] = useState(false);
 
-  const activeSave = useMemo(
-    () => INITIAL_SAVES.find((s) => s.id === activeSaveId) ?? INITIAL_SAVES[0],
-    [activeSaveId]
+  // Carrega saves reais salvos no AsyncStorage ao abrir o menu (NUNCA cria carreira fictícia pronta!)
+  useEffect(() => {
+    let mounted = true;
+    loadAllCareers().then((loaded) => {
+      if (!mounted) return;
+      setCareers(loaded);
+      if (loaded.length > 0) {
+        setActiveSaveId(loaded[0].save.id);
+      }
+      setLoadedStorage(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeCareer = useMemo<StoredCareer | null>(
+    () =>
+      careers.length > 0
+        ? careers.find((c) => c.save.id === activeSaveId) ?? careers[0]
+        : null,
+    [careers, activeSaveId]
   );
 
-  const activeTeam = useMemo(
-    () => TEAMS.find((t) => t.id === activeSave.teamId) ?? TEAMS[0],
-    [activeSave]
+  const activeTeam = useMemo<Team | null>(
+    () =>
+      activeCareer
+        ? TEAMS.find((t) => t.id === activeCareer.save.teamId) ?? TEAMS[0]
+        : null,
+    [activeCareer]
   );
+
+  const activePosition = useMemo(() => {
+    if (!activeCareer || !activeTeam) return 1;
+    const idx = activeCareer.season.standings.findIndex(
+      (s) => s.clubId === activeTeam.id
+    );
+    return idx >= 0 ? idx + 1 : 1;
+  }, [activeCareer, activeTeam]);
 
   const isCompact = width < 680;
-  const crestSize = Math.max(height * 1.28, width * 0.50);
+  const crestSize = Math.max(height * 1.12, width * 0.42);
 
   const handleContinueCareer = () => {
-    onContinueCareer(activeTeam, activeSave);
+    if (!activeTeam || !activeCareer) {
+      setNewCareerModalVisible(true);
+      return;
+    }
+    onContinueCareer(activeTeam, activeCareer);
   };
 
-  const handleSettings = () => {
-    Alert.alert('Configurações', 'Tela de configurações será adicionada em breve.');
+  const handleStartNewCareer = async (team: Team) => {
+    const fresh = createNewStoredCareer(team.id, 2027);
+    const updatedList = await saveCareer(fresh);
+    setCareers(updatedList);
+    setActiveSaveId(fresh.save.id);
+    setNewCareerModalVisible(false);
+    onContinueCareer(team, fresh);
   };
+
+  const handleDeleteSave = async (saveId: string) => {
+    const remaining = await deleteCareer(saveId);
+    setCareers(remaining);
+    if (remaining.length === 0) {
+      setActiveSaveId('');
+      setSavesModalVisible(false);
+      return;
+    }
+    if (activeSaveId === saveId) {
+      setActiveSaveId(remaining[0].save.id);
+    }
+  };
+
+  // Garante contraste no fundo caso não haja save ou o clube seja branco/amarelo
+  const bgColor = !activeTeam
+    ? '#0E1726'
+    : activeTeam.primaryColor === '#F8FAFC'
+    ? '#141B26'
+    : activeTeam.primaryColor === '#FACC15'
+    ? '#854D0E'
+    : activeTeam.primaryColor;
 
   return (
-    <View style={[styles.root, { backgroundColor: activeTeam.primaryColor }]}>
-      {/* Textura sutil de fundo + iluminação */}
-      <BackgroundTexture primaryColor={activeTeam.primaryColor} />
+    <View style={[styles.root, { backgroundColor: bgColor }]}>
+      <BackgroundTexture primaryColor={bgColor} />
 
-      {/* Escudo gigante inclinado à direita, preenchendo toda a lateral sem pontas visíveis */}
-      <View
-        pointerEvents="none"
-        style={[
-          styles.crestBackdrop,
-          {
-            right: -crestSize * 0.28,
-            top: height * 0.5 - (crestSize * 1.15) / 2,
-          },
-        ]}
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={['top', 'bottom', 'left', 'right']}
       >
-        <TeamCrest team={activeTeam} size={crestSize} />
-      </View>
-
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
         <View style={[styles.content, isCompact && styles.contentCompact]}>
-          {/* Topo: Logo */}
           <Text style={styles.brand}>FootSIM</Text>
 
-          {/* Meio: Carreira Atual */}
-          <View style={styles.heroSection}>
-            <Text style={styles.kicker}>CARREIRA ATUAL</Text>
-            <Text
-              style={[styles.teamName, isCompact && styles.teamNameCompact]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-            >
-              {activeTeam.name}
-            </Text>
-            <Text style={styles.subtitle}>
-              {activeSave.leagueName} (Ano {activeSave.seasonYear})
-            </Text>
+          {!loadedStorage ? (
+            <View style={styles.heroSection}>
+              <Text style={styles.kicker}>CARREGANDO...</Text>
+            </View>
+          ) : activeCareer && activeTeam ? (
+            <View style={styles.heroSection}>
+              <Text style={styles.kicker}>CARREIRA ATUAL</Text>
+              <Text
+                style={[styles.teamName, isCompact && styles.teamNameCompact]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {activeTeam.name}
+              </Text>
+              <Text style={styles.subtitle}>
+                {activeCareer.save.leagueName} {activeCareer.save.seasonYear} ·
+                Rodada {activeCareer.season.currentRound} · {activePosition}º
+                lugar
+              </Text>
 
-            <Pressable
-              onPress={handleContinueCareer}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                pressed && styles.primaryButtonPressed,
-              ]}
-            >
-              <Text style={styles.primaryButtonText}>Continuar carreira</Text>
-              <Text style={styles.primaryButtonArrow}>→</Text>
-            </Pressable>
-          </View>
+              <Pressable
+                onPress={handleContinueCareer}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  pressed && styles.primaryButtonPressed,
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>Continuar carreira</Text>
+                <Text style={styles.primaryButtonArrow}>→</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.heroSection}>
+              <Text style={styles.kicker}>BRASILEIRÃO SÉRIE A · 2027</Text>
+              <Text
+                style={[styles.teamName, isCompact && styles.teamNameCompact]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                FootSIM
+              </Text>
+              <Text style={styles.subtitle}>
+                Escolha seu clube, monte sua tática, contrate reforços e leve seu
+                time ao título.
+              </Text>
 
-          {/* Rodapé: Jogos Salvos | Configurações */}
+              <Pressable
+                onPress={() => setNewCareerModalVisible(true)}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  pressed && styles.primaryButtonPressed,
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>
+                  Iniciar Nova Carreira
+                </Text>
+                <Text style={styles.primaryButtonArrow}>→</Text>
+              </Pressable>
+            </View>
+          )}
+
           <View style={styles.footer}>
             <View style={styles.divider} />
             <View style={styles.footerRow}>
+              {careers.length > 0 && (
+                <>
+                  <Pressable
+                    onPress={() => setSavesModalVisible(true)}
+                    style={({ pressed }) => [
+                      styles.footerAction,
+                      pressed && styles.footerActionPressed,
+                    ]}
+                  >
+                    <Text style={styles.footerActionText}>
+                      Jogos Salvos ({careers.length})
+                    </Text>
+                    <Text style={styles.footerActionArrow}>→</Text>
+                  </Pressable>
+
+                  <View style={styles.verticalDivider} />
+                </>
+              )}
+
               <Pressable
-                onPress={() => setSavesModalVisible(true)}
+                onPress={() => setNewCareerModalVisible(true)}
                 style={({ pressed }) => [
                   styles.footerAction,
                   pressed && styles.footerActionPressed,
                 ]}
               >
-                <Text style={styles.footerActionText}>Jogos Salvos</Text>
-                <Text style={styles.footerActionArrow}>→</Text>
-              </Pressable>
-
-              <View style={styles.verticalDivider} />
-
-              <Pressable
-                onPress={handleSettings}
-                style={({ pressed }) => [
-                  styles.footerAction,
-                  pressed && styles.footerActionPressed,
-                ]}
-              >
-                <Text style={styles.footerActionText}>Configurações</Text>
-                <Text style={styles.footerActionArrow}>→</Text>
+                <Text style={styles.footerActionText}>Nova Carreira</Text>
+                <Text style={styles.footerActionArrow}>+</Text>
               </Pressable>
             </View>
           </View>
         </View>
       </SafeAreaView>
 
-      {/* Modal de Jogos Salvos (permite testar os 4 temas imediatamente) */}
+      {/* Escudo na camada mais à frente quando há carreira ativa */}
+      {activeTeam && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.crestBackdrop,
+            {
+              right: -crestSize * 0.12,
+              top: height * 0.5 - (crestSize * 1.15) / 2,
+            },
+          ]}
+        >
+          <TeamCrest team={activeTeam} size={crestSize} />
+        </View>
+      )}
+
+      {/* Modal: Jogos Salvos */}
       <Modal
         visible={savesModalVisible}
         transparent
@@ -177,39 +259,94 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
             </View>
 
             <ScrollView style={styles.modalList}>
-              {INITIAL_SAVES.map((save) => {
-                const team = TEAMS.find((t) => t.id === save.teamId) ?? TEAMS[0];
-                const isSelected = save.id === activeSave.id;
+              {careers.map((career) => {
+                const team =
+                  TEAMS.find((t) => t.id === career.save.teamId) ?? TEAMS[0];
+                const isSelected =
+                  activeCareer !== null &&
+                  career.save.id === activeCareer.save.id;
+                const pos =
+                  career.season.standings.findIndex(
+                    (s) => s.clubId === team.id
+                  ) + 1;
 
                 return (
-                  <Pressable
-                    key={save.id}
-                    onPress={() => {
-                      setActiveSaveId(save.id);
-                      setSavesModalVisible(false);
-                    }}
-                    style={({ pressed }) => [
+                  <View
+                    key={career.save.id}
+                    style={[
                       styles.saveItem,
                       isSelected && styles.saveItemSelected,
-                      pressed && styles.saveItemPressed,
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.saveColorDot,
-                        { backgroundColor: team.primaryColor },
-                      ]}
-                    />
-                    <View style={styles.saveInfo}>
-                      <Text style={styles.saveTeamName}>{team.name}</Text>
-                      <Text style={styles.saveMeta}>
-                        {save.leagueName} ({save.seasonYear}) • {save.lastPlayed}
-                      </Text>
-                    </View>
-                    {isSelected && <Text style={styles.activeBadge}>ATUAL</Text>}
-                  </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setActiveSaveId(career.save.id);
+                        setSavesModalVisible(false);
+                      }}
+                      style={styles.saveItemMain}
+                    >
+                      <TeamCrest team={team} size={24} />
+                      <View style={styles.saveInfo}>
+                        <Text style={styles.saveTeamName}>{team.name}</Text>
+                        <Text style={styles.saveMeta}>
+                          Rodada {career.season.currentRound} · {pos}º lugar ·{' '}
+                          {career.save.lastPlayed}
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => handleDeleteSave(career.save.id)}
+                      style={styles.deleteBtn}
+                    >
+                      <Text style={styles.deleteBtnText}>✕</Text>
+                    </Pressable>
+                  </View>
                 );
               })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal: Nova Carreira (todos os 20 clubes da Série A 2027) */}
+      <Modal
+        visible={newCareerModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNewCareerModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                Nova Carreira · Série A 2027
+              </Text>
+              <Pressable onPress={() => setNewCareerModalVisible(false)}>
+                <Text style={styles.modalClose}>Fechar</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.modalList}>
+              {TEAMS.map((team) => (
+                <Pressable
+                  key={team.id}
+                  onPress={() => handleStartNewCareer(team)}
+                  style={({ pressed }) => [
+                    styles.saveItem,
+                    pressed && styles.saveItemPressed,
+                  ]}
+                >
+                  <TeamCrest team={team} size={24} />
+                  <View style={styles.saveInfo}>
+                    <Text style={styles.saveTeamName}>{team.name}</Text>
+                    <Text style={styles.saveMeta}>
+                      {team.shortName} · {team.stadium ?? 'Estádio'}
+                    </Text>
+                  </View>
+                  <Text style={styles.selectArrow}>→</Text>
+                </Pressable>
+              ))}
             </ScrollView>
           </View>
         </View>
@@ -225,202 +362,211 @@ const styles = StyleSheet.create({
   },
   crestBackdrop: {
     position: 'absolute',
-    transform: [{ rotate: '-20deg' }],
-    zIndex: 0,
+    zIndex: 10,
+    elevation: 10,
+    opacity: 1,
+    transform: [{ rotate: '-6deg' }],
   },
   safeArea: {
     flex: 1,
-    zIndex: 1,
   },
   content: {
     flex: 1,
+    paddingHorizontal: 38,
+    paddingVertical: 24,
     justifyContent: 'space-between',
-    paddingHorizontal: 32,
-    paddingVertical: 20,
-    maxWidth: '72%',
   },
   contentCompact: {
-    paddingHorizontal: 20,
-    maxWidth: '88%',
+    paddingHorizontal: 22,
+    paddingVertical: 16,
   },
   brand: {
-    color: '#FFFFFF',
-    fontFamily: 'Outfit_500Medium',
+    color: 'rgba(255, 255, 255, 0.92)',
+    fontFamily: 'Outfit_600SemiBold',
     fontSize: 22,
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
   heroSection: {
-    marginVertical: 8,
+    maxWidth: '58%',
+    justifyContent: 'center',
   },
   kicker: {
-    color: 'rgba(255, 255, 255, 0.85)',
+    color: 'rgba(255, 255, 255, 0.7)',
     fontFamily: 'Outfit_600SemiBold',
     fontSize: 11,
-    letterSpacing: 1.6,
+    letterSpacing: 2,
     marginBottom: 4,
   },
   teamName: {
     color: '#FFFFFF',
     fontFamily: 'Outfit_900Black',
     fontSize: 54,
+    lineHeight: 58,
     letterSpacing: -1.2,
-    lineHeight: 60,
   },
   teamNameCompact: {
-    fontSize: 38,
+    fontSize: 40,
     lineHeight: 44,
   },
   subtitle: {
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontFamily: 'Outfit_400Regular',
-    fontSize: 16,
+    color: 'rgba(255, 255, 255, 0.85)',
+    fontFamily: 'Outfit_500Medium',
+    fontSize: 15,
     marginTop: 4,
     marginBottom: 20,
   },
   primaryButton: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    width: 265,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    elevation: 5,
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 12,
+    paddingHorizontal: 22,
+    borderRadius: 10,
+    gap: 10,
   },
   primaryButtonPressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.98 }],
+    opacity: 0.85,
   },
   primaryButtonText: {
-    color: '#0D1B2A',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 15,
+    color: '#0A111B',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 14,
   },
   primaryButtonArrow: {
-    color: '#0D1B2A',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 18,
+    color: '#0A111B',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 16,
   },
   footer: {
-    width: '100%',
-    maxWidth: 560,
+    gap: 12,
   },
   divider: {
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.45)',
-    marginBottom: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
   },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 18,
   },
   footerAction: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    paddingRight: 16,
+    gap: 8,
+    paddingVertical: 4,
   },
   footerActionPressed: {
     opacity: 0.7,
   },
   footerActionText: {
     color: '#FFFFFF',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 15,
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 14,
   },
   footerActionArrow: {
-    color: '#FFFFFF',
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 18,
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 14,
   },
   verticalDivider: {
     width: 1,
-    height: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
-    marginHorizontal: 14,
+    height: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    backgroundColor: 'rgba(6, 11, 19, 0.82)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: 20,
   },
   modalCard: {
     width: '100%',
     maxWidth: 460,
-    maxHeight: '85%',
-    backgroundColor: '#12161F',
-    borderRadius: 12,
-    padding: 20,
+    maxHeight: '86%',
+    backgroundColor: '#0E1726',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    padding: 16,
   },
   modalHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
   modalTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
+    color: '#F8FAFC',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 16,
   },
   modalClose: {
-    color: '#9CA3AF',
-    fontSize: 14,
-    fontWeight: '600',
+    color: '#5CE1B8',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 13,
   },
   modalList: {
-    flexGrow: 0,
+    maxHeight: 320,
   },
   saveItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 8,
-    backgroundColor: '#1C2230',
-    marginBottom: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    marginBottom: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
     borderColor: 'transparent',
+    gap: 10,
   },
   saveItemSelected: {
-    borderColor: '#FFFFFF',
+    borderColor: '#5CE1B8',
+    backgroundColor: 'rgba(92, 225, 184, 0.12)',
   },
   saveItemPressed: {
-    opacity: 0.85,
+    opacity: 0.78,
+  },
+  saveItemMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   saveColorDot: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-    marginRight: 12,
+    borderColor: 'rgba(255,255,255,0.45)',
   },
   saveInfo: {
     flex: 1,
   },
   saveTeamName: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+    color: '#F8FAFC',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 14,
   },
   saveMeta: {
-    color: '#9CA3AF',
-    fontSize: 12,
-    marginTop: 2,
+    color: '#94A3B8',
+    fontFamily: 'Outfit_400Regular',
+    fontSize: 11.5,
   },
-  activeBadge: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+  deleteBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  deleteBtnText: {
+    color: '#F87171',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 13,
+  },
+  selectArrow: {
+    color: '#5CE1B8',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 14,
   },
 });
