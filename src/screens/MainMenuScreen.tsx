@@ -48,7 +48,11 @@ const INITIAL_SAVES: CareerSave[] = [
   },
 ];
 
-export function MainMenuScreen() {
+interface MainMenuScreenProps {
+  onContinueCareer: (team: Team, save: CareerSave) => void;
+}
+
+export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const { width, height } = useWindowDimensions();
   const [activeSaveId, setActiveSaveId] = useState<string>(INITIAL_SAVES[0].id);
   const [savesModalVisible, setSavesModalVisible] = useState(false);
@@ -67,10 +71,7 @@ export function MainMenuScreen() {
   const crestSize = Math.max(height * 1.28, width * 0.50);
 
   const handleContinueCareer = () => {
-    Alert.alert(
-      activeTeam.name,
-      `Carregando carreira no ${activeSave.leagueName} (${activeSave.seasonYear})...`
-    );
+    onContinueCareer(activeTeam, activeSave);
   };
 
   const handleSettings = () => {

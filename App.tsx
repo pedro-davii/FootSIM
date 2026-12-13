@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -12,6 +12,13 @@ import {
   Outfit_900Black,
 } from '@expo-google-fonts/outfit';
 import { MainMenuScreen } from './src/screens/MainMenuScreen';
+import { CareerHomeScreen } from './src/screens/CareerHomeScreen';
+import { CareerSave, Team } from './src/types/game';
+
+interface ActiveCareerSession {
+  team: Team;
+  save: CareerSave;
+}
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -22,6 +29,8 @@ export default function App() {
     Outfit_800ExtraBold,
     Outfit_900Black,
   });
+
+  const [activeCareer, setActiveCareer] = useState<ActiveCareerSession | null>(null);
 
   if (!fontsLoaded) {
     return (
@@ -34,7 +43,17 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" hidden />
-      <MainMenuScreen />
+      {activeCareer ? (
+        <CareerHomeScreen
+          team={activeCareer.team}
+          save={activeCareer.save}
+          onBackToMenu={() => setActiveCareer(null)}
+        />
+      ) : (
+        <MainMenuScreen
+          onContinueCareer={(team, save) => setActiveCareer({ team, save })}
+        />
+      )}
     </SafeAreaProvider>
   );
 }
