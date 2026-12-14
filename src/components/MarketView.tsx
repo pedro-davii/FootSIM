@@ -102,8 +102,13 @@ export function MarketView({
   const [asgMinPot, setAsgMinPot] = useState<number | undefined>(85);
 
   const windowStatus = useMemo(
-    () => getTransferWindowStatus(season.currentRound, season.year),
-    [season.currentRound, season.year]
+    () =>
+      getTransferWindowStatus(
+        season.currentRound,
+        season.year,
+        season.currentDateIso
+      ),
+    [season.currentRound, season.year, season.currentDateIso]
   );
 
   // Quantos relatórios ativos cada olheiro está fazendo agora

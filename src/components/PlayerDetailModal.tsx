@@ -31,13 +31,10 @@ interface PlayerDetailModalProps {
   onClose: () => void;
 }
 
-const ATTR_ROWS: { key: keyof RosterPlayer['stats']; label: string }[] = [
-  { key: 'fin', label: 'Finalização' },
-  { key: 'pas', label: 'Passe' },
-  { key: 'dri', label: 'Drible' },
-  { key: 'fis', label: 'Físico' },
-  { key: 'def', label: 'Defesa' },
-];
+function getAvgRating(st?: PlayerSeasonStat): number {
+  if (!st || !st.ratingCount || !st.ratingSum) return 0;
+  return st.ratingSum / st.ratingCount;
+}
 
 export function PlayerDetailModal({
   visible,
@@ -240,57 +237,128 @@ export function PlayerDetailModal({
               </View>
 
               <View style={styles.attrsBox}>
-                {ATTR_ROWS.map(({ key, label }) => {
-                  const v1 = p1.stats[key];
-                  const v2 = p2.stats[key];
-                  const diff = v1 - v2;
-                  return (
-                    <View key={key} style={styles.compAttrRow}>
-                      <Text
-                        style={[
-                          styles.compAttrVal,
-                          diff > 0 && styles.diffPos,
-                          diff < 0 && styles.diffNeg,
-                        ]}
-                      >
-                        {v1}
-                      </Text>
-                      <View style={styles.compBarLeft}>
-                        <View
+                {(() => {
+                  const r1 = getAvgRating(target.stats);
+                  const r2 = getAvgRating(compareTarget?.stats);
+                  const rows: {
+                    label: string;
+                    v1Text: string;
+                    v2Text: string;
+                    n1: number;
+                    n2: number;
+                    max: number;
+                    lowerBetter?: boolean;
+                  }[] = [
+                    {
+                      label: 'OVR',
+                      v1Text: `${p1.ovr}`,
+                      v2Text: `${p2.ovr}`,
+                      n1: p1.ovr,
+                      n2: p2.ovr,
+                      max: 99,
+                    },
+                    {
+                      label: 'Potencial Est.',
+                      v1Text: potRange1.label.replace(' (No auge)', ''),
+                      v2Text: (potRange2?.label ?? `${p2.ovr}`).replace(' (No auge)', ''),
+                      n1: potRange1.max,
+                      n2: potRange2?.max ?? p2.ovr,
+                      max: 99,
+                    },
+                    {
+                      label: 'Idade',
+                      v1Text: `${p1.age}a`,
+                      v2Text: `${p2.age}a`,
+                      n1: p1.age,
+                      n2: p2.age,
+                      max: 42,
+                      lowerBetter: true,
+                    },
+                    {
+                      label: 'Valor (R$M)',
+                      v1Text: formatMoneyBRL(val1),
+                      v2Text: formatMoneyBRL(val2),
+                      n1: val1,
+                      n2: val2,
+                      max: Math.max(10, val1, val2),
+                    },
+                    {
+                      label: 'Gols',
+                      v1Text: `${target.stats?.goals ?? 0}`,
+                      v2Text: `${compareTarget?.stats?.goals ?? 0}`,
+                      n1: target.stats?.goals ?? 0,
+                      n2: compareTarget?.stats?.goals ?? 0,
+                      max: Math.max(10, target.stats?.goals ?? 0, compareTarget?.stats?.goals ?? 0),
+                    },
+                    {
+                      label: 'Assistências',
+                      v1Text: `${target.stats?.assists ?? 0}`,
+                      v2Text: `${compareTarget?.stats?.assists ?? 0}`,
+                      n1: target.stats?.assists ?? 0,
+                      n2: compareTarget?.stats?.assists ?? 0,
+                      max: Math.max(10, target.stats?.assists ?? 0, compareTarget?.stats?.assists ?? 0),
+                    },
+                    {
+                      label: 'Nota Média',
+                      v1Text: r1 > 0 ? r1.toFixed(1) : '–',
+                      v2Text: r2 > 0 ? r2.toFixed(1) : '–',
+                      n1: r1,
+                      n2: r2,
+                      max: 10,
+                    },
+                  ];
+                  return rows.map((row) => {
+                    const diff = row.lowerBetter ? row.n2 - row.n1 : row.n1 - row.n2;
+                    return (
+                      <View key={row.label} style={styles.compAttrRow}>
+                        <Text
                           style={[
-                            styles.compBarFill,
-                            {
-                              width: `${Math.min(100, (v1 / 20) * 100)}%`,
-                              backgroundColor: '#5CE1B8',
-                            },
+                            styles.compAttrVal,
+                            diff > 0 && styles.diffPos,
+                            diff < 0 && styles.diffNeg,
                           ]}
-                        />
-                      </View>
-                      <Text style={styles.compAttrLabel}>{label}</Text>
-                      <View style={styles.compBarRight}>
-                        <View
+                          numberOfLines={1}
+                        >
+                          {row.v1Text}
+                        </Text>
+                        <View style={styles.compBarLeft}>
+                          <View
+                            style={[
+                              styles.compBarFill,
+                              {
+                                width: `${Math.min(100, (row.n1 / Math.max(1, row.max)) * 100)}%`,
+                                backgroundColor: '#5CE1B8',
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.compAttrLabel}>{row.label}</Text>
+                        <View style={styles.compBarRight}>
+                          <View
+                            style={[
+                              styles.compBarFill,
+                              {
+                                width: `${Math.min(100, (row.n2 / Math.max(1, row.max)) * 100)}%`,
+                                backgroundColor: '#38BDF8',
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text
                           style={[
-                            styles.compBarFill,
-                            {
-                              width: `${Math.min(100, (v2 / 20) * 100)}%`,
-                              backgroundColor: '#38BDF8',
-                            },
+                            styles.compAttrVal,
+                            { textAlign: 'right' },
+                            diff < 0 && styles.diffPos,
+                            diff > 0 && styles.diffNeg,
                           ]}
-                        />
+                          numberOfLines={1}
+                        >
+                          {row.v2Text}
+                        </Text>
                       </View>
-                      <Text
-                        style={[
-                          styles.compAttrVal,
-                          { textAlign: 'right' },
-                          diff < 0 && styles.diffPos,
-                          diff > 0 && styles.diffNeg,
-                        ]}
-                      >
-                        {v2}
-                      </Text>
-                    </View>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </View>
             </ScrollView>
           ) : (
@@ -322,30 +390,39 @@ export function PlayerDetailModal({
               </View>
 
               <View style={styles.attrsBox}>
-                {ATTR_ROWS.map(({ key, label }) => {
-                  const v = p1.stats[key];
-                  const barColor =
-                    v >= 16 ? '#5CE1B8' : v >= 12 ? '#38BDF8' : '#94A3B8';
-                  return (
-                    <View key={key} style={styles.attrRow}>
-                      <Text style={styles.attrLabel}>{label}</Text>
-                      <View style={styles.attrTrack}>
-                        <View
-                          style={[
-                            styles.attrFill,
-                            {
-                              width: `${Math.min(100, (v / 20) * 100)}%`,
-                              backgroundColor: barColor,
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.attrNum, { color: barColor }]}>
-                        {v}
-                      </Text>
-                    </View>
-                  );
-                })}
+                {[
+                  { label: 'Nome Completo', value: p1.fullName ?? p1.name },
+                  { label: 'Camisa', value: p1.number ? `#${p1.number}` : '–' },
+                  { label: 'Nacionalidade', value: p1.nationality || 'Brasil' },
+                  {
+                    label: 'Nascimento',
+                    value: p1.birthDate ? `${p1.birthDate} (${p1.age} anos)` : `${p1.age} anos`,
+                  },
+                  {
+                    label: 'Condição Física',
+                    value: `${Math.round(target.condition ?? 100)}%`,
+                  },
+                  {
+                    label: 'Nota Média',
+                    value:
+                      getAvgRating(target.stats) > 0
+                        ? getAvgRating(target.stats).toFixed(1)
+                        : 'Sem jogos',
+                  },
+                ].map((info) => (
+                  <View key={info.label} style={styles.attrRow}>
+                    <Text style={styles.attrLabel}>{info.label}</Text>
+                    <Text
+                      style={[
+                        styles.attrNum,
+                        { flex: 1, textAlign: 'right', color: '#E2E8F0' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {info.value}
+                    </Text>
+                  </View>
+                ))}
               </View>
             </ScrollView>
           )}

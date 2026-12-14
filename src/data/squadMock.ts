@@ -27,9 +27,11 @@ export interface Player {
   id: string;
   number: number;
   name: string;
+  fullName?: string;
   position: string;
   positions?: string[];
   ovr: number;
+  potential?: number;
   isGoalkeeper?: boolean;
   stats?: PlayerStats;
 }
@@ -241,10 +243,16 @@ export const INITIAL_BENCH: Player[] = [
 interface DbPlayer {
   id: string;
   name: string;
+  fullName?: string;
+  number?: number;
+  age?: number;
+  birthDate?: string;
+  nationality?: string;
   position: string;
   positions: string[];
   isGoalkeeper: boolean;
   ovr: number;
+  potential?: number;
   stats?: PlayerStats;
 }
 
@@ -315,11 +323,13 @@ export function getSquadForClub(clubId: string): {
       usedIds.add(picked.id);
       starters.push({
         id: picked.id,
-        number: DEFAULT_SHIRT_NUMBERS[slotIdx] ?? slotIdx + 1,
+        number: picked.number ?? DEFAULT_SHIRT_NUMBERS[slotIdx] ?? slotIdx + 1,
         name: shortenName(picked.name),
+        fullName: picked.fullName,
         position: picked.position,
         positions: picked.positions,
         ovr: picked.ovr,
+        potential: picked.potential,
         isGoalkeeper: picked.isGoalkeeper,
         stats: picked.stats,
       });
@@ -337,11 +347,13 @@ export function getSquadForClub(clubId: string): {
 
   const bench: Player[] = benchRaw.map((p, idx) => ({
     id: p.id,
-    number: 12 + idx,
+    number: p.number ?? 12 + idx,
     name: shortenName(p.name),
+    fullName: p.fullName,
     position: p.position,
     positions: p.positions,
     ovr: p.ovr,
+    potential: p.potential,
     isGoalkeeper: p.isGoalkeeper,
     stats: p.stats,
   }));
@@ -357,11 +369,14 @@ export function buildBestSquadFromRoster(
   roster: {
     id: string;
     name: string;
+    fullName?: string;
+    number?: number;
     position: string;
     positions: string[];
     ovr: number;
+    potential?: number;
     isGoalkeeper: boolean;
-    stats: PlayerStats;
+    stats?: PlayerStats;
   }[],
   conditionMap?: Record<string, number>
 ): { starters: Player[]; bench: Player[] } {
@@ -397,11 +412,13 @@ export function buildBestSquadFromRoster(
       usedIds.add(best.id);
       starters.push({
         id: best.id,
-        number: DEFAULT_SHIRT_NUMBERS[slotIdx] ?? slotIdx + 1,
+        number: best.number ?? DEFAULT_SHIRT_NUMBERS[slotIdx] ?? slotIdx + 1,
         name: shortenName(best.name),
+        fullName: best.fullName,
         position: best.position,
         positions: best.positions,
         ovr: best.ovr,
+        potential: best.potential,
         isGoalkeeper: best.isGoalkeeper,
         stats: best.stats,
       });
@@ -419,11 +436,13 @@ export function buildBestSquadFromRoster(
 
   const bench: Player[] = benchRaw.map((p, idx) => ({
     id: p.id,
-    number: 12 + idx,
+    number: p.number ?? 12 + idx,
     name: shortenName(p.name),
+    fullName: p.fullName,
     position: p.position,
     positions: p.positions,
     ovr: p.ovr,
+    potential: p.potential,
     isGoalkeeper: p.isGoalkeeper,
     stats: p.stats,
   }));

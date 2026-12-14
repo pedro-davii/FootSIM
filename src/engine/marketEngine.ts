@@ -4,12 +4,15 @@ import { PlayerStats } from '../data/squadMock';
 export interface RosterPlayer {
   id: string;
   name: string;
+  fullName?: string;
+  number?: number;
   age: number;
+  birthDate?: string;
   nationality: string;
   position: string;
   positions: string[];
   isGoalkeeper: boolean;
-  stats: PlayerStats;
+  stats?: PlayerStats;
   ovr: number;
   /** Potencial oculto (nunca exibido diretamente; jogador vê apenas a faixa estimada!) */
   potential?: number;
@@ -129,11 +132,11 @@ export function computeInitialFacilities(roster: RosterPlayer[]): ClubFacilities
   }
   const top11 = [...roster].sort((a, b) => b.ovr - a.ovr).slice(0, 11);
   const avg = top11.reduce((acc, p) => acc + p.ovr, 0) / top11.length;
-  if (avg >= 84.5) return { trainingCenter: 8, youthAcademy: 8 };
-  if (avg >= 82.8) return { trainingCenter: 7, youthAcademy: 7 };
-  if (avg >= 81.2) return { trainingCenter: 6, youthAcademy: 6 };
-  if (avg >= 79.5) return { trainingCenter: 5, youthAcademy: 5 };
-  if (avg >= 77.5) return { trainingCenter: 4, youthAcademy: 4 };
+  if (avg >= 78.5) return { trainingCenter: 8, youthAcademy: 8 };
+  if (avg >= 76.5) return { trainingCenter: 7, youthAcademy: 7 };
+  if (avg >= 75.0) return { trainingCenter: 6, youthAcademy: 6 };
+  if (avg >= 73.5) return { trainingCenter: 5, youthAcademy: 5 };
+  if (avg >= 71.8) return { trainingCenter: 4, youthAcademy: 4 };
   return { trainingCenter: 3, youthAcademy: 3 };
 }
 
@@ -212,7 +215,7 @@ export function createInitialClubRosters(): Record<string, RosterPlayer[]> {
     rosters[clubId] = club.players.map((p) => ({
       ...p,
       positions: [...p.positions],
-      stats: { ...p.stats },
+      stats: p.stats ? { ...p.stats } : undefined,
       potential: p.potential ?? computeInitialPotential(p),
       ovrDelta: 0,
     }));
@@ -261,8 +264,7 @@ export function generateYouthProspects(
     const potSpan = Math.max(1, info.potMax - info.potMin + 1);
     const ovr = info.ovrMin + (seed % ovrSpan);
     const rawPot = info.potMin + ((seed >> 5) % potSpan);
-    const potential = clamp(Math.max(ovr + 5, rawPot), 64, 97);
-    const baseStat = Math.max(7, Math.round((ovr - 45) * 0.48));
+    const potential = clamp(Math.max(ovr + 5, rawPot), 64, 95);
 
     prospects.push({
       id: `youth-${clubId}-${year}-${i}`,
@@ -275,29 +277,6 @@ export function generateYouthProspects(
       ovr,
       potential,
       ovrDelta: 0,
-      stats: {
-        fin: clamp(
-          baseStat + (tpl.pos === 'ATA' || tpl.pos === 'PE' ? 3 : -1),
-          6,
-          18
-        ),
-        pas: clamp(
-          baseStat + (tpl.pos === 'MEI' || tpl.pos === 'MC' ? 3 : 0),
-          6,
-          18
-        ),
-        dri: clamp(
-          baseStat + (tpl.pos === 'PE' || tpl.pos === 'MEI' ? 3 : 0),
-          6,
-          18
-        ),
-        fis: clamp(baseStat + 1, 7, 18),
-        def: clamp(
-          baseStat + (tpl.pos === 'ZAG' || tpl.pos === 'LD' || tpl.isGk ? 3 : -2),
-          6,
-          18
-        ),
-      },
     });
   }
 
@@ -306,17 +285,17 @@ export function generateYouthProspects(
 
 /** Calcula orçamento inicial realista em R$ milhões conforme força do elenco */
 export function computeInitialBudget(roster: RosterPlayer[]): number {
-  if (!roster || roster.length === 0) return 45;
+  if (!roster || roster.length === 0) return 40;
   const top11 = [...roster].sort((a, b) => b.ovr - a.ovr).slice(0, 11);
   const avg = top11.reduce((acc, p) => acc + p.ovr, 0) / top11.length;
-  // Média ~80 -> R$ 45M; ~85 -> R$ 120M
-  const raw = 30 + Math.max(0, avg - 78) * 14;
+  // Média ~70 -> R$ 18M; ~75 -> R$ 65M; ~80 -> R$ 113M
+  const raw = 18 + Math.max(0, avg - 70) * 9.5;
   return Math.round(raw * 10) / 10;
 }
 
 /** Valor de mercado em R$ milhões baseado em OVR + Idade */
 export function computePlayerMarketValue(player: RosterPlayer): number {
-  const ovrFactor = Math.pow(Math.max(1, player.ovr - 70), 1.95) * 0.22;
+  const ovrFactor = Math.pow(Math.max(1, player.ovr - 62), 2.0) * 0.14;
   let ageFactor = 1.0;
   if (player.age <= 21) ageFactor = 1.38;
   else if (player.age <= 24) ageFactor = 1.2;
@@ -325,7 +304,7 @@ export function computePlayerMarketValue(player: RosterPlayer): number {
   else if (player.age <= 34) ageFactor = 0.44;
   else ageFactor = 0.24;
 
-  const val = Math.max(1.2, ovrFactor * ageFactor);
+  const val = Math.max(1.0, ovrFactor * ageFactor);
   return Math.round(val * 10) / 10;
 }
 
@@ -352,7 +331,7 @@ export function applyRoundTraining(
   const logs: TrainingLogEntry[] = [];
   const nextRoster = roster.map((p) => ({
     ...p,
-    stats: { ...p.stats },
+    stats: p.stats ? { ...p.stats } : undefined,
     potential: p.potential ?? computeInitialPotential(p),
   }));
 
@@ -363,7 +342,7 @@ export function applyRoundTraining(
   for (const p of nextRoster) {
     const pot = p.potential ?? p.ovr;
     const headroom = pot - p.ovr;
-    // Evolução respeita o potencial oculto e escala diretamente com o nível do CT (1..5)!
+    // Evolução respeita o potencial oculto e escala diretamente com o nível do CT (1..10)!
     const ageEligible = p.age <= 25;
     const playerProb =
       baseProb *
@@ -371,17 +350,6 @@ export function applyRoundTraining(
       (headroom >= 8 ? 1.25 : headroom >= 4 ? 1.0 : 0.65);
 
     if (ageEligible && headroom > 0 && p.ovr < 96 && Math.random() < playerProb) {
-      let statKey: keyof PlayerStats = 'pas';
-      if (focus === 'Finalização') statKey = 'fin';
-      else if (focus === 'Passe & Posse') statKey = 'pas';
-      else if (focus === 'Defesa') statKey = 'def';
-      else if (focus === 'Físico') statKey = 'fis';
-      else {
-        const keys: (keyof PlayerStats)[] = ['fin', 'pas', 'dri', 'fis', 'def'];
-        statKey = keys[Math.floor(Math.random() * keys.length)];
-      }
-
-      p.stats[statKey] = clamp(p.stats[statKey] + 1, 1, 20);
       p.ovr = clamp(p.ovr + 1, 50, 99);
       p.ovrDelta = (p.ovrDelta ?? 0) + 1;
       logs.push({
@@ -389,11 +357,10 @@ export function applyRoundTraining(
         round,
         playerName: p.name,
         change: '+1',
-        detail: `${statKey.toUpperCase()} +1 · OVR ${p.ovr}`,
+        detail: `Evolução (${focus}) · OVR ${p.ovr}`,
       });
-    } else if (p.age >= 34 && p.ovr > 68 && Math.random() < 0.045) {
+    } else if (p.age >= 34 && p.ovr > 62 && Math.random() < 0.045) {
       // Declínio gradual de veteranos
-      p.stats.fis = clamp(p.stats.fis - 1, 1, 20);
       p.ovr = clamp(p.ovr - 1, 50, 99);
       p.ovrDelta = (p.ovrDelta ?? 0) - 1;
       logs.push({

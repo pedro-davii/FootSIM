@@ -21,14 +21,6 @@ interface YouthAcademyViewProps {
   onUpgradeAcademy: () => void;
 }
 
-const STAT_KEYS: { key: keyof RosterPlayer['stats']; label: string }[] = [
-  { key: 'fin', label: 'FIN' },
-  { key: 'pas', label: 'PAS' },
-  { key: 'dri', label: 'DRI' },
-  { key: 'fis', label: 'FIS' },
-  { key: 'def', label: 'DEF' },
-];
-
 export function YouthAcademyView({
   team,
   year,
@@ -157,31 +149,6 @@ export function YouthAcademyView({
                 <View style={styles.potRow}>
                   <Text style={styles.potLabel}>POTENCIAL ESTIMADO</Text>
                   <Text style={styles.potVal}>{pot.label}</Text>
-                </View>
-
-                <View style={styles.statsBox}>
-                  {STAT_KEYS.map(({ key, label }) => {
-                    const v = p.stats[key];
-                    const color =
-                      v >= 14 ? '#5CE1B8' : v >= 11 ? '#38BDF8' : '#94A3B8';
-                    return (
-                      <View key={key} style={styles.statRow}>
-                        <Text style={styles.statLbl}>{label}</Text>
-                        <View style={styles.statTrack}>
-                          <View
-                            style={[
-                              styles.statFill,
-                              {
-                                width: `${Math.min(100, (v / 20) * 100)}%`,
-                                backgroundColor: color,
-                              },
-                            ]}
-                          />
-                        </View>
-                        <Text style={[styles.statNum, { color }]}>{v}</Text>
-                      </View>
-                    );
-                  })}
                 </View>
 
                 <Pressable

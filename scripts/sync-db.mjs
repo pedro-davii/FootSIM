@@ -51,6 +51,49 @@ function parseCsvLine(line) {
   return fields;
 }
 
+const POSITION_MAP = {
+  goleiro: 'GOL',
+  zagueiro: 'ZAG',
+  'lateral esquerdo': 'LE',
+  'lateral direito': 'LD',
+  volante: 'VOL',
+  'meio campo': 'MC',
+  'meio-campo': 'MC',
+  'meia ofensivo': 'MEI',
+  'meia esquerda': 'ME',
+  'meia direita': 'MD',
+  'ponta esquerda': 'PE',
+  'ponta direita': 'PD',
+  atacante: 'ATA',
+  centroavante: 'ATA',
+};
+
+function mapPosition(raw) {
+  const norm = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  return POSITION_MAP[norm] ?? raw.trim().toUpperCase();
+}
+
+function computeAgeFromBirthDate(birthDateStr) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(birthDateStr.trim());
+  if (!m) return 22;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  // Data-base da temporada 2026
+  const refYear = 2026;
+  const refMonth = 6;
+  const refDay = 1;
+  let age = refYear - year;
+  if (month > refMonth || (month === refMonth && day > refDay)) {
+    age -= 1;
+  }
+  return Math.max(15, Math.min(48, age));
+}
+
 function main() {
   if (!fs.existsSync(CSV_DIR)) {
     console.error(`Pasta não encontrada: ${CSV_DIR}`);
@@ -59,7 +102,11 @@ function main() {
 
   const files = fs
     .readdirSync(CSV_DIR)
-    .filter((f) => f.toLowerCase().endsWith('.csv'))
+    .filter(
+      (f) =>
+        f.toLowerCase().endsWith('.csv') &&
+        f.toLowerCase() !== 'times.csv'
+    )
     .sort();
 
   const clubs = {};
@@ -74,26 +121,29 @@ function main() {
       .filter((l) => l.length > 0);
 
     for (const line of lines) {
-      // Pula cabeçalhos (mesmo se houver vários clubes no mesmo CSV)
-      if (line.replace(/^\uFEFF/, '').startsWith('Clube,Jogador,')) {
+      // Pula cabeçalhos (novo formato ID,Clube,Nome,... ou antigo Clube,Jogador,...)
+      const cleanLine = line.replace(/^\uFEFF/, '');
+      if (
+        cleanLine.startsWith('ID,Clube,') ||
+        cleanLine.startsWith('Clube,Jogador,')
+      ) {
         continue;
       }
 
       const cols = parseCsvLine(line);
-      if (cols.length < 11) continue;
+      if (cols.length < 10) continue;
 
       const [
+        rawId,
         clubName,
-        playerName,
-        ageStr,
+        fullName,
+        nickname,
         nationality,
+        birthDate,
+        numberStr,
         posStr,
-        finStr,
-        pasStr,
-        driStr,
-        fisStr,
-        defStr,
         ovrStr,
+        potStr,
       ] = cols;
 
       const clubId = slugify(clubName);
@@ -107,28 +157,29 @@ function main() {
 
       const positions = posStr
         .split('/')
-        .map((p) => p.trim().toUpperCase())
+        .map((p) => mapPosition(p))
         .filter(Boolean);
 
       const primaryPosition = positions[0] ?? 'MC';
+      const displayName = nickname || fullName;
+      const ovr = Number(ovrStr) || 70;
+      const potential = Math.max(ovr, Number(potStr) || ovr);
+      const shirtNumber = Number(numberStr) || undefined;
       const playerIndex = clubs[clubId].players.length + 1;
 
       clubs[clubId].players.push({
-        id: `${clubId}-${playerIndex}-${slugify(playerName)}`,
-        name: playerName,
-        age: Number(ageStr) || 22,
+        id: `${clubId}-${rawId || playerIndex}-${slugify(displayName)}`,
+        name: displayName,
+        fullName: fullName || displayName,
+        number: shirtNumber,
+        age: computeAgeFromBirthDate(birthDate),
+        birthDate,
         nationality,
         position: primaryPosition,
         positions,
         isGoalkeeper: primaryPosition === 'GOL',
-        stats: {
-          fin: Number(finStr) || 10,
-          pas: Number(pasStr) || 10,
-          dri: Number(driStr) || 10,
-          fis: Number(fisStr) || 10,
-          def: Number(defStr) || 10,
-        },
-        ovr: Number(ovrStr) || 75,
+        ovr,
+        potential,
       });
 
       totalPlayers += 1;
@@ -137,7 +188,7 @@ function main() {
 
   // Ordena jogadores por OVR decrescente em cada clube
   for (const club of Object.values(clubs)) {
-    club.players.sort((a, b) => b.ovr - a.ovr);
+    club.players.sort((a, b) => b.ovr - a.ovr || b.potential - a.potential);
   }
 
   const output = {

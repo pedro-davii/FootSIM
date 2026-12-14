@@ -1,0 +1,42 @@
+ID,Clube,Nome,Apelido,Nacionalidade,Nascimento,Numero,Posicao,OVR,Potencial
+351,São Paulo,Rafael,Rafael,Brasil,23/06/1989,23,Goleiro,75,75
+352,São Paulo,Carlos Coronel,Coronel,Paraguai,29/12/1996,31,Goleiro,72,72
+353,São Paulo,Young,Young,Brasil,07/03/2002,50,Goleiro,65,70
+354,São Paulo,Felipe Gabriel Preis,Felipe Preis,Brasil,19/11/2005,52,Goleiro,63,73
+355,São Paulo,João Pedro,João Pedro,Brasil,10/04/2006,41,Goleiro,64,75
+356,São Paulo,Robert Arboleda,Arboleda,Equador,22/10/1991,5,Zagueiro,75,75
+357,São Paulo,Rafael Tolói,Tolói,Itália,10/10/1990,2,Zagueiro,72,72
+358,São Paulo,Sabino,Sabino,Brasil,25/10/1996,35,Zagueiro,70,70
+359,São Paulo,Domingos Duarte,Domingos Duarte,Portugal,09/03/1995,22,Zagueiro,71,71
+360,São Paulo,Matheus Belém,Matheus Belém,Brasil,13/03/2003,44,Zagueiro,67,72
+361,São Paulo,Luis Osorio,Luis Osorio,Brasil,06/09/2006,54,Zagueiro,67,76
+362,São Paulo,Isac,Isac,Brasil,02/04/2006,53,Zagueiro,65,74
+363,São Paulo,Pedro Lima,Pedro Lima,Brasil,01/07/2006,32,Lateral Direito,74,81
+364,São Paulo,Cédric Soares,Cédric,Portugal,31/08/1991,21,Lateral Direito,70,70
+365,São Paulo,Lucas Ramon,Lucas Ramon,Brasil,07/03/1994,19,Lateral Direito,72,72
+366,São Paulo,Aurélio Buta,Buta,Portugal,09/02/1997,20,Lateral Direito,70,70
+367,São Paulo,Igor Felisberto,Igor Felisberto,Brasil,07/03/2007,40,Lateral Direito,67,76
+368,São Paulo,Wendell,Wendell,Brasil,20/07/1993,18,Lateral Esquerdo,71,71
+369,São Paulo,Enzo Díaz,Enzo Díaz,Argentina,07/12/1995,13,Lateral Esquerdo,73,73
+370,São Paulo,Iago Borduchi,Iago,Brasil,23/03/1997,12,Lateral Esquerdo,73,73
+371,São Paulo,Nicolas Bosshardt,Nicolas,Brasil,08/04/2007,56,Lateral Esquerdo,68,78
+372,São Paulo,Pablo Maia,Pablo Maia,Brasil,10/01/2002,29,Volante,74,77
+373,São Paulo,Newton,Newton,Brasil,11/03/2000,28,Volante,71,73
+374,São Paulo,Pedro Bezerra,Pedro Bezerra,Brasil,15/01/2007,58,Volante,65,75
+375,São Paulo,Marcos Antônio,Marcos Antônio,Brasil,13/06/2000,8,Meio Campo,77,79
+376,São Paulo,Damián Bobadilla,Bobadilla,Paraguai,11/07/2001,16,Meio Campo,76,79
+377,São Paulo,Danielzinho,Danielzinho,Brasil,04/11/1994,94,Meio Campo,73,73
+378,São Paulo,Djhordney,Djhordney,Brasil,17/06/2007,48,Meio Campo,70,80
+379,São Paulo,Luciano,Luciano,Brasil,18/05/1993,10,Atacante,74,74
+380,São Paulo,Cauly,Cauly,Brasil,15/09/1995,80,Meia Ofensivo,70,70
+381,São Paulo,Pedro Ferreira,Pedro Ferreira,Brasil,24/04/2007,46,Meia Ofensivo,70,80
+382,São Paulo,Lucas Moura,Lucas Moura,Brasil,13/08/1992,7,Ponta Direita,76,76
+383,São Paulo,Artur,Artur,Brasil,15/02/1998,37,Ponta Direita,75,76
+384,São Paulo,Ferreirinha,Ferreirinha,Brasil,31/12/1997,11,Ponta Esquerda,74,74
+385,São Paulo,Victor Sá,Victor Sá,Brasil,26/03/1994,27,Ponta Esquerda,71,71
+386,São Paulo,Lucca,Lucca,Brasil,14/06/2007,45,Ponta Esquerda,71,81
+387,São Paulo,Tetê,Tetê,Brasil,14/04/2007,34,Ponta Esquerda,70,79
+388,São Paulo,Jonathan Calleri,Calleri,Argentina,23/09/1993,9,Atacante,75,75
+389,São Paulo,Ryan Francisco,Ryan Francisco,Brasil,21/11/2006,49,Atacante,72,83
+390,São Paulo,André Silva,André Silva,Brasil,03/06/1997,17,Atacante,71,71
+391,São Paulo,Gustavo Santana,Gustavo Santana,Brasil,02/09/2005,43,Atacante,68,75

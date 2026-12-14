@@ -238,8 +238,8 @@ function getPlayerStat(
   if (player.stats && typeof player.stats[stat] === 'number') {
     return player.stats[stat];
   }
-  // Fallback coerente com o OVR quando o elenco vem do mock sem stats detalhados
-  const base = clamp((player.ovr - 50) * 0.45, 8, 19);
+  // Derivação coerente com o OVR na database OVR-only (63..85 -> 9..19)
+  const base = clamp((player.ovr - 45) * 0.46, 8, 19);
   const pos = player.position;
   if (stat === 'fin') {
     if (pos === 'ATA') return base + 2;
@@ -312,19 +312,19 @@ function computeTeamRatings(
 
   switch (input.tacticalStyle) {
     case 'Pressão alta':
-      possessionBonus = 3;
-      chanceBonus = 0.03;
-      foulTendency = 1.22;
+      possessionBonus = 2.5;
+      chanceBonus = 0.022;
+      foulTendency = 1.2;
       break;
     case 'Posse de bola':
-      possessionBonus = 7;
-      chanceBonus = 0.01;
+      possessionBonus = 5;
+      chanceBonus = 0.006;
       foulTendency = 0.92;
       break;
     case 'Contra-ataque':
-      possessionBonus = -6;
-      chanceBonus = 0.025;
-      foulTendency = 1.05;
+      possessionBonus = -4.5;
+      chanceBonus = 0.035;
+      foulTendency = 1.04;
       break;
     case 'Equilibrado':
     default:
@@ -332,13 +332,13 @@ function computeTeamRatings(
   }
 
   return {
-    attack: avgOvr * 0.65 + avgFin * 2.1 - redCardPenalty * 6,
-    midfield: avgOvr * 0.6 + avgPas * 2.3 - redCardPenalty * 8,
-    defense: avgOvr * 0.65 + avgDef * 2.1 - redCardPenalty * 7,
-    goalkeeper: gk ? gk.ovr : 74,
-    foulTendency: foulTendency + redCardPenalty * 0.1,
-    possessionBonus: possessionBonus - redCardPenalty * 6,
-    chanceBonus: chanceBonus - redCardPenalty * 0.025,
+    attack: avgOvr * 0.65 + avgFin * 1.15 - redCardPenalty * 3.0,
+    midfield: avgOvr * 0.6 + avgPas * 1.2 - redCardPenalty * 3.8,
+    defense: avgOvr * 0.65 + avgDef * 1.15 - redCardPenalty * 3.4,
+    goalkeeper: gk ? gk.ovr : 73,
+    foulTendency: foulTendency + redCardPenalty * 0.08,
+    possessionBonus: possessionBonus - redCardPenalty * 3.0,
+    chanceBonus: chanceBonus - redCardPenalty * 0.015,
   };
 }
 
@@ -542,6 +542,23 @@ function makeEventId(minute: number, addedTime: number): string {
   return `evt-${minute}-${addedTime}-${eventSeq}`;
 }
 
+function getStyleMatchupEdge(
+  myStyle: TacticalStyle,
+  oppStyle: TacticalStyle
+): -1 | 0 | 1 {
+  if (myStyle === oppStyle || myStyle === 'Equilibrado' || oppStyle === 'Equilibrado') {
+    return 0;
+  }
+  if (
+    (myStyle === 'Contra-ataque' && oppStyle === 'Pressão alta') ||
+    (myStyle === 'Posse de bola' && oppStyle === 'Contra-ataque') ||
+    (myStyle === 'Pressão alta' && oppStyle === 'Posse de bola')
+  ) {
+    return 1;
+  }
+  return -1;
+}
+
 function simulateMinuteEvents(
   nextState: MatchState,
   home: MatchTeamInput,
@@ -558,14 +575,16 @@ function simulateMinuteEvents(
   const homeRatings = computeTeamRatings(home, sentOffSet);
   const awayRatings = computeTeamRatings(away, sentOffSet);
 
-  // 1. Posse de bola no minuto atual (fator casa sutil + meio-campo + estilo tático)
+  // 1. Posse de bola no minuto atual (fator casa realista + meio-campo + estilo tático + matchup sutil)
+  const homeMatchup = getStyleMatchupEdge(home.tacticalStyle, away.tacticalStyle);
   const homePossWeight = clamp(
     50 +
-      (homeRatings.midfield - awayRatings.midfield) * 0.85 +
-      (homeRatings.possessionBonus - awayRatings.possessionBonus) +
-      1.4,
-    27,
-    73
+      (homeRatings.midfield - awayRatings.midfield) * 0.45 +
+      (homeRatings.possessionBonus - awayRatings.possessionBonus) * 0.6 +
+      homeMatchup * 2.2 +
+      4.8,
+    34,
+    66
   );
   const attackingSide: TeamSide =
     Math.random() * 100 < homePossWeight ? 'home' : 'away';
@@ -678,8 +697,9 @@ function simulateMinuteEvents(
       const fin = getPlayerStat(taker, 'fin');
       nextState.stats[attackingSide].shots += 1;
 
+      // Duelo direto: batedor vs goleiro (sem referência fixa de OVR!)
       const penGoalChance = clamp(
-        0.74 + (fin - 14) * 0.012 - (defRatings.goalkeeper - 80) * 0.004,
+        0.76 + (taker.ovr - defRatings.goalkeeper) * 0.008,
         0.64,
         0.88
       );
@@ -732,10 +752,11 @@ function simulateMinuteEvents(
       const pas = getPlayerStat(taker, 'pas');
       nextState.stats[attackingSide].shots += 1;
 
+      // Duelo direto: cobrador vs goleiro (sem referência fixa de OVR!)
       const fkGoalChance = clamp(
-        0.13 + ((fin + pas) / 2 - 14) * 0.012 - (defRatings.goalkeeper - 80) * 0.004,
-        0.07,
-        0.24
+        0.12 + (taker.ovr - defRatings.goalkeeper) * 0.006,
+        0.06,
+        0.22
       );
       const fkRoll = Math.random();
       const goalPoint: PitchPoint = { x: getGoalX(attackingSide), y: randomBetween(42, 58) };
@@ -782,12 +803,28 @@ function simulateMinuteEvents(
     return;
   }
 
-  // 3. Sequência ofensiva / escanteio / finalização (~26% por minuto)
-  const attackChance = clamp(
-    0.26 + (attRatings.attack - defRatings.defense) * 0.004 + attRatings.chanceBonus,
-    0.17,
-    0.36
+  // 3. Sequência ofensiva / escanteio / finalização (com controle de ritmo quando já há vantagem larga!)
+  const attScoreNow = nextState.score[attackingSide];
+  const defScoreNow = nextState.score[defendingSide];
+  const lead = attScoreNow - defScoreNow;
+  const leadDamp =
+    lead >= 4 ? 0.34 : lead === 3 ? 0.58 : lead === 2 ? 0.82 : 1.0;
+  const attMatchup = getStyleMatchupEdge(
+    attInput.tacticalStyle,
+    defInput.tacticalStyle
   );
+  const homeBoost = attackingSide === 'home' ? 0.014 : 0;
+
+  const attackChance =
+    clamp(
+      0.245 +
+        (attRatings.attack - defRatings.defense) * 0.002 +
+        attRatings.chanceBonus +
+        attMatchup * 0.008 +
+        homeBoost,
+      0.18,
+      0.305
+    ) * leadDamp;
 
   if (Math.random() >= attackChance) {
     // Minuto de disputa no meio-campo sem evento discreto (atualiza posição da bola para 2D)
@@ -894,18 +931,19 @@ function simulateMinuteEvents(
   nextState.ballPosition = shotPoint;
 
   const onTargetProb = clamp(
-    0.4 + (fin - 13) * 0.011 + (attRatings.attack - defRatings.defense) * 0.003,
-    0.28,
-    0.55
+    0.42 + (attRatings.attack - defRatings.defense) * 0.0022,
+    0.34,
+    0.50
   );
 
   if (Math.random() < onTargetProb) {
     nextState.stats[attackingSide].shotsOnTarget += 1;
 
+    // Duelo direto: finalizador vs goleiro (independe da escala de OVR da liga/divisão!)
     const goalProb = clamp(
-      0.27 + (fin - 14) * 0.01 - (defRatings.goalkeeper - 80) * 0.006,
-      0.17,
-      0.38
+      0.24 + (shooter.ovr - defRatings.goalkeeper) * 0.005,
+      0.16,
+      0.32
     );
 
     if (Math.random() < goalProb) {

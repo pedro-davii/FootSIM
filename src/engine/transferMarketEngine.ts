@@ -122,11 +122,8 @@ export function getSeasonDateForRound(round: number, year: number): Date {
  * - 1ª Janela: 01 de Janeiro até 14 de Março
  * - 2ª Janela: 14 de Julho até 14 de Agosto
  */
-export function getTransferWindowStatus(
-  round: number,
-  year: number
-): TransferWindowStatus {
-  const d = getSeasonDateForRound(round, year);
+export function getTransferWindowStatusForDate(d: Date): TransferWindowStatus {
+  const year = d.getFullYear();
   const m = d.getMonth() + 1; // 1..12
   const day = d.getDate();
   const md = m * 100 + day; // ex: 314 = 14 MAR, 714 = 14 JUL, 814 = 14 AGO
@@ -155,6 +152,21 @@ export function getTransferWindowStatus(
     nextWindowLabel: nextLabel,
     dateObj: d,
   };
+}
+
+export function getTransferWindowStatus(
+  round: number,
+  year: number,
+  currentDateIso?: string
+): TransferWindowStatus {
+  let d: Date;
+  if (currentDateIso && /^\d{4}-\d{2}-\d{2}$/.test(currentDateIso)) {
+    const [y, mo, da] = currentDateIso.split('-').map(Number);
+    d = new Date(y, mo - 1, da, 12, 0, 0);
+  } else {
+    d = getSeasonDateForRound(round, year);
+  }
+  return getTransferWindowStatusForDate(d);
 }
 
 function hashStr(str: string): number {

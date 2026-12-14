@@ -131,6 +131,8 @@ export interface SeasonState {
   userTeamId: string;
   /** Rodada atual (1..38) */
   currentRound: number;
+  /** Data atual do calendário da carreira (YYYY-MM-DD) */
+  currentDateIso: string;
   isFinished: boolean;
   fixtures: Fixture[];
   standings: StandingEntry[];
@@ -206,11 +208,15 @@ export function getTeamById(id: string): Team {
 
 /**
  * Gera calendário oficial de turno e returno (38 rodadas, 10 jogos por rodada)
- * usando o algoritmo Circle / Berger para 20 clubes.
+ * usando Tabelas de Berger canônicas com deslocamento no returno (shift = 1).
+ * Garantia matemática para TODOS os 20 clubes ao longo das 38 rodadas:
+ * - Exatamente 19 jogos em casa e 19 fora
+ * - NUNCA mais do que 2 jogos seguidos em casa ou 2 seguidos fora (máximo 2!)
+ * - Média de apenas 2 quebras de alternância na temporada inteira
  */
 function generateDoubleRoundRobin(clubIds: string[]): Fixture[] {
   const list = [...clubIds];
-  // Embaralha levemente a ordem inicial para cada nova carreira ter calendário próprio
+  // Embaralha a ordem inicial para cada nova carreira ter tabela própria
   for (let i = list.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     const tmp = list[i];
@@ -220,39 +226,58 @@ function generateDoubleRoundRobin(clubIds: string[]): Fixture[] {
 
   const n = list.length; // 20
   const half = n / 2; // 10
-  const rotating = list.slice(1);
-  const firstHalf: Fixture[] = [];
+  const fixed = list[0];
+  const ring = list.slice(1); // 19 clubes rotativos
+  const firstHalfByRound: [string, string][][] = [];
 
   for (let r = 0; r < n - 1; r += 1) {
-    const roundNum = r + 1;
-    const roundClubs = [list[0], ...rotating];
+    const games: [string, string][] = [];
+    // Jogo 0 envolve o clube fixo e alterna mando a cada rodada
+    const opp0 = ring[0];
+    games.push(r % 2 === 0 ? [fixed, opp0] : [opp0, fixed]);
 
-    for (let m = 0; m < half; m += 1) {
-      const a = roundClubs[m];
-      const b = roundClubs[n - 1 - m];
-      // Alterna mando de campo para equilibrar jogos em casa e fora
-      const swap = (r + m) % 2 === 1;
+    // Demais 9 jogos: paridade depende apenas do índice m (garante alternância C/F!)
+    for (let m = 1; m < half; m += 1) {
+      const a = ring[m];
+      const b = ring[n - 1 - m];
+      games.push(m % 2 === 1 ? [a, b] : [b, a]);
+    }
+
+    firstHalfByRound.push(games);
+    // Rotaciona no sentido horário mantendo list[0] fixo
+    ring.unshift(ring.pop()!);
+  }
+
+  const firstHalf: Fixture[] = [];
+  for (let r = 0; r < firstHalfByRound.length; r += 1) {
+    const roundNum = r + 1;
+    firstHalfByRound[r].forEach(([homeTeamId, awayTeamId], m) => {
       firstHalf.push({
         id: `r${roundNum}-m${m + 1}`,
         round: roundNum,
-        homeTeamId: swap ? b : a,
-        awayTeamId: swap ? a : b,
+        homeTeamId,
+        awayTeamId,
         played: false,
       });
-    }
-
-    // Rotaciona no sentido horário mantendo list[0] fixo
-    rotating.unshift(rotating.pop()!);
+    });
   }
 
-  // Returno (rodadas 20..38) invertendo mandos
-  const secondHalf: Fixture[] = firstHalf.map((f, idx) => ({
-    id: `r${f.round + (n - 1)}-m${(idx % half) + 1}`,
-    round: f.round + (n - 1),
-    homeTeamId: f.awayTeamId,
-    awayTeamId: f.homeTeamId,
-    played: false,
-  }));
+  // Returno (rodadas 20..38) invertendo mandos com deslocamento de 1 rodada
+  // para eliminar qualquer sequência de 3 jogos seguidos em casa/fora na virada R19 -> R20
+  const secondHalf: Fixture[] = [];
+  for (let r = 0; r < firstHalfByRound.length; r += 1) {
+    const roundNum = r + n;
+    const srcRound = firstHalfByRound[(r + 1) % (n - 1)];
+    srcRound.forEach(([homeTeamId, awayTeamId], m) => {
+      secondHalf.push({
+        id: `r${roundNum}-m${m + 1}`,
+        round: roundNum,
+        homeTeamId: awayTeamId,
+        awayTeamId: homeTeamId,
+        played: false,
+      });
+    });
+  }
 
   return [...firstHalf, ...secondHalf];
 }
@@ -273,9 +298,9 @@ function computeSeasonObjective(roster: RosterPlayer[]): SeasonObjective {
   }
   const top11 = [...roster].sort((a, b) => b.ovr - a.ovr).slice(0, 11);
   const avg = top11.reduce((acc, p) => acc + p.ovr, 0) / top11.length;
-  if (avg >= 84.5) return { label: 'Brigar pelo Título (Top 2)', targetMaxPos: 2 };
-  if (avg >= 83.0) return { label: 'Vaga na Libertadores (G4)', targetMaxPos: 4 };
-  if (avg >= 81.5) return { label: 'Primeira Metade (Top 10)', targetMaxPos: 10 };
+  if (avg >= 78.0) return { label: 'Brigar pelo Título (Top 2)', targetMaxPos: 2 };
+  if (avg >= 76.0) return { label: 'Vaga na Libertadores (G4)', targetMaxPos: 4 };
+  if (avg >= 74.0) return { label: 'Primeira Metade (Top 10)', targetMaxPos: 10 };
   return { label: 'Permanência na Série A (Top 16)', targetMaxPos: 16 };
 }
 
@@ -337,11 +362,14 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
   const { hiredScouts, availableScouts } = createInitialScouts();
   const freeAgents = generateFreeAgents(year, 14);
 
+  const startDateIso = addDaysIso(getRoundDateIso(1, year), -4);
+
   return {
     year,
     leagueName: 'Série A',
     userTeamId,
     currentRound: 1,
+    currentDateIso: startDateIso,
     isFinished: false,
     fixtures,
     standings: sortStandings(standings),
@@ -393,6 +421,8 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
 export function ensureSeasonExtras(season: SeasonState): SeasonState {
   if (
     season.clubRosters &&
+    typeof season.currentDateIso === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso) &&
     typeof season.budget === 'number' &&
     season.cup &&
     season.trainingFocus &&
@@ -429,8 +459,16 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     youthAcademy: 2,
   };
   const initScouts = createInitialScouts();
+  const fallbackDateIso = season.pendingCupStage
+    ? getCupStageDateIso(season.pendingCupStage, season.year)
+    : getRoundDateIso(season.currentRound, season.year);
   return {
     ...season,
+    currentDateIso:
+      typeof season.currentDateIso === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso)
+        ? season.currentDateIso
+        : fallbackDateIso,
     clubRosters,
     budget:
       typeof season.budget === 'number'
@@ -506,8 +544,9 @@ function applyPostMatchRecovery(
       ? finalStamina![p.id]
       : prevCondition[p.id] ?? 100;
 
-    // Recuperação baseada em dias de descanso + atributo FIS + idade + intensidade do treino
-    const fisBonus = (p.stats.fis - 12) * 1.4;
+    // Recuperação baseada em dias de descanso + OVR/físico + idade + intensidade do treino
+    const effectiveFis = p.stats?.fis ?? Math.max(8, Math.min(18, (p.ovr - 45) * 0.46));
+    const fisBonus = (effectiveFis - 12) * 1.4;
     const agePenalty = p.age >= 33 ? (p.age - 32) * 2.5 : p.age <= 22 ? -3 : 0;
     const baseRecovery = played
       ? isTightWeek
@@ -554,17 +593,41 @@ function applyPostMatchRecoveryAllClubs(
   return next;
 }
 
+const AI_CLUB_STYLES: Record<string, 'Pressão alta' | 'Posse de bola' | 'Contra-ataque' | 'Equilibrado'> = {
+  flamengo: 'Posse de bola',
+  palmeiras: 'Pressão alta',
+  cruzeiro: 'Posse de bola',
+  fluminense: 'Posse de bola',
+  bahia: 'Posse de bola',
+  'sao-paulo': 'Equilibrado',
+  'atletico-mg': 'Pressão alta',
+  bragantino: 'Pressão alta',
+  'athletico-pr': 'Pressão alta',
+  vasco: 'Equilibrado',
+  santos: 'Posse de bola',
+  corinthians: 'Equilibrado',
+  gremio: 'Equilibrado',
+  fortaleza: 'Contra-ataque',
+  coritiba: 'Contra-ataque',
+  vitoria: 'Contra-ataque',
+  mirassol: 'Contra-ataque',
+  juventude: 'Contra-ataque',
+  novorizontino: 'Contra-ataque',
+  'vila-nova': 'Contra-ataque',
+};
+
 function createDynamicClubInput(
   team: Team,
   clubRosters: Record<string, RosterPlayer[]>,
   playerCondition: Record<string, number>
 ) {
+  const tacticalStyle = AI_CLUB_STYLES[team.id] ?? 'Equilibrado';
   const roster = clubRosters[team.id];
   if (roster && roster.length >= 11) {
     const best = buildBestSquadFromRoster(roster, playerCondition);
-    return createMatchTeamInput(team, best);
+    return createMatchTeamInput(team, { ...best, tacticalStyle });
   }
-  return createMatchTeamInput(team);
+  return createMatchTeamInput(team, { tacticalStyle });
 }
 
 export interface CalendarScheduleItem {
@@ -572,6 +635,8 @@ export interface CalendarScheduleItem {
   competition: 'Brasileirão' | 'Copa do Brasil';
   label: string;
   dateLabel: string;
+  /** Data exata no calendário (YYYY-MM-DD) */
+  dateIso: string;
   round?: number;
   cupStage?: Exclude<CupStage, 'Encerrada'>;
   opponentId?: string;
@@ -580,6 +645,234 @@ export interface CalendarScheduleItem {
   venue: 'Casa' | 'Fora';
   restDays: number;
   isNext?: boolean;
+}
+
+const MONTHS_SHORT_PT = [
+  'JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN',
+  'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ',
+];
+const MONTHS_FULL_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+const DAYS_SHORT_PT = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
+
+export function toDateIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseDateIso(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
+}
+
+export function addDaysIso(iso: string, days: number): string {
+  const d = parseDateIso(iso);
+  d.setDate(d.getDate() + days);
+  return toDateIso(d);
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  const a = parseDateIso(fromIso).getTime();
+  const b = parseDateIso(toIso).getTime();
+  return Math.round((b - a) / 86400000);
+}
+
+export function formatDateIsoFull(iso: string): string {
+  const d = parseDateIso(iso);
+  return `${DAYS_SHORT_PT[d.getDay()]} ${String(d.getDate()).padStart(2, '0')} ${MONTHS_SHORT_PT[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+export function formatDateIsoShort(iso: string): string {
+  const d = parseDateIso(iso);
+  return `${String(d.getDate()).padStart(2, '0')} ${MONTHS_SHORT_PT[d.getMonth()]}`;
+}
+
+export function formatDateIsoVerbose(iso: string): string {
+  const d = parseDateIso(iso);
+  return `${DAYS_SHORT_PT[d.getDay()]}, ${String(d.getDate()).padStart(2, '0')} de ${MONTHS_FULL_PT[d.getMonth()]} de ${d.getFullYear()}`;
+}
+
+export function getMonthNamePt(monthIndex0: number): string {
+  return MONTHS_FULL_PT[monthIndex0] ?? 'Janeiro';
+}
+
+export function getRoundDateIso(round: number, year: number): string {
+  return toDateIso(getSeasonDateForRound(round, year));
+}
+
+export function getCupStageDateIso(
+  stage: Exclude<CupStage, 'Encerrada'>,
+  year: number
+): string {
+  const afterRound = CUP_SCHEDULE_AFTER_ROUND[stage] ?? 8;
+  return addDaysIso(getRoundDateIso(afterRound, year), 4);
+}
+
+export function getNextMatchDateIso(season: SeasonState): string | null {
+  if (season.pendingCupStage) {
+    return getCupStageDateIso(season.pendingCupStage, season.year);
+  }
+  if (season.isFinished) return null;
+  return getRoundDateIso(season.currentRound, season.year);
+}
+
+export function isMatchDay(season: SeasonState): boolean {
+  const nextIso = getNextMatchDateIso(season);
+  if (!nextIso) return false;
+  return season.currentDateIso >= nextIso;
+}
+
+export function getDaysUntilNextMatch(season: SeasonState): number {
+  const nextIso = getNextMatchDateIso(season);
+  if (!nextIso) return 0;
+  return Math.max(0, diffDaysIso(season.currentDateIso, nextIso));
+}
+
+export interface CalendarDayMatch {
+  id: string;
+  dateIso: string;
+  competition: 'Brasileirão' | 'Copa do Brasil';
+  label: string;
+  round?: number;
+  cupStage?: Exclude<CupStage, 'Encerrada'>;
+  opponentId?: string;
+  opponentName: string;
+  stadium: string;
+  venue: 'Casa' | 'Fora';
+  played: boolean;
+  isNext: boolean;
+  scoreLabel?: string;
+  result?: 'V' | 'E' | 'D';
+}
+
+/**
+ * Mapeia TODAS as datas (YYYY-MM-DD) da temporada em que o clube do usuário
+ * tem compromisso oficial (jogos já disputados + futuros, Brasileirão e Copa do Brasil).
+ */
+export function getFullSeasonCalendarEvents(
+  season: SeasonState
+): Record<string, CalendarDayMatch> {
+  const safe = ensureSeasonExtras(season);
+  const map: Record<string, CalendarDayMatch> = {};
+  const nextMatchIso = getNextMatchDateIso(safe);
+
+  // 1. Todas as 38 rodadas do Brasileirão
+  for (const f of safe.fixtures) {
+    if (f.homeTeamId !== safe.userTeamId && f.awayTeamId !== safe.userTeamId) {
+      continue;
+    }
+    const isHome = f.homeTeamId === safe.userTeamId;
+    const opp = getTeamById(isHome ? f.awayTeamId : f.homeTeamId);
+    const host = getTeamById(f.homeTeamId);
+    const dateIso = getRoundDateIso(f.round, safe.year);
+    let scoreLabel: string | undefined;
+    let result: 'V' | 'E' | 'D' | undefined;
+    if (f.played) {
+      const myG = (isHome ? f.homeGoals : f.awayGoals) ?? 0;
+      const oppG = (isHome ? f.awayGoals : f.homeGoals) ?? 0;
+      scoreLabel = `${myG}×${oppG}`;
+      result = myG > oppG ? 'V' : myG < oppG ? 'D' : 'E';
+    }
+    map[dateIso] = {
+      id: f.id,
+      dateIso,
+      competition: 'Brasileirão',
+      label: `Rodada ${f.round}`,
+      round: f.round,
+      opponentId: opp.id,
+      opponentName: opp.name,
+      stadium: host.stadium ?? 'Estádio',
+      venue: isHome ? 'Casa' : 'Fora',
+      played: f.played,
+      isNext: !safe.pendingCupStage && !f.played && dateIso === nextMatchIso,
+      scoreLabel,
+      result,
+    };
+  }
+
+  // 2. Jogos da Copa do Brasil (passados + futuros enquanto não eliminado)
+  const stages: Exclude<CupStage, 'Encerrada'>[] = [
+    'Oitavas',
+    'Quartas',
+    'Semifinal',
+    'Final',
+  ];
+  for (const stage of stages) {
+    const dateIso = getCupStageDateIso(stage, safe.year);
+    const cupMatch = safe.cup.matches.find(
+      (m) =>
+        m.stage === stage &&
+        (m.homeTeamId === safe.userTeamId || m.awayTeamId === safe.userTeamId)
+    );
+    if (cupMatch) {
+      const isHome = cupMatch.homeTeamId === safe.userTeamId;
+      const opp = getTeamById(isHome ? cupMatch.awayTeamId : cupMatch.homeTeamId);
+      const host = getTeamById(cupMatch.homeTeamId);
+      let scoreLabel: string | undefined;
+      let result: 'V' | 'E' | 'D' | undefined;
+      if (cupMatch.played) {
+        const myG = (isHome ? cupMatch.homeGoals : cupMatch.awayGoals) ?? 0;
+        const oppG = (isHome ? cupMatch.awayGoals : cupMatch.homeGoals) ?? 0;
+        const penTxt = cupMatch.penalties
+          ? ` (${isHome ? cupMatch.penalties.home : cupMatch.penalties.away}-${
+              isHome ? cupMatch.penalties.away : cupMatch.penalties.home
+            }p)`
+          : '';
+        scoreLabel = `${myG}×${oppG}${penTxt}`;
+        result =
+          cupMatch.winnerId === safe.userTeamId
+            ? 'V'
+            : myG === oppG
+            ? 'E'
+            : 'D';
+      }
+      map[dateIso] = {
+        id: cupMatch.id,
+        dateIso,
+        competition: 'Copa do Brasil',
+        label: stage,
+        cupStage: stage,
+        opponentId: opp.id,
+        opponentName: opp.name,
+        stadium: host.stadium ?? 'Estádio',
+        venue: isHome ? 'Casa' : 'Fora',
+        played: cupMatch.played,
+        isNext:
+          safe.pendingCupStage === stage && !cupMatch.played && dateIso === nextMatchIso,
+        scoreLabel,
+        result,
+      };
+    } else if (!safe.cup.userEliminated && safe.cup.stage !== 'Encerrada') {
+      const stageOrder: Record<Exclude<CupStage, 'Encerrada'>, number> = {
+        Oitavas: 1,
+        Quartas: 2,
+        Semifinal: 3,
+        Final: 4,
+      };
+      const curOrder =
+        stageOrder[safe.cup.stage as Exclude<CupStage, 'Encerrada'>] ?? 5;
+      if (stageOrder[stage] > curOrder) {
+        map[dateIso] = {
+          id: `cal-cup-tbd-${stage}`,
+          dateIso,
+          competition: 'Copa do Brasil',
+          label: stage,
+          cupStage: stage,
+          opponentName: 'A definir',
+          stadium: 'A definir',
+          venue: 'Casa',
+          played: false,
+          isNext: false,
+        };
+      }
+    }
+  }
+
+  return map;
 }
 
 /**
@@ -605,17 +898,19 @@ export function getInterleavedUpcomingSchedule(
         : undefined;
       const opp = oppId ? getTeamById(oppId) : undefined;
       const hostTeam = cupMatch ? getTeamById(cupMatch.homeTeamId) : getTeamById(safe.userTeamId);
+      const cupDateIso = getCupStageDateIso(safe.pendingCupStage, safe.year);
       items.push({
         id: `cal-cup-now-${safe.pendingCupStage}`,
         competition: 'Copa do Brasil',
         label: safe.pendingCupStage,
-        dateLabel: 'HOJE',
+        dateLabel: formatDateIsoShort(cupDateIso),
+        dateIso: cupDateIso,
         cupStage: safe.pendingCupStage,
         opponentId: oppId,
         opponentName: opp?.name ?? 'A definir',
         stadium: hostTeam.stadium ?? 'Estádio',
         venue: isHome ? 'Casa' : 'Fora',
-        restDays: safe.nextRestDays,
+        restDays: getDaysUntilNextMatch(safe),
         isNext: true,
       });
     } else {
@@ -624,17 +919,19 @@ export function getInterleavedUpcomingSchedule(
         const isHome = curFix.homeTeamId === safe.userTeamId;
         const opp = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
         const hostTeam = getTeamById(curFix.homeTeamId);
+        const rDateIso = getRoundDateIso(curFix.round, safe.year);
         items.push({
           id: curFix.id,
           competition: 'Brasileirão',
           label: `Rodada ${curFix.round}`,
-          dateLabel: getRoundShortDate(curFix.round, safe.year),
+          dateLabel: formatDateIsoShort(rDateIso),
+          dateIso: rDateIso,
           round: curFix.round,
           opponentId: opp.id,
           opponentName: opp.name,
           stadium: hostTeam.stadium ?? 'Estádio',
           venue: isHome ? 'Casa' : 'Fora',
-          restDays: safe.nextRestDays,
+          restDays: getDaysUntilNextMatch(safe),
           isNext: true,
         });
       }
@@ -657,17 +954,19 @@ export function getInterleavedUpcomingSchedule(
       const hostTeam = getTeamById(fix.homeTeamId);
       const prevWasCup =
         getCupStageForRound(r - 1) !== null && !safe.cup.userEliminated;
+      const rDateIso = getRoundDateIso(r, safe.year);
       items.push({
         id: fix.id,
         competition: 'Brasileirão',
         label: `R${r}`,
-        dateLabel: getRoundShortDate(r, safe.year),
+        dateLabel: formatDateIsoShort(rDateIso),
+        dateIso: rDateIso,
         round: r,
         opponentId: opp.id,
         opponentName: opp.name,
         stadium: hostTeam.stadium ?? 'Estádio',
         venue: isHome ? 'Casa' : 'Fora',
-        restDays: prevWasCup ? 3 : 6,
+        restDays: prevWasCup ? 5 : 9,
       });
     }
 
@@ -692,17 +991,19 @@ export function getInterleavedUpcomingSchedule(
         : undefined;
       const oppName = oppId ? getTeamById(oppId).name : 'A definir';
       const hostTeam = cupMatch ? getTeamById(cupMatch.homeTeamId) : undefined;
+      const cupDateIso = getCupStageDateIso(cupStageAfter, safe.year);
       items.push({
         id: `cal-cup-${cupStageAfter}`,
         competition: 'Copa do Brasil',
         label: cupStageAfter,
-        dateLabel: 'Meio sem.',
+        dateLabel: formatDateIsoShort(cupDateIso),
+        dateIso: cupDateIso,
         cupStage: cupStageAfter,
         opponentId: oppId,
         opponentName: oppName,
         stadium: hostTeam?.stadium ?? 'A definir',
         venue: isHome ? 'Casa' : 'Fora',
-        restDays: 3,
+        restDays: 4,
       });
     }
   }
@@ -1381,10 +1682,21 @@ export function completeCurrentRound(
   }
 
   const nextNewsFeed = [...newNews, ...safeSeason.newsFeed].slice(0, 30);
+  const completedDateIso = getRoundDateIso(round, safeSeason.year);
+  const nextDateIso = addDaysIso(completedDateIso, 1);
+  const upcomingMatchIso = pendingCupStage
+    ? getCupStageDateIso(pendingCupStage, safeSeason.year)
+    : isFinished
+    ? null
+    : getRoundDateIso(nextRoundNum, safeSeason.year);
+  const computedRestDays = upcomingMatchIso
+    ? Math.max(0, diffDaysIso(nextDateIso, upcomingMatchIso))
+    : 0;
 
   return {
     ...safeSeason,
     currentRound: nextRoundNum,
+    currentDateIso: nextDateIso,
     isFinished,
     fixtures: nextFixtures,
     standings: sortedStandings,
@@ -1407,7 +1719,7 @@ export function completeCurrentRound(
     cup: nextCup,
     pendingCupStage,
     playerCondition: nextCondition,
-    nextRestDays,
+    nextRestDays: computedRestDays,
     newsFeed: nextNewsFeed,
     scoutReports: nextScoutReports,
     scoutAssignments: nextAssignments.slice(0, 12),
@@ -1492,9 +1804,21 @@ export function completePendingCupMatch(
     body: userMatchSummary || 'Confronto encerrado na Copa do Brasil.',
   };
 
+  const playedCupDateIso = safe.pendingCupStage
+    ? getCupStageDateIso(safe.pendingCupStage, safe.year)
+    : safe.currentDateIso;
+  const nextDateIso = addDaysIso(playedCupDateIso, 1);
+  const nextLeagueDateIso = safe.isFinished
+    ? null
+    : getRoundDateIso(safe.currentRound, safe.year);
+  const computedRestDays = nextLeagueDateIso
+    ? Math.max(0, diffDaysIso(nextDateIso, nextLeagueDateIso))
+    : 0;
+
   return {
     nextSeason: {
       ...safe,
+      currentDateIso: nextDateIso,
       cup: nextCup,
       cupPlayerStats: nextCupStats,
       pendingCupStage: null,
@@ -1503,7 +1827,7 @@ export function completePendingCupMatch(
       userInjuries: nextInjuries,
       boardConfidence: nextConfidence,
       teamMorale: nextMorale,
-      nextRestDays: 3,
+      nextRestDays: computedRestDays,
       newsFeed: [cupNews, ...safe.newsFeed].slice(0, 30),
     },
     userPrize,
@@ -1664,6 +1988,176 @@ export function simulateSingleNextMatch(
       awayGoals: ag,
       userResult,
     },
+  };
+}
+
+export interface AdvanceDayResult {
+  nextSeason: SeasonState;
+  dateIso: string;
+  reachedMatchDay: boolean;
+  dayNotes: string[];
+}
+
+/**
+ * Avança o calendário da carreira em EXATAMENTE 1 dia:
+ * - Recupera condição física diária de todos os elencos (ajustado pela intensidade do treino)
+ * - Pequena chance diária de evolução de treino para jovens no CT
+ * - Para automaticamente quando chega no Dia de Jogo!
+ */
+export function advanceOneDay(season: SeasonState): AdvanceDayResult {
+  const safe = ensureSeasonExtras(season);
+  const nextMatchIso = getNextMatchDateIso(safe);
+
+  // Já é dia de jogo (ou temporada encerrada): não pula a partida
+  if ((nextMatchIso && safe.currentDateIso >= nextMatchIso) || (safe.isFinished && !safe.pendingCupStage)) {
+    return {
+      nextSeason: safe,
+      dateIso: safe.currentDateIso,
+      reachedMatchDay: Boolean(nextMatchIso && safe.currentDateIso >= nextMatchIso),
+      dayNotes: [],
+    };
+  }
+
+  const nextDateIso = addDaysIso(safe.currentDateIso, 1);
+  const dayNotes: string[] = [];
+
+  // 1. Recuperação física diária em todos os clubes
+  const dailyBaseRec =
+    safe.trainingIntensity === 'Leve'
+      ? 6
+      : safe.trainingIntensity === 'Intenso'
+      ? 3
+      : 4.5;
+  const nextCondition: Record<string, number> = { ...safe.playerCondition };
+  for (const [clubId, roster] of Object.entries(safe.clubRosters)) {
+    const rec = clubId === safe.userTeamId ? dailyBaseRec : 4.5;
+    for (const p of roster) {
+      const cur = nextCondition[p.id] ?? 100;
+      if (cur < 100) {
+        const ageMod = p.age >= 33 ? -1 : p.age <= 22 ? 1 : 0;
+        nextCondition[p.id] = Math.min(100, Math.round(cur + Math.max(1, rec + ageMod)));
+      }
+    }
+  }
+
+  // 2. Micro-sessão diária de treino (chance proporcional a ~1/8 da semana para dar vida ao avanço diário)
+  const userRoster = safe.clubRosters[safe.userTeamId] ?? [];
+  const nextClubRosters = { ...safe.clubRosters };
+  let nextTrainingLogs = safe.trainingLogs;
+  let nextNewsFeed = safe.newsFeed;
+  const ctLevel = safe.clubFacilities[safe.userTeamId]?.trainingCenter ?? 5;
+
+  if (Math.random() < 0.16 && userRoster.length > 0) {
+    const trainRes = applyRoundTraining(
+      userRoster,
+      safe.trainingFocus,
+      safe.currentRound,
+      safe.trainingIntensity,
+      ctLevel
+    );
+    // Limita a no máximo 1 destaque por dia para manter a progressão equilibrada
+    if (trainRes.logs.length > 0) {
+      const firstLog = trainRes.logs[0];
+      const updatedRoster = userRoster.map((p) => {
+        if (p.name !== firstLog.playerName) return p;
+        const match = trainRes.nextRoster.find((x) => x.id === p.id);
+        return match ?? p;
+      });
+      nextClubRosters[safe.userTeamId] = updatedRoster;
+      nextTrainingLogs = [
+        { ...firstLog, id: `tr-day-${nextDateIso}-${firstLog.playerName}` },
+        ...safe.trainingLogs,
+      ].slice(0, 25);
+      dayNotes.push(`${firstLog.playerName}: ${firstLog.detail}`);
+      nextNewsFeed = [
+        {
+          id: `news-day-tr-${nextDateIso}-${firstLog.playerName}`,
+          round: safe.currentRound,
+          category: 'training' as const,
+          title: `Destaque no treino (${formatDateIsoShort(nextDateIso)})`,
+          body: `${firstLog.playerName} (${firstLog.change}) — ${firstLog.detail}.`,
+        },
+        ...safe.newsFeed,
+      ].slice(0, 30);
+    }
+  }
+
+  const daysLeft = nextMatchIso
+    ? Math.max(0, diffDaysIso(nextDateIso, nextMatchIso))
+    : 0;
+  const reachedMatchDay = Boolean(nextMatchIso && nextDateIso >= nextMatchIso);
+
+  const nextSeason: SeasonState = {
+    ...safe,
+    currentDateIso: nextDateIso,
+    playerCondition: nextCondition,
+    clubRosters: nextClubRosters,
+    trainingLogs: nextTrainingLogs,
+    newsFeed: nextNewsFeed,
+    nextRestDays: daysLeft,
+  };
+
+  return {
+    nextSeason,
+    dateIso: nextDateIso,
+    reachedMatchDay,
+    dayNotes,
+  };
+}
+
+export function hasReachedDateTarget(
+  season: SeasonState,
+  targetDateIso: string
+): boolean {
+  if (season.isFinished && !season.pendingCupStage) return true;
+  return season.currentDateIso >= targetDateIso;
+}
+
+export type CalendarSimStepResult =
+  | {
+      kind: 'day';
+      nextSeason: SeasonState;
+      dateIso: string;
+      dayNotes: string[];
+    }
+  | {
+      kind: 'match';
+      nextSeason: SeasonState;
+      dateIso: string;
+      match: SingleSimMatchSummary;
+    };
+
+/**
+ * Executa 1 passo da simulação por calendário rumo a `targetDateIso`:
+ * - Em dias sem jogo, avança 1 dia (recuperação física + treino diário)
+ * - Em dia de jogo ANTERIOR à data alvo, simula a partida no motor 2D e avança para o dia seguinte
+ * - Para exatamente ao chegar na data alvo (se a data alvo for dia de jogo, para PRONTO para jogar!)
+ */
+export function simulateOneCalendarStep(
+  season: SeasonState,
+  targetDateIso: string,
+  userLineup?: TeamLineupConfig
+): CalendarSimStepResult | null {
+  const safe = ensureSeasonExtras(season);
+  if (hasReachedDateTarget(safe, targetDateIso)) return null;
+
+  if (isMatchDay(safe)) {
+    const matchStep = simulateSingleNextMatch(safe, userLineup);
+    if (!matchStep) return null;
+    return {
+      kind: 'match',
+      nextSeason: matchStep.nextSeason,
+      dateIso: matchStep.nextSeason.currentDateIso,
+      match: matchStep.match,
+    };
+  }
+
+  const dayStep = advanceOneDay(safe);
+  return {
+    kind: 'day',
+    nextSeason: dayStep.nextSeason,
+    dateIso: dayStep.dateIso,
+    dayNotes: dayStep.dayNotes,
   };
 }
 
@@ -1961,11 +2455,13 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
 
       // Declínio físico leve para veteranos >= 34
       let nextOvr = p.ovr;
-      const nextStats = { ...p.stats };
-      if (nextAge >= 34 && nextOvr > 66) {
+      const nextStats = p.stats ? { ...p.stats } : undefined;
+      if (nextAge >= 34 && nextOvr > 62) {
         const drop = nextAge >= 37 ? 2 : 1;
-        nextOvr = Math.max(64, nextOvr - drop);
-        nextStats.fis = Math.max(5, nextStats.fis - drop);
+        nextOvr = Math.max(60, nextOvr - drop);
+        if (nextStats) {
+          nextStats.fis = Math.max(5, nextStats.fis - drop);
+        }
       }
 
       aged.push({

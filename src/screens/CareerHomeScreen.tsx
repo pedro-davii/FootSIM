@@ -20,15 +20,19 @@ import {
   TACTICAL_STYLES,
 } from '../data/squadMock';
 import {
-  CalendarScheduleItem,
+  advanceOneDay,
   completeCurrentRound,
   completePendingCupMatch,
   ensureSeasonExtras,
+  formatDateIsoFull,
+  formatDateIsoShort,
   getCurrentUserFixture,
+  getDaysUntilNextMatch,
   getInterleavedUpcomingSchedule,
-  getRoundDateLabel,
+  getNextMatchDateIso,
   getTeamById,
   getTopScorers,
+  isMatchDay,
   SeasonState,
   startNextSeason,
 } from '../engine/seasonEngine';
@@ -64,7 +68,7 @@ import { YouthAcademyView } from '../components/YouthAcademyView';
 import { TrophyRoomView } from '../components/TrophyRoomView';
 import { NewsModal } from '../components/NewsModal';
 import { OpponentScoutModal } from '../components/OpponentScoutModal';
-import { CalendarSimModal } from '../components/CalendarSimModal';
+import { CalendarSimModal, CalendarSimTarget } from '../components/CalendarSimModal';
 import { CardIcon, MedicalIcon, NewsIcon, TrophyIcon } from '../components/Icons';
 
 interface CareerHomeScreenProps {
@@ -100,7 +104,7 @@ export function CareerHomeScreen({
   const [activeTab, setActiveTab] = useState<SidebarTab>('central');
   const [newsModalOpen, setNewsModalOpen] = useState(false);
   const [scoutModalOpen, setScoutModalOpen] = useState(false);
-  const [simTarget, setSimTarget] = useState<CalendarScheduleItem | null>(null);
+  const [simTarget, setSimTarget] = useState<CalendarSimTarget | null>(null);
 
   const season = useMemo(() => ensureSeasonExtras(career.season), [career.season]);
   const save = career.save;
@@ -112,7 +116,7 @@ export function CareerHomeScreen({
     const squad = getSquadForClub(team.id);
     return {
       formation: FORMATIONS[0],
-      tacticalStyle: TACTICAL_STYLES[0],
+      tacticalStyle: 'Equilibrado',
       starters: squad.starters,
       bench: squad.bench,
       slots: FORMATION_SLOTS[FORMATIONS[0]].map((s) => ({ ...s })),
@@ -823,9 +827,23 @@ export function CareerHomeScreen({
     [onCareerUpdated, season, team.id, userRoster]
   );
 
-  const handleSimulateUntil = useCallback((item: CalendarScheduleItem) => {
-    setSimTarget(item);
+  const handleSimulateUntilDate = useCallback((target: CalendarSimTarget) => {
+    setSimTarget(target);
   }, []);
+
+  const handleAdvanceOneDay = useCallback(() => {
+    const res = advanceOneDay(season);
+    if (res.nextSeason === season) return;
+    onCareerUpdated({
+      ...careerRef.current,
+      season: res.nextSeason,
+      lineup: syncedLineup,
+    });
+  }, [onCareerUpdated, season, syncedLineup]);
+
+  const matchDayNow = isMatchDay(season);
+  const daysUntilMatch = getDaysUntilNextMatch(season);
+  const nextMatchDateIso = getNextMatchDateIso(season);
 
   const handleCalendarSimStep = useCallback(
     (nextSeason: SeasonState) => {
@@ -1091,8 +1109,9 @@ export function CareerHomeScreen({
               <CalendarView
                 team={team}
                 season={season}
-                onGoToMatch={() => handleSelectTab('partida')}
-                onSimulateUntil={handleSimulateUntil}
+                onGoToMatch={() => handleSelectTab('tatica')}
+                onAdvanceOneDay={handleAdvanceOneDay}
+                onSimulateUntilDate={handleSimulateUntilDate}
               />
             </View>
           ) : activeTab === 'treino' ? (
@@ -1244,7 +1263,7 @@ export function CareerHomeScreen({
                   </Text>
                 </Pressable>
                 <Text style={styles.dateLabel}>
-                  {getRoundDateLabel(season.currentRound, season.year)}
+                  {formatDateIsoFull(season.currentDateIso)}
                 </Text>
               </View>
             </View>
@@ -1304,7 +1323,9 @@ export function CareerHomeScreen({
 
                         <Text style={styles.matchMeta}>
                           {isUserHome ? 'Casa' : 'Fora'} · {matchStadium} ·{' '}
-                          {season.nextRestDays}d de descanso
+                          {matchDayNow
+                            ? 'DIA DE JOGO'
+                            : `${nextMatchDateIso ? formatDateIsoShort(nextMatchDateIso) : ''} (em ${daysUntilMatch}d)`}
                         </Text>
 
                         {season.userSuspendedIds.length > 0 && (
@@ -1326,16 +1347,61 @@ export function CareerHomeScreen({
                         )}
                       </View>
 
-                      <Pressable
-                        onPress={() => handleSelectTab('tatica')}
-                        style={({ pressed }) => [
-                          styles.ctaButton,
-                          pressed && styles.ctaButtonPressed,
-                        ]}
-                      >
-                        <Text style={styles.ctaButtonText}>Preparar equipe</Text>
-                        <Text style={styles.ctaButtonArrow}>→</Text>
-                      </Pressable>
+                      {matchDayNow ? (
+                        <Pressable
+                          onPress={() => handleSelectTab('tatica')}
+                          style={({ pressed }) => [
+                            styles.ctaButton,
+                            pressed && styles.ctaButtonPressed,
+                          ]}
+                        >
+                          <Text style={styles.ctaButtonText}>
+                            Dia de Jogo · Preparar equipe
+                          </Text>
+                          <Text style={styles.ctaButtonArrow}>→</Text>
+                        </Pressable>
+                      ) : (
+                        <View style={styles.daySimBtnRow}>
+                          <Pressable
+                            onPress={handleAdvanceOneDay}
+                            style={({ pressed }) => [
+                              styles.dayStepBtn,
+                              pressed && styles.ctaButtonPressed,
+                            ]}
+                          >
+                            <Text style={styles.dayStepBtnTxt}>+1 Dia</Text>
+                          </Pressable>
+
+                          {nextMatchDateIso && daysUntilMatch > 1 && (
+                            <Pressable
+                              onPress={() =>
+                                handleSimulateUntilDate({
+                                  targetDateIso: nextMatchDateIso,
+                                  title: `Até Dia de Jogo (${formatDateIsoShort(nextMatchDateIso)})`,
+                                })
+                              }
+                              style={({ pressed }) => [
+                                styles.daySkipBtn,
+                                pressed && styles.ctaButtonPressed,
+                              ]}
+                            >
+                              <Text style={styles.daySkipBtnTxt}>
+                                Até o jogo ({daysUntilMatch}d)
+                              </Text>
+                            </Pressable>
+                          )}
+
+                          <Pressable
+                            onPress={() => handleSelectTab('tatica')}
+                            style={({ pressed }) => [
+                              styles.dayPrepBtn,
+                              pressed && styles.ctaButtonPressed,
+                            ]}
+                          >
+                            <Text style={styles.dayPrepBtnTxt}>Tática →</Text>
+                          </Pressable>
+                        </View>
+                      )}
                     </>
                   )}
                 </View>
@@ -1549,6 +1615,7 @@ export function CareerHomeScreen({
         season={season}
         userLineup={syncedLineup}
         onSeasonStep={handleCalendarSimStep}
+        onGoToMatch={() => handleSelectTab('tatica')}
         onClose={() => setSimTarget(null)}
       />
     </View>
@@ -1773,6 +1840,56 @@ const styles = StyleSheet.create({
     color: '#06201A',
     fontFamily: 'Outfit_700Bold',
     fontSize: 16,
+  },
+  daySimBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  dayStepBtn: {
+    backgroundColor: COLORS.mintButton,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayStepBtnTxt: {
+    color: '#06201A',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 12.5,
+  },
+  daySkipBtn: {
+    flex: 1,
+    backgroundColor: 'rgba(92, 225, 184, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(92, 225, 184, 0.4)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  daySkipBtnTxt: {
+    color: '#5CE1B8',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 12,
+  },
+  dayPrepBtn: {
+    backgroundColor: '#1B2D45',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayPrepBtnTxt: {
+    color: '#E2E8F0',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 12,
   },
   sectionBlock: {
     marginTop: 14,

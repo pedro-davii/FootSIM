@@ -24,6 +24,7 @@ import {
   TacticalStyle,
 } from '../data/squadMock';
 import { RosterPlayer } from '../engine/marketEngine';
+import { getEffectiveOvrForPosition } from '../engine/positionFit';
 import { Team } from '../types/game';
 import { SetPieceTakers, TeamLineupConfig } from '../types/match';
 import { TeamJersey } from './TeamJersey';
@@ -42,7 +43,10 @@ interface TacticsViewProps {
   onConfirmTeam?: (lineup: TeamLineupConfig) => void;
 }
 
-function computeSectorRatings(players: Player[]): {
+function computeSectorRatings(
+  players: Player[],
+  effectivePositions?: string[]
+): {
   att: number;
   mid: number;
   def: number;
@@ -50,19 +54,24 @@ function computeSectorRatings(players: Player[]): {
   const att: number[] = [];
   const mid: number[] = [];
   const def: number[] = [];
-  for (const p of players) {
-    if (p.position === 'ATA' || p.position === 'PE' || p.position === 'PD') {
-      att.push(p.ovr);
+  for (let i = 0; i < players.length; i += 1) {
+    const p = players[i];
+    const pos = effectivePositions?.[i] ?? p.position;
+    const ovr = effectivePositions
+      ? getEffectiveOvrForPosition(p, pos).effectiveOvr
+      : p.ovr;
+    if (pos === 'ATA' || pos === 'PE' || pos === 'PD') {
+      att.push(ovr);
     } else if (
-      p.position === 'MEI' ||
-      p.position === 'MC' ||
-      p.position === 'VOL' ||
-      p.position === 'ME' ||
-      p.position === 'MD'
+      pos === 'MEI' ||
+      pos === 'MC' ||
+      pos === 'VOL' ||
+      pos === 'ME' ||
+      pos === 'MD'
     ) {
-      mid.push(p.ovr);
+      mid.push(ovr);
     } else {
-      def.push(p.ovr);
+      def.push(ovr);
     }
   }
   const avg = (arr: number[]) =>
@@ -156,10 +165,13 @@ function DraggablePlayerMarker({
 
   const left = (slot.x / 100) * pitchSize.width - CARD_WIDTH / 2;
   const top = (slot.y / 100) * pitchSize.height - CARD_HEIGHT / 2;
-  const naturalPositions = player.positions ?? [player.position];
-  const isOutOfPosition = !naturalPositions.includes(currentPos);
-  const isCriticalMismatch =
-    isOutOfPosition && (player.position === 'GOL' || currentPos === 'GOL');
+  const { effectiveOvr, delta, fit } = getEffectiveOvrForPosition(
+    player,
+    currentPos
+  );
+  const isOutOfPosition = fit.level !== 'natural';
+  const isCriticalMismatch = fit.level === 'critical';
+  const isSevereDrop = isCriticalMismatch || delta <= -12;
 
   return (
     <View
@@ -211,7 +223,15 @@ function DraggablePlayerMarker({
             {currentPos}
           </Text>
           <Text style={styles.playerSep}>|</Text>
-          <Text style={styles.playerOvr}>{player.ovr}</Text>
+          <Text
+            style={[
+              styles.playerOvr,
+              delta < 0 && styles.playerOvrWarn,
+              isSevereDrop && styles.playerOvrCritical,
+            ]}
+          >
+            {effectiveOvr}
+          </Text>
         </View>
         <View style={styles.pitchStamTrack}>
           <View
@@ -399,11 +419,13 @@ export function TacticsView({
       .sort((a, b) => b.ovr - a.ovr)
       .map((p, idx) => ({
         id: p.id,
-        number: 24 + idx,
+        number: p.number ?? 24 + idx,
         name: p.name,
+        fullName: p.fullName,
         position: p.position,
         positions: p.positions,
         ovr: p.ovr,
+        potential: p.potential,
         isGoalkeeper: p.isGoalkeeper,
         stats: p.stats,
       }));
@@ -506,7 +528,10 @@ export function TacticsView({
     );
   };
 
-  const myRatings = useMemo(() => computeSectorRatings(starters), [starters]);
+  const myRatings = useMemo(
+    () => computeSectorRatings(starters, effectivePositions),
+    [starters, effectivePositions]
+  );
   const oppRatings = useMemo(() => {
     if (!opponentTeam) return null;
     const oppSquad = getSquadForClub(opponentTeam.id);
@@ -528,14 +553,11 @@ export function TacticsView({
         if (used.has(p.id)) continue;
         const isBlocked = blocked.has(p.id);
         const cond = playerCondition[p.id] ?? 100;
-        const natural = (p.positions ?? [p.position]).includes(slotPos);
-        const gkMismatch =
-          (slotPos === 'GOL' && !p.isGoalkeeper) ||
-          (slotPos !== 'GOL' && p.isGoalkeeper);
+        const { effectiveOvr, fit } = getEffectiveOvrForPosition(p, slotPos);
 
-        let score = p.ovr + (cond - 80) * 0.22;
-        if (natural) score += 16;
-        if (gkMismatch) score -= 90;
+        let score = effectiveOvr + (cond - 80) * 0.22;
+        if (fit.level === 'natural') score += 8;
+        if (fit.level === 'critical') score -= 90;
         if (isBlocked) score -= 500;
 
         if (score > bestScore) {
@@ -700,6 +722,17 @@ export function TacticsView({
               <View style={styles.roleBarLeft}>
                 <Text style={styles.roleBarPlayer} numberOfLines={1}>
                   {selectedStarter.name}
+                  {selectedStarterCurrentPos
+                    ? (() => {
+                        const eff = getEffectiveOvrForPosition(
+                          selectedStarter,
+                          selectedStarterCurrentPos
+                        );
+                        return eff.delta < 0
+                          ? ` (${eff.effectiveOvr} ${eff.delta})`
+                          : ` (${eff.effectiveOvr})`;
+                      })()
+                    : ''}
                 </Text>
                 <View style={styles.roleChips}>
                   {selectedStarterRoleOptions.map((role) => {
@@ -1093,6 +1126,12 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontFamily: 'Outfit_700Bold',
     fontSize: 9,
+  },
+  playerOvrWarn: {
+    color: '#F59E0B',
+  },
+  playerOvrCritical: {
+    color: '#EF4444',
   },
   tacticsFooter: {
     height: 38,

@@ -20,6 +20,7 @@ import {
   dismissInjuryWithoutSub,
   extractHomeFinalStamina,
   fastForwardSim2D,
+  getInitialMentalityForStyle,
   LIVE_MENTALITIES,
   LiveMentality,
   setHomeMentality2D,
@@ -313,7 +314,11 @@ export function MatchView({
   const [, setFrameTick] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<SimSpeed>(2);
-  const [mentality, setMentality] = useState<LiveMentality>('Equilibrado');
+  const initialMentality = useMemo(
+    () => getInitialMentalityForStyle(homeLineup?.tacticalStyle),
+    [homeLineup?.tacticalStyle]
+  );
+  const [mentality, setMentality] = useState<LiveMentality>(initialMentality);
   const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [centerView, setCenterView] = useState<CenterView>('2d');
   const [subModalOpen, setSubModalOpen] = useState(false);
@@ -340,7 +345,7 @@ export function MatchView({
     setShootoutOpen(false);
     setShootoutResult(null);
     setPostGameOpen(false);
-    setMentality('Equilibrado');
+    setMentality(initialMentality);
     worldRef.current = createSim2DWorld(
       homeInput,
       awayInput,
@@ -349,7 +354,7 @@ export function MatchView({
       userSide
     );
     setFrameTick((t) => t + 1);
-  }, [homeInput, awayInput, initialStamina, homeMorale, userSide]);
+  }, [homeInput, awayInput, initialStamina, homeMorale, userSide, initialMentality]);
 
   // Loop contínuo ~60fps: move os 22 botões e a bola via Animated.Value (ZERO re-render do React!)
   // e só re-renderiza a UI quando muda minuto, evento, modo, portador da bola ou a cada 350ms.
@@ -510,11 +515,13 @@ export function MatchView({
         }
       } else {
         setShootoutResult(null);
+        setMentality(initialMentality);
         worldRef.current = createSim2DWorld(
           homeInput,
           awayInput,
           initialStamina,
-          homeMorale
+          homeMorale,
+          userSide
         );
         setFrameTick((t) => t + 1);
         setIsPlaying(true);
@@ -610,12 +617,13 @@ export function MatchView({
     setShootoutOpen(false);
     setShootoutResult(null);
     setPostGameOpen(false);
-    setMentality('Equilibrado');
+    setMentality(initialMentality);
     worldRef.current = createSim2DWorld(
       homeInput,
       awayInput,
       initialStamina,
-      homeMorale
+      homeMorale,
+      userSide
     );
     setFrameTick((t) => t + 1);
   };

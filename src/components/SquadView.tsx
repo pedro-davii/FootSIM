@@ -10,6 +10,7 @@ import {
 import {
   computePlayerMarketValue,
   formatMoneyBRL,
+  getPotentialRange,
   RosterPlayer,
 } from '../engine/marketEngine';
 import { PlayerInjuryInfo, PlayerSeasonStat } from '../engine/seasonEngine';
@@ -35,13 +36,10 @@ interface SquadViewProps {
 type SectorFilter = 'TODOS' | 'GOL' | 'DEF' | 'MEI' | 'ATA';
 type SortKey =
   | 'pos'
+  | 'num'
   | 'name'
   | 'age'
-  | 'fin'
-  | 'pas'
-  | 'dri'
-  | 'fis'
-  | 'def'
+  | 'pot'
   | 'cond'
   | 'rating'
   | 'ovr'
@@ -128,20 +126,17 @@ export function SquadView({
               ((POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99)) *
                 dir || b.ovr - a.ovr
             );
+          case 'num':
+            return ((a.number ?? 99) - (b.number ?? 99)) * dir;
           case 'name':
             return a.name.localeCompare(b.name) * dir;
           case 'age':
             return (a.age - b.age) * dir;
-          case 'fin':
-            return (a.stats.fin - b.stats.fin) * dir;
-          case 'pas':
-            return (a.stats.pas - b.stats.pas) * dir;
-          case 'dri':
-            return (a.stats.dri - b.stats.dri) * dir;
-          case 'fis':
-            return (a.stats.fis - b.stats.fis) * dir;
-          case 'def':
-            return (a.stats.def - b.stats.def) * dir;
+          case 'pot':
+            return (
+              ((a.potential ?? a.ovr) - (b.potential ?? b.ovr)) * dir ||
+              (a.ovr - b.ovr) * dir
+            );
           case 'cond':
             return (
               ((playerCondition[a.id] ?? 100) - (playerCondition[b.id] ?? 100)) *
@@ -256,12 +251,9 @@ export function SquadView({
         </Pressable>
         {(
           [
+            ['#', 'num', styles.colSmall],
             ['ID', 'age', styles.colSmall],
-            ['FIN', 'fin', styles.colSmall],
-            ['PAS', 'pas', styles.colSmall],
-            ['DRI', 'dri', styles.colSmall],
-            ['FIS', 'fis', styles.colSmall],
-            ['DEF', 'def', styles.colSmall],
+            ['POT', 'pot', styles.colCond],
             ['COND', 'cond', styles.colCond],
             ['NOTA', 'rating', styles.colCond],
             ['OVR', 'ovr', styles.colOvr],
@@ -344,12 +336,19 @@ export function SquadView({
                 )}
               </Pressable>
 
+              <Text style={[styles.tdMuted, styles.colSmall]}>
+                {p.number ?? '–'}
+              </Text>
               <Text style={[styles.tdMuted, styles.colSmall]}>{p.age}</Text>
-              <Text style={[styles.tdAttr, styles.colSmall]}>{p.stats.fin}</Text>
-              <Text style={[styles.tdAttr, styles.colSmall]}>{p.stats.pas}</Text>
-              <Text style={[styles.tdAttr, styles.colSmall]}>{p.stats.dri}</Text>
-              <Text style={[styles.tdAttr, styles.colSmall]}>{p.stats.fis}</Text>
-              <Text style={[styles.tdAttr, styles.colSmall]}>{p.stats.def}</Text>
+              <Text
+                style={[styles.tdAttr, styles.colCond, { color: '#FACC15' }]}
+                numberOfLines={1}
+              >
+                {(() => {
+                  const pr = getPotentialRange(p);
+                  return pr.min === pr.max ? `${pr.max}` : `${pr.min}–${pr.max}`;
+                })()}
+              </Text>
               {(() => {
                 const cond = playerCondition[p.id] ?? 100;
                 const condColor =
