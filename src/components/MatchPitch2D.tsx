@@ -3,7 +3,6 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useRef,
   useState,
 } from 'react';
 import {
@@ -374,30 +373,23 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
     ref
   ) {
     const [pitchLayout, setPitchLayout] = useState({ width: 0, height: 0 });
-    const layoutRef = useRef({ width: 0, height: 0 });
-    layoutRef.current = pitchLayout;
-
-    // Animated.Values persistentes por jogador e bola (zero re-render do React a 60fps!)
-    const agentAnimsRef = useRef<
-      Map<string, { x: Animated.Value; y: Animated.Value }>
-    >(new Map());
-    const ballAnimRef = useRef({
+    const [animations] = useState(() => new Map<string, { x: Animated.Value; y: Animated.Value }>());
+    const [ballAnim] = useState(() => ({
       x: new Animated.Value(0),
       y: new Animated.Value(0),
-    });
-
-    const getAgentAnim = (key: string) => {
-      let pair = agentAnimsRef.current.get(key);
+    }));
+    const getAgentAnim = useCallback((key: string) => {
+      let pair = animations.get(key);
       if (!pair) {
         pair = { x: new Animated.Value(0), y: new Animated.Value(0) };
-        agentAnimsRef.current.set(key, pair);
+        animations.set(key, pair);
       }
       return pair;
-    };
+    }, [animations]);
 
     const syncPositions = useCallback(
       (currentAgents: Agent2D[], currentBall: Ball2D) => {
-        const { width, height } = layoutRef.current;
+        const { width, height } = pitchLayout;
         if (width <= 0 || height <= 0) return;
 
         const padXPx = (PAD_X / VB_W) * width;
@@ -428,10 +420,10 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
           padXPx + (clamp(currentBall.x, 0, 100) / 100) * fieldWPx - ballRadius;
         const by =
           padYPx + (clamp(currentBall.y, 0, 100) / 100) * fieldHPx - ballRadius;
-        ballAnimRef.current.x.setValue(bx);
-        ballAnimRef.current.y.setValue(by);
+        ballAnim.x.setValue(bx);
+        ballAnim.y.setValue(by);
       },
-      []
+      [pitchLayout, getAgentAnim, ballAnim]
     );
 
     useImperativeHandle(ref, () => ({ syncPositions }), [syncPositions]);
@@ -556,8 +548,8 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
                   height: ballSize,
                   borderRadius: ballSize / 2,
                   transform: [
-                    { translateX: ballAnimRef.current.x },
-                    { translateY: ballAnimRef.current.y },
+                    { translateX: ballAnim.x },
+                    { translateY: ballAnim.y },
                   ],
                 },
               ]}

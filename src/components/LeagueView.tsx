@@ -1,5 +1,6 @@
+import { CLUBS, promoted } from '../engine/divisions';
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   getMostCarded,
   getRoundShortDate,
@@ -9,6 +10,7 @@ import {
   getTopScorers,
   SeasonState,
 } from '../engine/seasonEngine';
+import { isPlayerScouted } from '../engine/transferMarketEngine';
 import { TeamCrest } from './TeamCrest';
 import { CupView } from './CupView';
 
@@ -18,19 +20,28 @@ interface LeagueViewProps {
   onGoToCupMatch?: () => void;
 }
 
-type LeagueTab = 'tabela' | 'rodadas' | 'copa' | 'stats';
+type LeagueTab = 'tabela' | 'rodadas' | 'copa' | 'stats' | 'campeoes';
 type StatCategory = 'goals' | 'assists' | 'cleanSheets' | 'cards';
 
 export function LeagueView({
-  season,
+  season: career,
   userTeamId,
   onGoToCupMatch,
 }: LeagueViewProps) {
+  const [other, showOther] = useState(false);
+  const season = useMemo(() => other ? {
+    ...career, standings:career.otherStandings,fixtures:career.otherFixtures,
+    leagueName:career.leagueName === 'Série A' ? 'Série B' : 'Série A',
+  } : career, [other, career]);
+  const second = season.leagueName === 'Série B';
+  const maxRound = season.fixtures.some(f => f.round === 40) ? 40 : 38;
+  const access = second && maxRound === 40 ? promoted(season.standings,season.fixtures) : [];
+  const [clubId, setClubId] = useState<string | null>(null);
   const [tab, setTab] = useState<LeagueTab>('tabela');
   const [statsComp, setStatsComp] = useState<'league' | 'cup'>('league');
   const [statCategory, setStatCategory] = useState<StatCategory>('goals');
   const [selectedRound, setSelectedRound] = useState<number>(
-    Math.max(1, season.currentRound > 1 ? season.currentRound - 1 : 1)
+    Math.min(maxRound, season.currentRound)
   );
 
   const roundFixtures = useMemo(
@@ -57,18 +68,33 @@ export function LeagueView({
 
   return (
     <View style={styles.root}>
+      {clubId && (
+        <ClubRoster season={season} clubId={clubId} own={userTeamId === clubId}
+          close={() => setClubId(null)} />
+      )}
       <View style={styles.header}>
-        <Text style={styles.title}>
-          Tabela & Competições · {season.year}
-        </Text>
+        <View style={styles.tabSwitch}>
+          {['Série A','Série B'].map(label => (
+            <Pressable key={label} style={[styles.tabBtn,season.leagueName===label && styles.tabBtnActive]}
+              onPress={() => {
+                showOther(label !== career.leagueName);
+                setSelectedRound(Math.min(38,career.currentRound));
+                if (tab === 'copa') setTab('tabela');
+                setStatsComp('league');
+              }}>
+              <Text style={[styles.tabTxt,season.leagueName===label && styles.tabTxtActive]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
 
         <View style={styles.tabSwitch}>
           {(
             [
-              { id: 'tabela', label: 'Série A' },
+              { id: 'tabela', label: 'Tabela' },
               { id: 'rodadas', label: 'Rodadas' },
               { id: 'copa', label: 'Copa' },
               { id: 'stats', label: 'Estatísticas' },
+              { id: 'campeoes', label: 'Campeões' },
             ] as { id: LeagueTab; label: string }[]
           ).map((t) => (
             <Pressable
@@ -88,9 +114,16 @@ export function LeagueView({
 
       {tab === 'tabela' && (
         <View style={styles.card}>
+          {second && <Pressable onPress={() => { if (maxRound === 40) {setTab('rodadas');setSelectedRound(40);} }}>
+            <Text style={[styles.tdMuted,{padding:5}]}>
+              <Text style={styles.posG4}>1º–2º · Acesso direto   </Text>
+              <Text style={{color:'#FACC15'}}>3º–6º · Playoffs</Text>
+              {access.length === 4 ? '   ↑ ' + access.map(id=>getTeamById(id).shortName).join(' · ') : '   3º × 6º e 4º × 5º'}
+            </Text>
+          </Pressable>}
           <View style={styles.tableHead}>
             <Text style={[styles.th, styles.colPos]}>#</Text>
-            <Text style={[styles.th, styles.colClub]}>CLUBE</Text>
+            <Text style={[styles.th, styles.colClub]}>CLUBE · VER ELENCO</Text>
             <Text style={[styles.th, styles.colN]}>J</Text>
             <Text style={[styles.th, styles.colN]}>V</Text>
             <Text style={[styles.th, styles.colN]}>E</Text>
@@ -105,14 +138,17 @@ export function LeagueView({
             {season.standings.map((row, idx) => {
               const pos = idx + 1;
               const isUser = row.clubId === userTeamId;
-              const isG4 = pos <= 4;
-              const isZ4 = pos >= 17;
+              const isG4 = pos <= (second ? 2 : 4);
+              const isZ4 = !second && pos >= 17;
               const teamObj = getTeamById(row.clubId);
 
               return (
-                <View
+                <Pressable
                   key={row.clubId}
-                  style={[styles.row, isUser && styles.rowUser]}
+                  accessibilityRole="button"
+                  accessibilityLabel={'Ver elenco do ' + row.clubName}
+                  onPress={() => setClubId(row.clubId)}
+                  style={({ pressed }) => [styles.row, (isUser || pressed) && styles.rowUser]}
                 >
                   <Text
                     style={[
@@ -120,6 +156,7 @@ export function LeagueView({
                       styles.colPos,
                       isG4 && styles.posG4,
                       isZ4 && styles.posZ4,
+                      second && pos >= 3 && pos <= 6 && {color:'#FACC15'},
                     ]}
                   >
                     {pos}
@@ -145,7 +182,7 @@ export function LeagueView({
                   <Text style={[styles.tdPts, styles.colPts, isUser && styles.tdPtsUser]}>
                     {row.points}
                   </Text>
-                </View>
+                </Pressable>
               );
             })}
           </ScrollView>
@@ -162,10 +199,10 @@ export function LeagueView({
               <Text style={styles.navBtnTxt}>← Anterior</Text>
             </Pressable>
             <Text style={styles.roundTitle}>
-              RODADA {selectedRound} · {getRoundShortDate(selectedRound, season.year)}
+              {selectedRound > 38 ? 'PLAYOFF · ' + (selectedRound === 39 ? 'IDA' : 'VOLTA') : 'RODADA ' + selectedRound} · {getRoundShortDate(selectedRound, season.year)}
             </Text>
             <Pressable
-              onPress={() => setSelectedRound((r) => Math.min(38, r + 1))}
+              onPress={() => setSelectedRound((r) => Math.min(maxRound, r + 1))}
               style={styles.navBtn}
             >
               <Text style={styles.navBtnTxt}>Próxima →</Text>
@@ -362,11 +399,166 @@ export function LeagueView({
           />
         </View>
       )}
+
+      {tab === 'campeoes' && (() => {
+        const resolveClub = (id?: string, name?: string) => {
+          if (id) {
+            try { return getTeamById(id); } catch {}
+          }
+          if (name) return CLUBS.find((c) => c.name === name);
+          return undefined;
+        };
+
+        type ChampYearRow = {
+          year: number;
+          serieA?: { id?: string; name: string };
+          serieB?: { id?: string; name: string };
+          cup?: { id?: string; name: string };
+        };
+
+        const rows: ChampYearRow[] = [];
+        const hasCurrentLeague = career.isFinished;
+        const hasCurrentCup = Boolean(career.cup.championId);
+        if (hasCurrentLeague || hasCurrentCup) {
+          const isA = career.leagueName === 'Série A';
+          const aRow = isA ? career.standings[0] : career.otherStandings[0];
+          const bRow = isA ? career.otherStandings[0] : career.standings[0];
+          rows.push({
+            year: career.year,
+            serieA: hasCurrentLeague && aRow ? { id: aRow.clubId, name: aRow.clubName } : undefined,
+            serieB: hasCurrentLeague && bRow ? { id: bRow.clubId, name: bRow.clubName } : undefined,
+            cup: hasCurrentCup && career.cup.championId
+              ? { id: career.cup.championId, name: getTeamById(career.cup.championId).name }
+              : undefined,
+          });
+        }
+
+        for (const h of career.careerHistory) {
+          if (rows.some((r) => r.year === h.year)) continue;
+          const wasA = (h.leagueName ?? 'Série A') === 'Série A';
+          const mainEntry = h.leagueChampion
+            ? { id: h.leagueChampionId, name: h.leagueChampion }
+            : undefined;
+          const otherEntry = h.otherLeagueChampion
+            ? { id: h.otherLeagueChampionId, name: h.otherLeagueChampion }
+            : undefined;
+          rows.push({
+            year: h.year,
+            serieA: wasA ? mainEntry : otherEntry,
+            serieB: wasA ? otherEntry : mainEntry,
+            cup: h.cupChampion ? { id: h.cupChampionId, name: h.cupChampion } : undefined,
+          });
+        }
+
+        const renderCell = (entry?: { id?: string; name: string }) => {
+          if (!entry) return <Text style={styles.tdMuted}>—</Text>;
+          const club = resolveClub(entry.id, entry.name);
+          const isUser = club?.id === userTeamId;
+          return (
+            <View style={styles.champCellInner}>
+              {club && <TeamCrest team={club} size={17} />}
+              <Text
+                style={[styles.champCellTxt, isUser && styles.tdClubUser]}
+                numberOfLines={1}
+              >
+                {entry.name}
+              </Text>
+            </View>
+          );
+        };
+
+        return (
+          <View style={styles.card}>
+            <View style={styles.tableHead}>
+              <Text style={[styles.th, styles.champYearCol]}>ANO</Text>
+              <Text style={[styles.th, styles.champCompCol]}>SÉRIE A</Text>
+              <Text style={[styles.th, styles.champCompCol]}>SÉRIE B</Text>
+              <Text style={[styles.th, styles.champCompCol]}>COPA DO BRASIL</Text>
+            </View>
+            {rows.length === 0 ? (
+              <Text style={[styles.tdMuted, { padding: 16, textAlign: 'center' }]}>
+                Nenhum campeão definido ainda. Os vencedores da Série A, Série B e Copa do Brasil de cada temporada aparecerão aqui.
+              </Text>
+            ) : (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {rows.map((r) => (
+                  <View key={r.year} style={styles.champTableRow}>
+                    <Text style={[styles.champYearTxt, styles.champYearCol]}>{r.year}</Text>
+                    <View style={styles.champCompCol}>{renderCell(r.serieA)}</View>
+                    <View style={styles.champCompCol}>{renderCell(r.serieB)}</View>
+                    <View style={styles.champCompCol}>{renderCell(r.cup)}</View>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        );
+      })()}
     </View>
   );
 }
 
+
+const positionOrder = ['GOL', 'LD', 'ZAG', 'LE', 'VOL', 'MC', 'MD', 'ME', 'MEI', 'PD', 'PE', 'ATA'];
+
+function ClubRoster({ season, clubId, own, close }: {
+  season: SeasonState;
+  clubId: string;
+  own: boolean;
+  close: () => void;
+}) {
+  const team = getTeamById(clubId);
+  const roster = [...(season.clubRosters[clubId] ?? [])].sort((a, b) =>
+    positionOrder.indexOf(a.position) - positionOrder.indexOf(b.position) ||
+    a.name.localeCompare(b.name));
+  return (
+    <Modal visible transparent supportedOrientations={['landscape']} onRequestClose={close} animationType="fade">
+      <View style={styles.shade}>
+        <View style={styles.roster}>
+          <View style={styles.header}>
+            <TeamCrest team={team} size={30} />
+            <View style={styles.colClub}>
+              <Text style={styles.title}>{team.name} · {roster.length} jogadores</Text>
+              <Text style={styles.tdMuted}>{season.leagueName} · {season.year} · Totais por atleta{own ? '' : ' · ? requer observação'}</Text>
+            </View>
+            <Pressable accessibilityRole="button" onPress={close} style={styles.closeButton}>
+              <Text style={styles.tdClubUser}>Fechar</Text>
+            </Pressable>
+          </View>
+          <View style={styles.tableHead}>
+            <Text style={[styles.th, styles.cell]}>POS</Text>
+            <Text style={[styles.th, styles.colClub, { textAlign: 'left' }]}>JOGADOR</Text>
+            {['IDADE', 'OVR', 'JOGOS', 'GOLS', 'ASSIST.'].map(label =>
+              <Text key={label} style={[styles.th, styles.cell]}>{label}</Text>)}
+          </View>
+          <ScrollView style={{ flex: 1 }}>
+            {roster.map(p => {
+              const stat = season.playerStats[p.id];
+              const known = own || isPlayerScouted(p, season.scoutReports);
+              return (
+                <View key={p.id} style={styles.row}>
+                  <Text style={[styles.tdMuted, styles.cell]}>{p.position}</Text>
+                  <Text numberOfLines={1} style={[styles.tdClub, styles.colClub]}>{p.name}</Text>
+                  <Text style={[styles.tdMuted, styles.cell]}>{p.age}</Text>
+                  <Text style={[styles.tdClubUser, styles.cell]}>{known ? p.ovr : '?'}</Text>
+                  {[stat?.matches, stat?.goals, stat?.assists].map((value, i) =>
+                    <Text key={i} style={[styles.tdClub, styles.cell]}>{value ?? 0}</Text>)}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
+  shade: { flex: 1, backgroundColor: 'rgba(0, 6, 14, 0.8)', alignItems: 'center', justifyContent: 'center' },
+  roster: { width: '90%', maxWidth: 780, height: '89%', backgroundColor: '#102030', padding: 14, borderRadius: 14 },
+  closeButton: { backgroundColor: '#19394A', padding: 10, borderRadius: 8 },
+  cell: { width: 48, textAlign: 'center', fontSize: 11 },
+
   root: {
     flex: 1,
     gap: 10,
@@ -617,5 +809,36 @@ const styles = StyleSheet.create({
   },
   compFilterTxtCupActive: {
     color: '#FACC15',
+  },
+  champYearCol: {
+    width: 54,
+  },
+  champCompCol: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
+  champTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  champYearTxt: {
+    color: '#FACC15',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 12,
+  },
+  champCellInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  champCellTxt: {
+    flex: 1,
+    color: '#E2E8F0',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11.5,
   },
 });

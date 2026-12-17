@@ -1,58 +1,52 @@
+import { CLUBS, getTeamById, legacyCupRoster } from './divisions';
+import { AI_CLUB_STYLES } from './matchBalance';
 import { buildBestSquadFromRoster } from '../data/squadMock';
 import { Team } from '../types/game';
 import { MatchState } from '../types/match';
 import { RosterPlayer } from './marketEngine';
 import { createMatchTeamInput, simulateFullMatch } from './matchEngine';
 
-export type CupStage = 'Oitavas' | 'Quartas' | 'Semifinal' | 'Final' | 'Encerrada';
-
-/** Rodada do Brasileirão após a qual cada fase da Copa do Brasil é disputada */
-export const CUP_SCHEDULE_AFTER_ROUND: Record<
-  Exclude<CupStage, 'Encerrada'>,
-  number
-> = {
-  Oitavas: 8,
-  Quartas: 16,
-  Semifinal: 24,
-  Final: 32,
+export const CUP_SCHEDULE_AFTER_ROUND = {
+  '1ª fase': 1, '2ª fase': 3, '3ª fase': 5, '4ª fase': 7,
+  '5ª fase · ida': 10, '5ª fase · volta': 12,
+  'Oitavas · ida': 15, 'Oitavas · volta': 18,
+  'Quartas · ida': 21, 'Quartas · volta': 23,
+  'Semifinal · ida': 26, 'Semifinal · volta': 29, Final: 32,
+  Preliminar: 5, 'Segunda fase · ida': 10, 'Segunda fase · volta': 12,
+  // Temporadas antigas com jogos únicos.
+  Oitavas: 8, Quartas: 16, Semifinal: 24,
 };
-
-export function getCupStageForRound(
-  completedRound: number
-): Exclude<CupStage, 'Encerrada'> | null {
-  for (const [stage, round] of Object.entries(CUP_SCHEDULE_AFTER_ROUND)) {
-    if (round === completedRound) {
-      return stage as Exclude<CupStage, 'Encerrada'>;
-    }
-  }
-  return null;
+type Stage = keyof typeof CUP_SCHEDULE_AFTER_ROUND;
+export type CupStage = Stage | 'Encerrada';
+const knockout: Stage[] = ['Oitavas · ida','Oitavas · volta','Quartas · ida','Quartas · volta',
+  'Semifinal · ida','Semifinal · volta','Final'];
+const stages: Stage[] = ['Preliminar','Segunda fase · ida','Segunda fase · volta',...knockout];
+const legacyStages: Stage[] = ['1ª fase','2ª fase','3ª fase','4ª fase','5ª fase · ida','5ª fase · volta',...knockout];
+export function cupStages(cup: CupState): Stage[] {
+  if (!cup.entries) return ['Oitavas','Quartas','Semifinal','Final'];
+  return cup.entries.Preliminar ? stages : legacyStages;
 }
-
-export function getUserCupMatch(
-  cup: CupState,
-  userTeamId: string
-): CupMatch | undefined {
-  if (cup.stage === 'Encerrada') return undefined;
-  return cup.matches.find(
-    (m) =>
-      m.stage === cup.stage &&
-      !m.played &&
-      (m.homeTeamId === userTeamId || m.awayTeamId === userTeamId)
-  );
+export function getCupStageForRound(round: number, cup?: CupState) {
+  return (cup ? cupStages(cup) : stages).find(s => CUP_SCHEDULE_AFTER_ROUND[s] === round) ?? null;
 }
-
+export function isFirstLeg(stage: string) { return stage.endsWith('· ida'); }
+export function getUserCupMatch(cup: CupState, id: string) {
+  return cup.matches.find(m => m.stage === cup.stage && !m.played && m.homeTeamId && m.awayTeamId &&
+    (m.homeTeamId === id || m.awayTeamId === id));
+}
 export interface CupMatch {
   id: string;
-  stage: Exclude<CupStage, 'Encerrada'>;
+  stage: Stage;
   homeTeamId: string;
   awayTeamId: string;
   played: boolean;
   homeGoals?: number;
   awayGoals?: number;
+  // Placar da ida na perspectiva dos mandos da volta.
+  carry?: { home: number; away: number };
   penalties?: { home: number; away: number };
   winnerId?: string;
 }
-
 export interface CupState {
   name: string;
   year: number;
@@ -60,68 +54,111 @@ export interface CupState {
   matches: CupMatch[];
   championId?: string;
   userEliminated: boolean;
+  entries?: Partial<Record<Stage,string[]>>;
+}
+export const CUP_PRIZES: Record<Stage,number> = {
+  '1ª fase':0.4,'2ª fase':0.8,'3ª fase':1.2,'4ª fase':1.6,
+  '5ª fase · ida':0,'5ª fase · volta':2.5,
+  'Oitavas · ida':0,'Oitavas · volta':4,
+  'Quartas · ida':0,'Quartas · volta':8,
+  'Semifinal · ida':0,'Semifinal · volta':15,
+  Preliminar:1.6,'Segunda fase · ida':0,'Segunda fase · volta':2.5,
+  Oitavas:4,Quartas:8,Semifinal:15,Final:40,
+};
+
+// RNC masculino de 2027, usado para separar os dois potes da fase de 32 clubes.
+const ranking = new Map([
+  'flamengo','palmeiras','corinthians','atletico-mg','vasco','fluminense','cruzeiro','bahia',
+  'athletico-pr','sao-paulo','botafogo','gremio','internacional','santos','bragantino','fortaleza',
+  'vitoria','juventude','mirassol','coritiba','atletico-go','ceara','goias','crb','chapecoense',
+  'remo','sport','cuiaba','novorizontino','criciuma','operario-pr','vila-nova',
+  'athletic-club','botafogo-sp',
+  'nautico','sao-bernardo','maringa','ferroviaria','santa-cruz','inter-de-limeira',
+].map((id,i) => [id,i]));
+function shuffled(ids: string[]) {
+  const a = [...ids];
+  for (let i=a.length-1; i>0; i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i],a[j]] = [a[j],a[i]];
+  }
+  return a;
 }
 
-export const CUP_PRIZES: Record<Exclude<CupStage, 'Encerrada'>, number> = {
-  Oitavas: 4.0,
-  Quartas: 8.0,
-  Semifinal: 15.0,
-  Final: 40.0,
-};
-
-const NEXT_STAGE: Record<Exclude<CupStage, 'Encerrada'>, CupStage> = {
-  Oitavas: 'Quartas',
-  Quartas: 'Semifinal',
-  Semifinal: 'Final',
-  Final: 'Encerrada',
-};
-
-/**
- * Cria a chave da Copa do Brasil com 16 clubes da Série A (garantindo o clube do usuário).
- */
-export function createCup(
-  allTeams: Team[],
-  userTeamId: string,
-  year: number
-): CupState {
-  const others = allTeams
-    .filter((t) => t.id !== userTeamId)
-    .map((t) => t.id);
-
-  for (let i = others.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = others[i];
-    others[i] = others[j];
-    others[j] = tmp;
+// Em saves antigos pode faltar um lado de um confronto. Reconstitui apenas
+// as vagas vazias usando os inscritos e os classificados da fase anterior.
+const checkedCups = new WeakSet<CupState>();
+export function repairCup(cup: CupState): CupState {
+  if (checkedCups.has(cup)) return cup;
+  if (cup.matches.every(m => m.homeTeamId && m.awayTeamId)) {
+    checkedCups.add(cup);
+    return cup;
   }
-
-  const participants = [userTeamId, ...others.slice(0, 15)];
-  // Embaralha todos os 16 para gerar confrontos aleatórios
-  for (let i = participants.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = participants[i];
-    participants[i] = participants[j];
-    participants[j] = tmp;
+  const matches = cup.matches.map(m=>({...m}));
+  let previous: CupMatch[] = [];
+  for (const stage of cupStages(cup)) {
+    const games = matches.filter(m=>m.stage === stage);
+    const assigned = new Set(games.flatMap(m=>[m.homeTeamId,m.awayTeamId]));
+    const eligible = [...previous.map(m=>m.winnerId), ...cup.entries?.[stage] ?? []];
+    const missing = [...new Set(eligible.filter((id): id is string => !!id && !assigned.has(id)))];
+    for (const [i,game] of games.entries()) {
+      if (game.homeTeamId && game.awayTeamId) continue;
+      if (stage.endsWith('· volta')) {
+        const first = previous.find(m=>m.homeTeamId===game.awayTeamId || m.awayTeamId===game.homeTeamId) ?? previous[i];
+        if (first) {
+          game.homeTeamId = first.awayTeamId;
+          game.awayTeamId = first.homeTeamId;
+        }
+      } else {
+        if (!game.homeTeamId) game.homeTeamId = missing.shift() ?? '';
+        if (!game.awayTeamId) game.awayTeamId = missing.shift() ?? '';
+      }
+    }
+    previous = games;
   }
+  const fixed = {...cup,matches};
+  checkedCups.add(fixed);
+  return fixed;
+}
 
-  const matches: CupMatch[] = [];
-  for (let i = 0; i < 8; i += 1) {
-    matches.push({
-      id: `cup-oitavas-${i + 1}`,
-      stage: 'Oitavas',
-      homeTeamId: participants[i * 2],
-      awayTeamId: participants[i * 2 + 1],
-      played: false,
-    });
+function draw(stage: Stage, ids: string[]): CupMatch[] {
+  const pool = shuffled([...new Set(ids.filter(Boolean))]);
+  // Se um save incompleto deixar um número ímpar, registra uma folga explícita.
+  if (pool.length % 2) {
+    const bye = pool.pop()!;
+    return [...draw(stage,pool),{id:'cup-'+stage+'-bye',stage,homeTeamId:bye,awayTeamId:'',played:false}];
   }
-
-  return {
-    name: 'Copa do Brasil',
-    year,
-    stage: 'Oitavas',
-    matches,
-    userEliminated: false,
+  const make = (a:string,b:string,i:number): CupMatch => {
+    const [homeTeamId,awayTeamId] = Math.random()<0.5 ? [a,b] : [b,a];
+    return {id:'cup-'+stage+'-'+i,stage,homeTeamId,awayTeamId,played:false};
   };
+  if (stage === 'Segunda fase · ida' || stage === '5ª fase · ida') {
+    const sorted = pool.sort((a,b) => (ranking.get(a) ?? Infinity) - (ranking.get(b) ?? Infinity));
+    const half = Math.floor(sorted.length / 2);
+    const bottom = shuffled(sorted.slice(half));
+    return shuffled(sorted.slice(0,half)).map((a,i) => make(a,bottom[i],i));
+  }
+  return pool.slice(0, pool.length / 2).map((a,i) => make(a,pool[i+pool.length/2],i));
+}
+
+export function createCup(top: Team[], _userTeamId: string, year: number, remaining: string[] = []): CupState {
+  const first = top.map(t=>t.id);
+  const lower = CLUBS.map(t=>t.id).filter(id=>!first.includes(id));
+  // Na estreia usamos o RNC. Depois, as quatro melhores campanhas sem acesso.
+  const ranked = lower.slice().sort((a,b)=>ranking.get(a)!-ranking.get(b)!);
+  const byes = [...new Set([...remaining.filter(id=>lower.includes(id)),...ranked])].slice(0,4);
+  const entries = {
+    Preliminar:lower.filter(id=>!byes.includes(id)),
+    'Segunda fase · ida':[...first,...byes],
+  };
+  return {name:'Copa do Brasil',year,stage:'Preliminar',entries,
+    matches:draw('Preliminar',entries.Preliminar),userEliminated:false};
+}
+
+export function eligibleStage(cup:CupState,id:string,stage:Stage) {
+  if (!cup.entries) return true;
+  const sequence = cupStages(cup);
+  const entry = sequence.findIndex(s => cup.entries?.[s]?.includes(id));
+  return entry >= 0 && sequence.indexOf(stage) >= entry;
 }
 
 function simulatePenalties(): { home: number; away: number } {
@@ -151,7 +188,8 @@ export function playCupStage(
   userPlayedMatchState?: MatchState,
   userPlayedPenalties?: { home: number; away: number },
   clubRosters?: Record<string, RosterPlayer[]>,
-  playerCondition?: Record<string, number>
+  playerCondition?: Record<string, number>,
+  aiMorale: Record<string, number> = {}
 ): {
   nextCup: CupState;
   userPrize: number;
@@ -169,8 +207,9 @@ export function playCupStage(
   }
 
   const currentStage = cup.stage;
+  cup = repairCup(cup);
   const getTeam = (id: string) =>
-    allTeams.find((t) => t.id === id) ?? allTeams[0];
+    allTeams.find((t) => t.id === id) ?? getTeamById(id);
 
   const updatedMatches = cup.matches.map((m) => ({ ...m }));
   const stageMatches = updatedMatches.filter((m) => m.stage === currentStage);
@@ -186,6 +225,13 @@ export function playCupStage(
   let userMatchSummary: string | undefined;
 
   for (const m of stageMatches) {
+    // Sem adversário recuperável, a vaga fica com o único clube conhecido.
+    if (!m.homeTeamId || !m.awayTeamId) {
+      m.played = true;
+      m.winnerId = m.homeTeamId || m.awayTeamId;
+      if (m.winnerId && !isFirstLeg(currentStage)) winners.push(m.winnerId);
+      continue;
+    }
     const homeTeam = getTeam(m.homeTeamId);
     const awayTeam = getTeam(m.awayTeamId);
     const isUser =
@@ -203,16 +249,20 @@ export function playCupStage(
         awayTeam,
       });
     } else {
-      const hRoster = clubRosters?.[homeTeam.id];
-      const aRoster = clubRosters?.[awayTeam.id];
+      const hRoster = clubRosters?.[homeTeam.id] ?? legacyCupRoster(homeTeam.id,cup.year);
+      const aRoster = clubRosters?.[awayTeam.id] ?? legacyCupRoster(awayTeam.id,cup.year);
       const hSquad = hRoster
         ? buildBestSquadFromRoster(hRoster, playerCondition)
         : undefined;
       const aSquad = aRoster
         ? buildBestSquadFromRoster(aRoster, playerCondition)
         : undefined;
-      const hIn = createMatchTeamInput(homeTeam, hSquad);
-      const aIn = createMatchTeamInput(awayTeam, aSquad);
+      const hIn = createMatchTeamInput(homeTeam, {
+        ...hSquad, tacticalStyle: AI_CLUB_STYLES[homeTeam.id], morale: aiMorale[homeTeam.id],
+      });
+      const aIn = createMatchTeamInput(awayTeam, {
+        ...aSquad, tacticalStyle: AI_CLUB_STYLES[awayTeam.id], morale: aiMorale[awayTeam.id],
+      });
       const sim = simulateFullMatch(hIn, aIn);
       homeGoals = sim.score.home;
       awayGoals = sim.score.away;
@@ -230,9 +280,14 @@ export function playCupStage(
     m.homeGoals = homeGoals;
     m.awayGoals = awayGoals;
 
-    if (homeGoals > awayGoals) {
+    const margin = homeGoals + (m.carry?.home ?? 0) - awayGoals - (m.carry?.away ?? 0);
+    if (isFirstLeg(currentStage)) {
+      if (isUser) userMatchSummary = homeTeam.shortName+' '+homeGoals+' × '+awayGoals+' '+awayTeam.shortName;
+      continue;
+    }
+    if (margin > 0) {
       m.winnerId = m.homeTeamId;
-    } else if (awayGoals > homeGoals) {
+    } else if (margin < 0) {
       m.winnerId = m.awayTeamId;
     } else {
       const pens =
@@ -261,23 +316,19 @@ export function playCupStage(
     }
   }
 
-  const nextStage = NEXT_STAGE[currentStage];
+  const sequence = cupStages(cup);
+  const nextStage = sequence.at(sequence.indexOf(currentStage)+1) ?? 'Encerrada';
   let championId = cup.championId;
-
-  if (nextStage === 'Encerrada') {
-    championId = winners[0];
+  if (nextStage === 'Encerrada') championId = winners[0];
+  else if (isFirstLeg(currentStage)) {
+    for (const leg of stageMatches) updatedMatches.push({
+      id:leg.id+'-volta', stage:nextStage, homeTeamId:leg.awayTeamId, awayTeamId:leg.homeTeamId,
+      carry:leg.homeTeamId && leg.awayTeamId ? {home:leg.awayGoals!,away:leg.homeGoals!} : undefined,played:false,
+    });
   } else {
-    for (let i = 0; i < winners.length; i += 2) {
-      updatedMatches.push({
-        id: `cup-${nextStage.toLowerCase()}-${i / 2 + 1}`,
-        stage: nextStage,
-        homeTeamId: winners[i],
-        awayTeamId: winners[i + 1],
-        played: false,
-      });
-    }
+    const extra = cup.entries?.[nextStage] ?? [];
+    updatedMatches.push(...draw(nextStage,[...winners,...extra]));
   }
-
   return {
     nextCup: {
       ...cup,

@@ -1,6 +1,10 @@
+import { ContractMenu } from './ContractMenu';
+import { RenewalView } from './RenewalView';
+import { SettlementShare, contractDate, payroll, reais } from '../engine/contracts';
+import { ContractControls, ContractSignal } from './ContractsView';
 import React, { useMemo, useState } from 'react';
 import {
-  Alert,
+  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,10 +19,10 @@ import {
 } from '../engine/marketEngine';
 import { PlayerInjuryInfo, PlayerSeasonStat } from '../engine/seasonEngine';
 import { Team } from '../types/game';
-import { CardIcon, MedicalIcon } from './Icons';
+import { CardIcon, MedicalIcon, SuspensionIcon } from './Icons';
 import { PlayerDetailModal, PlayerWithMeta } from './PlayerDetailModal';
 
-interface SquadViewProps {
+interface SquadViewProps extends ContractControls {
   team: Team;
   roster: RosterPlayer[];
   budget: number;
@@ -29,20 +33,30 @@ interface SquadViewProps {
   injuries: Record<string, PlayerInjuryInfo>;
   transferListedIds?: string[];
   comparePool?: PlayerWithMeta[];
-  onToggleTransferList?: (playerId: string) => void;
-  onSellPlayer: (player: RosterPlayer, fee: number) => void;
+  loanListedIds?: string[];
+  onListing: (id:string,loan:boolean)=>void;
+  onRelease: (id:string,share:SettlementShare)=>void;
 }
 
-type SectorFilter = 'TODOS' | 'GOL' | 'DEF' | 'MEI' | 'ATA';
+const statsColumns = [
+  ['matches', 'Jogos', 'Jogos'],
+  ['goals', 'Gols', 'Gols'],
+  ['assists', 'Assist.', 'Assistências'],
+  ['yellowCards', 'CA', 'Cartões amarelos'],
+  ['redCards', 'CV', 'Cartões vermelhos'],
+  ['cleanSheets', 'SG', 'Jogos sem sofrer gols'],
+] as const;
+type StatKey = typeof statsColumns[number][0];
 type SortKey =
   | 'pos'
-  | 'num'
+  | StatKey
   | 'name'
   | 'age'
   | 'pot'
   | 'cond'
   | 'rating'
   | 'ovr'
+  | 'salary' | 'expires' | 'happiness' | 'interest'
   | 'val';
 
 const POS_ORDER: Record<string, number> = {
@@ -60,16 +74,8 @@ const POS_ORDER: Record<string, number> = {
   ATA: 12,
 };
 
-function matchesSector(pos: string, filter: SectorFilter): boolean {
-  if (filter === 'TODOS') return true;
-  if (filter === 'GOL') return pos === 'GOL';
-  if (filter === 'DEF') return pos === 'ZAG' || pos === 'LE' || pos === 'LD';
-  if (filter === 'MEI')
-    return pos === 'VOL' || pos === 'MC' || pos === 'MEI' || pos === 'ME' || pos === 'MD';
-  return pos === 'ATA' || pos === 'PE' || pos === 'PD';
-}
-
 export function SquadView({
+  wages,date,onRenew,
   team,
   roster,
   budget,
@@ -80,15 +86,47 @@ export function SquadView({
   injuries,
   transferListedIds = [],
   comparePool,
-  onToggleTransferList,
-  onSellPlayer,
+  loanListedIds = [],
+  onListing,
+  onRelease,
 }: SquadViewProps) {
-  const [sector, setSector] = useState<SectorFilter>('TODOS');
-  const [sortKey, setSortKey] = useState<SortKey>('ovr');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [selectedPlayer, setSelectedPlayer] = useState<PlayerWithMeta | null>(
-    null
-  );
+  const [contracts, setContracts] = useState(true);
+  const tableWidth = contracts ? 598 : 538;
+  const total = useMemo(() => payroll(roster), [roster]);
+  const limit = wages.limits[team.id];
+  const percentUsed = Math.min(100, 100*total/Math.max(limit,1));
+  const deadline = Date.parse(date) + 60 * 86400000;
+  const expiring = useMemo(() => new Set(roster.filter(p =>
+    p.contract?.clubId === team.id && Date.parse(p.contract.expires) <= deadline
+  ).map(p => p.id)), [roster, team.id, deadline]);
+  const [sortKey, setSortKey] = useState<SortKey>('expires');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [negotiatingId,setNegotiatingId] = useState<string | null>(null);
+  const [expandedId,setExpandedId] = useState<string|null>(null);
+  const horizontal = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const rows = React.useRef<FlatList<RosterPlayer>>(null);
+  const viewport = React.useRef<React.ComponentRef<typeof View>>(null);
+  const scrollY = React.useRef(0);
+  const expandedRow = React.useRef<React.ComponentRef<typeof View>>(null);
+
+  const revealMenu = React.useCallback(() => {
+    const row = expandedRow.current;
+    if (!row || !viewport.current) return;
+    viewport.current.measureInWindow((_x,top,_w,visibleHeight)=>{
+      if (!visibleHeight || row!==expandedRow.current) return;
+      row.measureInWindow((_left,y,_width,height)=>{
+        if (!height || row!==expandedRow.current) return;
+        const start = y-top;
+        const end = start+height-visibleHeight;
+        if (start<0 || end>0) {
+          const delta = start<0 ? start : Math.min(start,end);
+          rows.current?.scrollToOffset({offset:Math.max(0,scrollY.current+delta),animated:true});
+        }
+      });
+    });
+  }, []);
+  const [selectedId,setSelectedId] = useState<string | null>(null);
+  const selectedPlayer = roster.find(p=>p.id===selectedId);
   const suspendedSet = useMemo(() => new Set(suspendedIds), [suspendedIds]);
   const listedSet = useMemo(() => new Set(transferListedIds), [transferListedIds]);
   const injuredCount = Object.keys(injuries).length;
@@ -100,62 +138,78 @@ export function SquadView({
     [roster, suspendedSet, yellowCards]
   );
 
-  const getAvgRating = (playerId: string): number => {
-    const st = playerStats[playerId];
-    if (!st || !st.ratingCount || !st.ratingSum) return 0;
-    return st.ratingSum / st.ratingCount;
-  };
+  const openPlayer = React.useCallback((id:string) => {
+    if (contracts) setExpandedId(current=>current===id ? null : id);
+    else setSelectedId(id);
+  }, [contracts]);
 
   const handleSortPress = (key: SortKey) => {
+    setExpandedId(null);
+    rows.current?.scrollToOffset({offset:0,animated:false});
     if (sortKey === key) {
       setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
     } else {
       setSortKey(key);
-      setSortDir(key === 'name' || key === 'pos' ? 'asc' : 'desc');
+      setSortDir(key === 'name' || key === 'pos' || key === 'expires' ? 'asc' : 'desc');
     }
   };
 
-  const filtered = useMemo(() => {
+  const sorted = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;
-    return roster
-      .filter((p) => matchesSector(p.position, sector))
-      .sort((a, b) => {
-        switch (sortKey) {
-          case 'pos':
-            return (
-              ((POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99)) *
-                dir || b.ovr - a.ovr
-            );
-          case 'num':
-            return ((a.number ?? 99) - (b.number ?? 99)) * dir;
-          case 'name':
-            return a.name.localeCompare(b.name) * dir;
-          case 'age':
-            return (a.age - b.age) * dir;
-          case 'pot':
-            return (
-              ((a.potential ?? a.ovr) - (b.potential ?? b.ovr)) * dir ||
-              (a.ovr - b.ovr) * dir
-            );
-          case 'cond':
-            return (
-              ((playerCondition[a.id] ?? 100) - (playerCondition[b.id] ?? 100)) *
-              dir
-            );
-          case 'rating':
-            return (getAvgRating(a.id) - getAvgRating(b.id)) * dir;
-          case 'val':
-            return (
-              (computePlayerMarketValue(a) - computePlayerMarketValue(b)) * dir
-            );
-          case 'ovr':
-          default:
-            return (a.ovr - b.ovr) * dir;
-        }
-      });
-  }, [roster, sector, sortKey, sortDir, playerCondition]);
+    return [...roster].sort((a, b) => {
+      switch (sortKey) {
+        case 'expires':
+          return (a.contract?.expires ?? '').localeCompare(b.contract?.expires ?? '') * dir || b.ovr - a.ovr;
+        case 'salary':
+          return ((a.contract?.monthly ?? 0) - (b.contract?.monthly ?? 0)) * dir;
+        case 'happiness':
+        case 'interest':
+          return ((a.contract?.[sortKey] ?? 0) - (b.contract?.[sortKey] ?? 0)) * dir;
+        case 'pos':
+          return (
+            ((POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99)) *
+              dir || b.ovr - a.ovr
+          );
+        case 'cleanSheets':
+        case 'matches':
+        case 'goals':
+        case 'assists':
+        case 'yellowCards':
+        case 'redCards':
+          if (sortKey === 'cleanSheets') {
+            const keeperOrder = Number(b.position === 'GOL') - Number(a.position === 'GOL');
+            if (keeperOrder) return keeperOrder;
+          }
+          return ((playerStats[a.id]?.[sortKey] ?? 0) - (playerStats[b.id]?.[sortKey] ?? 0)) * dir;
+        case 'name':
+          return a.name.localeCompare(b.name) * dir;
+        case 'age':
+          return (a.age - b.age) * dir;
+        case 'pot':
+          return (
+            ((a.potential ?? a.ovr) - (b.potential ?? b.ovr)) * dir ||
+            (a.ovr - b.ovr) * dir
+          );
+        case 'cond':
+          return (
+            ((playerCondition[a.id] ?? 100) - (playerCondition[b.id] ?? 100)) *
+            dir
+          );
+        case 'rating':
+          return (averageRating(playerStats[a.id]) - averageRating(playerStats[b.id])) * dir;
+        case 'val':
+          return (
+            (computePlayerMarketValue(a) - computePlayerMarketValue(b)) * dir
+          );
+        case 'ovr':
+        default:
+          return (a.ovr - b.ovr) * dir;
+      }
+    });
+  }, [roster, playerStats, sortKey, sortDir, playerCondition]);
 
   const localComparePool = useMemo<PlayerWithMeta[]>(() => {
+    if (!selectedId) return [];
     if (comparePool && comparePool.length > 0) return comparePool;
     return roster.map((p) => ({
       player: p,
@@ -163,290 +217,338 @@ export function SquadView({
       condition: playerCondition[p.id] ?? 100,
       stats: playerStats[p.id],
     }));
-  }, [comparePool, roster, team.name, playerCondition, playerStats]);
+  }, [selectedId, comparePool, roster, team.name, playerCondition, playerStats]);
 
   const renderSortLabel = (label: string, key: SortKey) => {
     if (sortKey !== key) return label;
     return `${label}${sortDir === 'desc' ? '▼' : '▲'}`;
   };
 
-  const handleSellPress = (player: RosterPlayer) => {
-    if (roster.length <= 18) {
-      Alert.alert(
-        'Elenco mínimo',
-        'Você precisa manter pelo menos 18 jogadores no elenco.'
-      );
-      return;
-    }
-    const fee = computePlayerMarketValue(player);
-    Alert.alert(
-      'Confirmar venda',
-      `Vender ${player.name} (${player.position}, OVR ${player.ovr}) por ${formatMoneyBRL(fee)}?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Vender',
-          style: 'destructive',
-          onPress: () => onSellPlayer(player, fee),
-        },
-      ]
-    );
-  };
+  if (selectedPlayer) return (
+    <PlayerDetailModal key={selectedPlayer.id} visible
+      profile={{team, status:injuries[selectedPlayer.id] ? 'Lesionado' : suspendedSet.has(selectedPlayer.id) ? 'Suspenso' : 'Apto',date}}
+      target={{player:selectedPlayer,clubName:team.name,condition:playerCondition[selectedPlayer.id] ?? 100,
+        stats:playerStats[selectedPlayer.id]}}
+      comparePool={localComparePool} onClose={()=>setSelectedId(null)}/>
+  );
+
+  const negotiating=roster.find(p=>p.id===negotiatingId);
+  if (negotiating?.contract?.clubId===team.id) {
+    return <RenewalView key={negotiating.id} player={negotiating} club={team.id}
+      roster={roster} date={date} room={limit-total} onRenew={onRenew}
+      onBack={()=>setNegotiatingId(null)}/>;
+  }
 
   return (
     <View style={styles.root}>
-      {/* Cabeçalho */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Elenco · {team.name}</Text>
-          <Text style={styles.sub}>
-            {roster.length} atletas · {injuredCount} DM · {suspendedIds.length}{' '}
-            suspenso(s) · {penduradosCount} pendurado(s)
-          </Text>
+        <View style={styles.identity}>
+          <Text style={styles.title} numberOfLines={1}>Elenco · {team.name}</Text>
+          <Text style={styles.sub} numberOfLines={1}>{roster.length} atletas · {injuredCount} DM · {suspendedIds.length} susp. · {penduradosCount} pend.</Text>
         </View>
-
-        <View style={styles.budgetPill}>
-          <Text style={styles.budgetLabel}>CAIXA</Text>
+        <View style={styles.payroll}>
+          <View style={styles.between}>
+            <Text style={styles.budgetLabel}>Folha mensal</Text>
+            <Text style={styles.budgetVal}>{reais(total)}</Text>
+          </View>
+          <View style={styles.track}>
+            <View style={[styles.used, {width: `${percentUsed}%`},
+              total >= limit && styles.full]} />
+          </View>
+          <Text style={styles.sub}>{reais(limit-total)} livres</Text>
+        </View>
+        <View style={styles.cash}>
+          <Text style={styles.budgetLabel}>Caixa</Text>
           <Text style={styles.budgetVal}>{formatMoneyBRL(budget)}</Text>
         </View>
       </View>
 
-      {/* Filtros de setor */}
       <View style={styles.filterRow}>
-        {(['TODOS', 'GOL', 'DEF', 'MEI', 'ATA'] as SectorFilter[]).map((s) => (
-          <Pressable
-            key={s}
-            onPress={() => setSector(s)}
-            style={[styles.filterBtn, sector === s && styles.filterBtnActive]}
-          >
-            <Text
-              style={[
-                styles.filterTxt,
-                sector === s && styles.filterTxtActive,
-              ]}
-            >
-              {s}
+        {[true,false].map(showContracts => (
+          <Pressable key={String(showContracts)} accessibilityRole="tab"
+            accessibilityState={{selected:contracts===showContracts}}
+            onPress={() => {
+              if (showContracts===contracts) return;
+              setExpandedId(null);
+              horizontal.current?.scrollTo({x:0,animated:false});
+              rows.current?.scrollToOffset({offset:0,animated:false});
+              setContracts(showContracts);
+              setSortKey(showContracts?'expires':'matches');
+              setSortDir(showContracts?'asc':'desc');
+            }} style={[styles.tab,contracts===showContracts && styles.tabActive]}>
+            <Text style={[styles.tabText,contracts===showContracts && styles.filterTxtActive]}>
+              {showContracts?'Contratos':'Desempenho'}
             </Text>
           </Pressable>
         ))}
+        {!contracts && <Text style={styles.legend}>SG · Jogos sem sofrer gols</Text>}
       </View>
 
-      {/* Cabeçalho da tabela (clicável para ordenar) */}
-      <View style={styles.tableHead}>
-        <Pressable onPress={() => handleSortPress('pos')} style={styles.colPos}>
-          <Text style={[styles.th, sortKey === 'pos' && styles.thActive]}>
-            {renderSortLabel('POS', 'pos')}
-          </Text>
-        </Pressable>
-        <Pressable onPress={() => handleSortPress('name')} style={styles.colName}>
-          <Text
-            style={[
-              styles.th,
-              { textAlign: 'left' },
-              sortKey === 'name' && styles.thActive,
-            ]}
-          >
-            {renderSortLabel('JOGADOR', 'name')}
-          </Text>
-        </Pressable>
-        {(
-          [
-            ['#', 'num', styles.colSmall],
-            ['ID', 'age', styles.colSmall],
-            ['POT', 'pot', styles.colCond],
-            ['COND', 'cond', styles.colCond],
-            ['NOTA', 'rating', styles.colCond],
-            ['OVR', 'ovr', styles.colOvr],
-            ['VALOR', 'val', styles.colVal],
-          ] as [string, SortKey, any][]
-        ).map(([lbl, key, colStyle]) => (
-          <Pressable
-            key={key}
-            onPress={() => handleSortPress(key)}
-            style={colStyle}
-          >
-            <Text style={[styles.th, sortKey === key && styles.thActive]}>
-              {renderSortLabel(lbl, key)}
-            </Text>
-          </Pressable>
-        ))}
-        <Text style={[styles.th, styles.colAct]}></Text>
-      </View>
-
-      <ScrollView
-        style={styles.list}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {filtered.map((p) => {
-          const isSusp = suspendedSet.has(p.id);
-          const injury = injuries[p.id];
-          const yellows = yellowCards[p.id] ?? 0;
-          const st = playerStats[p.id];
-          const fee = computePlayerMarketValue(p);
-          const delta = p.ovrDelta ?? 0;
-
-          return (
-            <View
-              key={p.id}
-              style={[
-                styles.row,
-                isSusp && styles.rowSuspended,
-                !isSusp && injury && styles.rowInjured,
-              ]}
-            >
-              <View style={styles.colPos}>
-                <View style={styles.posBadge}>
-                  <Text style={styles.posTxt}>{p.position}</Text>
-                </View>
-              </View>
-
-              <Pressable
-                onPress={() =>
-                  setSelectedPlayer({
-                    player: p,
-                    clubName: team.name,
-                    condition: playerCondition[p.id] ?? 100,
-                    stats: st,
-                  })
-                }
-                style={[styles.colName, styles.nameCol]}
-              >
-                <Text style={styles.nameTxt} numberOfLines={1}>
-                  {p.name}
-                </Text>
-                {injury && (
-                  <View style={styles.dmInline}>
-                    <MedicalIcon size={11} color="#FB923C" />
-                    <Text style={styles.dmTag}>DM ({injury.roundsLeft}r)</Text>
-                  </View>
-                )}
-                {isSusp && <Text style={styles.suspTag}>SUSPENSO</Text>}
-                {!isSusp && yellows === 2 && (
-                  <View style={styles.yellowInline}>
-                    <CardIcon size={11} color="#FACC15" />
-                    <Text style={styles.pendTag}>PEND.</Text>
-                  </View>
-                )}
-                {!isSusp && yellows === 1 && (
-                  <View style={styles.yellowInline}>
-                    <CardIcon size={11} color="#FACC15" />
-                    <Text style={styles.yellowTag}>1</Text>
-                  </View>
-                )}
-              </Pressable>
-
-              <Text style={[styles.tdMuted, styles.colSmall]}>
-                {p.number ?? '–'}
+      <ScrollView horizontal ref={horizontal} style={styles.list} contentContainerStyle={styles.tableScroll}>
+        <View style={[styles.table,{minWidth:tableWidth}]}>
+          <View style={styles.tableHead}>
+            {contracts && <View style={styles.colAct}/>}
+            <Pressable onPress={() => handleSortPress('pos')} style={styles.colPos}>
+              <Text style={[styles.th, sortKey === 'pos' && styles.thActive]}>
+                {renderSortLabel('POS', 'pos')}
               </Text>
-              <Text style={[styles.tdMuted, styles.colSmall]}>{p.age}</Text>
+            </Pressable>
+            <Pressable onPress={() => handleSortPress('name')} style={styles.colName}>
               <Text
-                style={[styles.tdAttr, styles.colCond, { color: '#FACC15' }]}
-                numberOfLines={1}
+                style={[
+                  styles.th,
+                  { textAlign: 'left' },
+                  sortKey === 'name' && styles.thActive,
+                ]}
               >
-                {(() => {
-                  const pr = getPotentialRange(p);
-                  return pr.min === pr.max ? `${pr.max}` : `${pr.min}–${pr.max}`;
-                })()}
+                {renderSortLabel('JOGADOR', 'name')}
               </Text>
-              {(() => {
-                const cond = playerCondition[p.id] ?? 100;
-                const condColor =
-                  cond >= 82 ? '#5CE1B8' : cond >= 65 ? '#FACC15' : '#F87171';
+            </Pressable>
+            {contracts ? <>
+              <Pressable style={styles.colCond} onPress={()=>handleSortPress('age')}>
+                <Text style={[styles.th,sortKey==='age' && styles.thActive]}>{renderSortLabel('Idade','age')}</Text>
+              </Pressable>
+              <Pressable style={styles.colCond} onPress={()=>handleSortPress('ovr')}>
+                <Text style={[styles.th,sortKey==='ovr' && styles.thActive]}>{renderSortLabel('OVR','ovr')}</Text>
+              </Pressable>
+              <Pressable style={styles.potential} onPress={()=>handleSortPress('pot')}>
+                <Text style={[styles.th,sortKey==='pot' && styles.thActive]}>{renderSortLabel('POT','pot')}</Text>
+              </Pressable>
+              <Pressable style={styles.colVal} onPress={()=>handleSortPress('val')}>
+                <Text style={[styles.th,sortKey==='val' && styles.thActive]}>{renderSortLabel('Valor','val')}</Text>
+              </Pressable>
+              <Pressable style={styles.salary} onPress={()=>handleSortPress('salary')}>
+                <Text style={[styles.th,sortKey==='salary' && styles.thActive]}>{renderSortLabel('Salário','salary')}</Text>
+              </Pressable>
+              <Pressable style={styles.expiry} onPress={()=>handleSortPress('expires')}>
+                <Text style={[styles.th,sortKey==='expires' && styles.thActive]}>{renderSortLabel('Vence','expires')}</Text>
+              </Pressable>
+              <Pressable style={styles.mood} accessibilityLabel="Satisfação" onPress={()=>handleSortPress('happiness')}>
+                <Text style={[styles.th,sortKey==='happiness' && styles.thActive]}>{renderSortLabel('Satisf.','happiness')}</Text>
+              </Pressable>
+              <Pressable style={styles.mood} accessibilityLabel="Interesse em ficar" onPress={()=>handleSortPress('interest')}>
+                <Text style={[styles.th,sortKey==='interest' && styles.thActive]}>{renderSortLabel('Int.','interest')}</Text>
+              </Pressable>
+            </> : <>
+              {statsColumns.map(([key,label,description])=>(
+                <Pressable key={key} onPress={()=>handleSortPress(key)} style={styles.stat}
+                  accessibilityLabel={description}>
+                  <Text style={[styles.th,sortKey===key && styles.thActive]}>{renderSortLabel(label,key)}</Text>
+                </Pressable>
+              ))}
+              <Pressable style={styles.stat} onPress={()=>handleSortPress('rating')} accessibilityLabel="Nota média">
+                <Text style={[styles.th,sortKey==='rating' && styles.thActive]}>{renderSortLabel('Média','rating')}</Text>
+              </Pressable>
+              <Pressable style={styles.stat} onPress={()=>handleSortPress('cond')}>
+                <Text style={[styles.th,sortKey==='cond' && styles.thActive]}>{renderSortLabel('Cond.','cond')}</Text>
+              </Pressable>
+              <Pressable style={styles.colOvr} onPress={()=>handleSortPress('ovr')}>
+                <Text style={[styles.th,sortKey==='ovr' && styles.thActive]}>{renderSortLabel('OVR','ovr')}</Text>
+              </Pressable>
+            </>}
+          </View>
+
+          <View style={styles.list} ref={viewport} collapsable={false}>
+            <FlatList
+              ref={rows}
+              data={sorted}
+              keyExtractor={playerKey}
+              initialNumToRender={6}
+              maxToRenderPerBatch={4}
+              updateCellsBatchingPeriod={24}
+              windowSize={3}
+              onScroll={event=>{scrollY.current=event.nativeEvent.contentOffset.y;}}
+              scrollEventThrottle={32}
+              style={styles.list}
+              contentContainerStyle={styles.listContent}
+              showsVerticalScrollIndicator={false}
+              ListEmptyComponent={<Text style={styles.sub}>Elenco vazio.</Text>}
+              renderItem={({item:p}) => {
+                const c = p.contract;
+                const isLoan = c && c.clubId !== team.id;
+                const expanded = contracts && expandedId===p.id;
+                const sale = listedSet.has(p.id);
+                const loan = loanListedIds.includes(p.id);
                 return (
-                  <Text
-                    style={[
-                      styles.tdAttr,
-                      styles.colCond,
-                      { color: condColor },
-                    ]}
-                  >
-                    {cond}%
-                  </Text>
+                  <View ref={expanded ? expandedRow : undefined} style={expanded && styles.expanded}
+                    onLayout={expanded ? revealMenu : undefined}>
+                    <PlayerRow p={p} contracts={contracts} expanded={expanded}
+                      isLoan={!!isLoan} sale={sale} loan={loan} isSusp={suspendedSet.has(p.id)}
+                      injury={injuries[p.id]} yellows={yellowCards[p.id] ?? 0}
+                      expiring={expiring.has(p.id)} stats={playerStats[p.id]}
+                      cond={playerCondition[p.id] ?? 100} onOpen={openPlayer}/>
+                    {expanded && (
+                      <View>
+                        {isLoan || !c ? <Text style={styles.sub}>Contrato sob controle do clube de origem.</Text> :
+                          <ContractMenu player={p} date={date} budget={budget} sale={sale} loan={loan}
+                            onRenew={()=>setNegotiatingId(p.id)} onListing={onListing} onRelease={onRelease}/>}
+                      </View>
+                    )}
+                  </View>
                 );
-              })()}
-              {(() => {
-                const avgR = getAvgRating(p.id);
-                const rColor =
-                  avgR >= 7.4
-                    ? '#5CE1B8'
-                    : avgR >= 6.6
-                    ? '#38BDF8'
-                    : avgR > 0
-                    ? '#FACC15'
-                    : '#64748B';
-                return (
-                  <Text
-                    style={[styles.tdAttr, styles.colCond, { color: rColor }]}
-                  >
-                    {avgR > 0 ? avgR.toFixed(1) : '—'}
-                  </Text>
-                );
-              })()}
+              }}
+            />
+          </View>
 
-              <View style={[styles.colOvr, styles.ovrWrap]}>
-                <Text style={styles.ovrTxt}>{p.ovr}</Text>
-                {delta > 0 && <Text style={styles.deltaUp}>↑{delta}</Text>}
-                {delta < 0 && <Text style={styles.deltaDown}>↓{Math.abs(delta)}</Text>}
-              </View>
-
-              <Text style={[styles.tdVal, styles.colVal]}>
-                {formatMoneyBRL(fee)}
-              </Text>
-
-              <View style={styles.colAct}>
-                {onToggleTransferList ? (
-                  <Pressable
-                    onPress={() => onToggleTransferList(p.id)}
-                    style={({ pressed }) => [
-                      styles.sellBtn,
-                      listedSet.has(p.id) && styles.listedBtn,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.sellBtnTxt,
-                        listedSet.has(p.id) && styles.listedBtnTxt,
-                      ]}
-                    >
-                      {listedSet.has(p.id) ? 'Listado' : 'Listar'}
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    onPress={() => handleSellPress(p)}
-                    style={({ pressed }) => [
-                      styles.sellBtn,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.sellBtnTxt}>Vender</Text>
-                  </Pressable>
-                )}
-              </View>
-            </View>
-          );
-        })}
+        </View>
       </ScrollView>
 
-      <PlayerDetailModal
-        visible={Boolean(selectedPlayer)}
-        target={selectedPlayer}
-        comparePool={localComparePool}
-        onClose={() => setSelectedPlayer(null)}
-      />
     </View>
   );
 }
 
+const playerKey = (player:RosterPlayer) => player.id;
+
+function averageRating(stats?:PlayerSeasonStat) {
+  return stats?.ratingCount ? (stats.ratingSum ?? 0) / stats.ratingCount : 0;
+}
+
+// Ao alternar o menu, somente as linhas que mudaram precisam redesenhar os indicadores.
+const PlayerRow = React.memo(function PlayerRow({
+  p,contracts,expanded,isLoan,sale,loan,isSusp,injury,yellows,expiring,stats,cond,onOpen,
+}: {
+  p:RosterPlayer;
+  contracts:boolean;
+  expanded:boolean;
+  isLoan:boolean;
+  sale:boolean;
+  loan:boolean;
+  isSusp:boolean;
+  injury?:PlayerInjuryInfo;
+  yellows:number;
+  expiring:boolean;
+  stats?:PlayerSeasonStat;
+  cond:number;
+  onOpen:(id:string)=>void;
+}) {
+  const c=p.contract;
+  const pot=contracts ? getPotentialRange(p) : null;
+  const potential=!pot ? null : pot.min===pot.max ? String(pot.max) : pot.min+'–'+pot.max;
+  const delta=p.ovrDelta ?? 0;
+  return (
+    <Pressable onPress={()=>onOpen(p.id)} accessibilityRole="button"
+      accessibilityState={contracts ? {expanded} : undefined}
+      accessibilityLabel={p.name+(contracts ? ', opções de contrato' : ', ver ficha')}
+      style={[
+        styles.row,
+        isSusp && styles.rowSuspended,
+        !isSusp && injury && styles.rowInjured,
+        expanded && styles.highlight,
+      ]}
+    >
+      {contracts && (
+        <View style={styles.colAct}>
+          <View style={[styles.chevron,expanded && styles.chevronOpen]} />
+        </View>
+      )}
+      <View style={styles.colPos}>
+        <View style={styles.posBadge}>
+          <Text style={styles.posTxt}>{p.position}</Text>
+        </View>
+      </View>
+
+      <View style={[styles.colName, styles.nameCol]}>
+        <View style={styles.playerInfo}>
+          <Text style={styles.nameTxt} numberOfLines={1}>{!contracts && p.number != null ? '#'+p.number+'  ' : ''}{p.name}</Text>
+          {contracts && c && <Text style={styles.role} numberOfLines={1}>
+            {isLoan ? 'Emprestado' : sale ? 'À venda' : loan ? 'Para empréstimo' : c.role}
+          </Text>}
+        </View>
+        {injury && (
+          <View style={styles.dmInline}>
+            <MedicalIcon size={11} color="#FB923C" />
+            <Text style={styles.dmTag}>DM {injury.roundsLeft}r</Text>
+          </View>
+        )}
+        {isSusp && <SuspensionIcon />}
+        {!isSusp && yellows === 2 && (
+          <View style={styles.yellowInline}>
+            <CardIcon size={11} color="#FACC15" />
+            <Text style={styles.pendTag}>PEND.</Text>
+          </View>
+        )}
+        {!isSusp && yellows === 1 && (
+          <View style={styles.yellowInline}>
+            <CardIcon size={11} color="#FACC15" />
+            <Text style={styles.yellowTag}>1</Text>
+          </View>
+        )}
+      </View>
+
+      {contracts ? <>
+        <Text style={[styles.amount,styles.colCond]}>{p.age}</Text>
+        <Text style={[styles.ovrTxt,styles.colCond]}>{p.ovr}</Text>
+        <Text style={[styles.amount,styles.potential,styles.soon]} numberOfLines={1}>{potential}</Text>
+        <Text style={[styles.amount,styles.colVal]} numberOfLines={1} adjustsFontSizeToFit>
+          {formatMoneyBRL(computePlayerMarketValue(p))}
+        </Text>
+        <Text style={[styles.amount,styles.salary]} numberOfLines={1} adjustsFontSizeToFit>{c ? reais(c.monthly) : '—'}</Text>
+        <Text style={[styles.amount,styles.expiry,expiring && styles.soon]}>
+          {c ? contractDate(c.expires) : '—'}
+        </Text>
+        <View style={styles.mood}>{c && <ContractSignal kind="happiness" value={c.happiness}/>}</View>
+        <View style={styles.mood}>{c && <ContractSignal kind="interest" value={c.interest}/>}</View>
+      </> : <>
+        {statsColumns.map(([key])=>(
+          <Text key={key} style={[styles.amount,styles.stat,
+            key==='yellowCards' && styles.soon, key==='redCards' && styles.red]}>
+            {key==='cleanSheets' && p.position!=='GOL' ? '—' : stats?.[key] ?? 0}
+          </Text>
+        ))}
+        {(() => {
+          const avgR = averageRating(stats);
+          const rColor =
+            avgR >= 7.4
+              ? '#5CE1B8'
+              : avgR >= 6.6
+              ? '#38BDF8'
+              : avgR > 0
+              ? '#FACC15'
+              : '#64748B';
+          return (
+            <Text
+              style={[styles.tdAttr, styles.stat, { color: rColor }]}
+            >
+              {avgR > 0 ? avgR.toFixed(1) : '—'}
+            </Text>
+          );
+        })()}
+
+        {(() => {
+          const condColor =
+            cond >= 82 ? '#5CE1B8' : cond >= 65 ? '#FACC15' : '#F87171';
+          return (
+            <Text
+              style={[
+                styles.tdAttr,
+                styles.stat,
+                { color: condColor },
+              ]}
+            >
+              {cond}%
+            </Text>
+          );
+        })()}
+        <View style={[styles.colOvr, styles.ovrWrap]}>
+          <Text style={styles.ovrTxt}>{p.ovr}</Text>
+          {delta > 0 && <Text style={styles.deltaUp}>↑{delta}</Text>}
+          {delta < 0 && <Text style={styles.deltaDown}>↓{Math.abs(delta)}</Text>}
+        </View>
+
+      </>}
+    </Pressable>
+  );
+});
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    gap: 10,
+    gap: 4,
     minHeight: 0,
   },
+  identity: {flex:1, minWidth:0},
   header: {
+    gap:12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -454,75 +556,58 @@ const styles = StyleSheet.create({
   title: {
     color: '#F8FAFC',
     fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 20,
+    fontSize: 17,
   },
   sub: {
     color: '#94A3B8',
     fontFamily: 'Outfit_400Regular',
-    fontSize: 11.5,
-  },
-  budgetPill: {
-    backgroundColor: '#162436',
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(92, 225, 184, 0.35)',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    alignItems: 'flex-end',
-  },
-  budgetLabel: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 8.5,
-    letterSpacing: 0.9,
-  },
-  budgetVal: {
-    color: '#5CE1B8',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 14,
-  },
-  filterRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  filterBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: '#162436',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  filterBtnActive: {
-    backgroundColor: 'rgba(92, 225, 184, 0.18)',
-    borderColor: '#5CE1B8',
-  },
-  filterTxt: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
     fontSize: 10.5,
   },
+  payroll: {width:'38%', maxWidth:260, gap:3, paddingVertical:2},
+  track: {height:4, borderRadius:2, overflow:'hidden', backgroundColor:'#2B405A'},
+  used: {height:4, backgroundColor:'#5CE1B8'},
+  full: {backgroundColor:'#FACC15'},
+  cash: {alignItems:'flex-end', gap:2},
+  budgetLabel: {color:'#BDD0E5',fontFamily:'Outfit_600SemiBold',fontSize:10},
+  budgetVal: {color:'#F8FAFC',fontFamily:'Outfit_800ExtraBold',fontSize:12},
+  between: {flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  filterRow: {flexDirection:'row',gap:4,alignItems:'center',flexWrap:'wrap'},
+  legend: {marginLeft:'auto',color:'#94A3B8',fontSize:10},
+  stat: {width:42,textAlign:'center'},
+  red: {color:'#F87171'},
+  tab: {paddingVertical:7,paddingHorizontal:5,borderBottomWidth:2,borderBottomColor:'transparent'},
+  tabActive: {borderBottomColor:'#5CE1B8'},
+  tabText: {fontFamily:'Outfit_700Bold',fontSize:13,color:'#94A3B8'},
+  salary: {width:76},
+  expiry: {width:70},
+  potential: {width:42},
+  mood: {width:40,alignItems:'center'},
+  amount: {color:'#E2E8F0',fontSize:11,fontFamily:'Outfit_600SemiBold',textAlign:'center',fontVariant:['tabular-nums']},
+  soon: {color:'#FACC15'},
+  playerInfo: {flexShrink:1},
+  role: {color:'#94A3B8',fontSize:10,fontFamily:'Outfit_600SemiBold'},
   filterTxtActive: {
     color: '#5CE1B8',
   },
   tableHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
   th: {
-    color: '#64748B',
+    color: '#9CB0C9',
     fontFamily: 'Outfit_700Bold',
     fontSize: 9.5,
-    letterSpacing: 0.6,
     textAlign: 'center',
   },
   thActive: {
     color: '#5CE1B8',
   },
+  tableScroll: {flexGrow:1},
+  table: {flexGrow:1,flexBasis:0},
   list: {
     flex: 1,
   },
@@ -536,7 +621,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#131F30',
     borderRadius: 8,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    minHeight: 40,
+    paddingVertical: 4,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.05)',
   },
@@ -548,13 +634,15 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(251, 146, 60, 0.5)',
     backgroundColor: 'rgba(251, 146, 60, 0.08)',
   },
-  colPos: { width: 38, alignItems: 'center' },
-  colName: { flex: 1, minWidth: 90, paddingRight: 6 },
-  colSmall: { width: 28, textAlign: 'center' },
-  colCond: { width: 38, textAlign: 'center' },
-  colOvr: { width: 46, alignItems: 'center' },
-  colVal: { width: 64, textAlign: 'right' },
-  colAct: { width: 54, alignItems: 'flex-end' },
+  colPos: { width: 34, alignItems: 'center' },
+  colName: { flex: 1, minWidth: 0, paddingRight: 6 },
+  colCond: { width: 36, textAlign: 'center' },
+  colOvr: { width: 40, alignItems: 'center' },
+  colVal: { width: 65, textAlign: 'center' },
+  colAct: {width:22,alignItems:'center',justifyContent:'center'},
+  chevron: {width:9,height:9,borderRightWidth:2,borderBottomWidth:2,borderColor:'#91B4CA',
+    transform:[{rotate:'-45deg'}]},
+  chevronOpen: {borderColor:'#5CE1B8',transform:[{translateY:-2},{rotate:'45deg'}]},
   posBadge: {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderRadius: 4,
@@ -567,6 +655,7 @@ const styles = StyleSheet.create({
     fontSize: 9,
   },
   nameCol: {
+    alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -576,11 +665,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_600SemiBold',
     fontSize: 12,
     flexShrink: 1,
-  },
-  suspTag: {
-    color: '#F87171',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8.5,
   },
   dmTag: {
     color: '#FB923C',
@@ -606,11 +690,6 @@ const styles = StyleSheet.create({
     color: '#FACC15',
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 8.5,
-  },
-  tdMuted: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 10.5,
   },
   tdAttr: {
     color: '#CBD5E1',
@@ -638,32 +717,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 9,
   },
-  tdVal: {
-    color: '#E2E8F0',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 10,
-  },
-  sellBtn: {
-    backgroundColor: 'rgba(248, 113, 113, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.4)',
-    borderRadius: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  sellBtnTxt: {
-    color: '#FCA5A5',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9.5,
-  },
-  listedBtn: {
-    backgroundColor: 'rgba(250, 204, 21, 0.18)',
-    borderColor: '#FACC15',
-  },
-  listedBtnTxt: {
-    color: '#FACC15',
-  },
-  pressed: {
-    opacity: 0.75,
-  },
+  expanded:{backgroundColor:'#142438',borderRadius:9,overflow:'hidden'},
+  highlight:{backgroundColor:'#1B3246',borderRadius:0,borderColor:'transparent',borderLeftColor:'#5CE1B8',borderLeftWidth:3,paddingLeft:6},
 });

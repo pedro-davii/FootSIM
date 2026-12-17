@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -9,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import teamsData from '../data/teams.json';
+import { CLUBS as TEAMS, SERIE_A_TEAMS, SERIE_B_TEAMS } from '../engine/divisions';
 import { Team } from '../types/game';
 import { TeamCrest } from '../components/TeamCrest';
 import { BackgroundTexture } from '../components/BackgroundTexture';
@@ -21,7 +22,7 @@ import {
   StoredCareer,
 } from '../storage/careerStorage';
 
-const TEAMS: Team[] = teamsData as Team[];
+
 
 interface MainMenuScreenProps {
   onContinueCareer: (team: Team, career: StoredCareer) => void;
@@ -36,6 +37,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const [newCareerModalVisible, setNewCareerModalVisible] = useState(false);
 
   // Carrega saves reais salvos no AsyncStorage ao abrir o menu (NUNCA cria carreira fictícia pronta!)
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let mounted = true;
     loadAllCareers().then((loaded) => {
@@ -45,11 +47,15 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
         setActiveSaveId(loaded[0].save.id);
       }
       setLoadedStorage(true);
+    }).catch(() => {
+      if (mounted) Alert.alert('Falha ao carregar carreiras', 'Não foi possível ler os dados salvos.', [
+        { text: 'Tentar novamente', onPress: () => setRetry(n => n + 1) },
+      ]);
     });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [retry]);
 
   const activeCareer = useMemo<StoredCareer | null>(
     () =>
@@ -59,6 +65,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
     [careers, activeSaveId]
   );
 
+  const [secondTier, setSecondTier] = useState(false);
   const activeTeam = useMemo<Team | null>(
     () =>
       activeCareer
@@ -88,15 +95,27 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
 
   const handleStartNewCareer = async (team: Team) => {
     const fresh = createNewStoredCareer(team.id, 2027);
-    const updatedList = await saveCareer(fresh);
-    setCareers(updatedList);
+    try {
+      await saveCareer(fresh);
+    } catch {
+      Alert.alert('Não foi possível salvar a nova carreira. Tente novamente.');
+      return;
+    }
+    setCareers(prev => [fresh, ...prev]);
     setActiveSaveId(fresh.save.id);
     setNewCareerModalVisible(false);
     onContinueCareer(team, fresh);
   };
 
   const handleDeleteSave = async (saveId: string) => {
-    const remaining = await deleteCareer(saveId);
+    let remaining: StoredCareer[];
+    try {
+      remaining = await deleteCareer(saveId);
+    } catch {
+      Alert.alert('Falha ao excluir ou atualizar a lista de carreiras.');
+      setRetry(n => n + 1);
+      return;
+    }
     setCareers(remaining);
     if (remaining.length === 0) {
       setActiveSaveId('');
@@ -161,7 +180,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
             </View>
           ) : (
             <View style={styles.heroSection}>
-              <Text style={styles.kicker}>BRASILEIRÃO SÉRIE A · 2027</Text>
+              <Text style={styles.kicker}>BRASILEIRÃO · SÉRIES A E B · 2027</Text>
               <Text
                 style={[styles.teamName, isCompact && styles.teamNameCompact]}
                 numberOfLines={1}
@@ -309,7 +328,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
         </View>
       </Modal>
 
-      {/* Modal: Nova Carreira (todos os 20 clubes da Série A 2027) */}
+      {/* Modal: Nova Carreira (Séries A e B) */}
       <Modal
         visible={newCareerModalVisible}
         transparent
@@ -320,15 +339,23 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                Nova Carreira · Série A 2027
+                Nova Carreira · 2027
               </Text>
               <Pressable onPress={() => setNewCareerModalVisible(false)}>
                 <Text style={styles.modalClose}>Fechar</Text>
               </Pressable>
             </View>
 
-            <ScrollView style={styles.modalList}>
-              {TEAMS.map((team) => (
+            <View style={{flexDirection:'row',gap:8,marginBottom:8}}>
+              {['Série A','Série B'].map((label,i) => (
+                <Pressable key={label} onPress={() => setSecondTier(i===1)}
+                  style={{flex:1,padding:9,borderRadius:8,alignItems:'center',backgroundColor:secondTier===(i===1)?'#08725F':'#20384B'}}>
+                  <Text style={styles.saveTeamName}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <ScrollView key={String(secondTier)} style={styles.modalList}>
+              {(secondTier ? SERIE_B_TEAMS : SERIE_A_TEAMS).map((team) => (
                 <Pressable
                   key={team.id}
                   onPress={() => handleStartNewCareer(team)}
@@ -341,7 +368,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
                   <View style={styles.saveInfo}>
                     <Text style={styles.saveTeamName}>{team.name}</Text>
                     <Text style={styles.saveMeta}>
-                      {team.shortName} · {team.stadium ?? 'Estádio'}
+                      {team.shortName} · {team.stadium ?? 'Série B'}
                     </Text>
                   </View>
                   <Text style={styles.selectArrow}>→</Text>

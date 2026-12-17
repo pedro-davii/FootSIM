@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   CalendarDayMatch,
   diffDaysIso,
@@ -10,22 +10,42 @@ import {
   getMonthNamePt,
   getNextMatchDateIso,
   getTeamById,
+  hasReachedDateTarget,
   isMatchDay,
   parseDateIso,
   SeasonState,
+  simulateOneCalendarStep,
+  SingleSimMatchSummary,
   toDateIso,
 } from '../engine/seasonEngine';
+import { priorityAlerts, PriorityAlert } from '../engine/news';
 import { getTransferWindowStatusForDate } from '../engine/transferMarketEngine';
 import { Team } from '../types/game';
-import { CalendarSimTarget } from './CalendarSimModal';
+import { TeamLineupConfig } from '../types/match';
+import { PriorityNotices } from './PriorityNotices';
 import { TeamCrest } from './TeamCrest';
+
+export interface CalendarSimTarget {
+  targetDateIso: string;
+  title: string;
+  subtitle?: string;
+}
+
+type SimFeedEntry =
+  | { kind: 'match'; id: string; dateIso: string; match: SingleSimMatchSummary }
+  | { kind: 'note'; id: string; dateIso: string; text: string };
 
 interface CalendarViewProps {
   team: Team;
   season: SeasonState;
+  userLineup?: TeamLineupConfig;
+  simTarget?: CalendarSimTarget | null;
   onGoToMatch: () => void;
   onAdvanceOneDay: () => void;
   onSimulateUntilDate: (target: CalendarSimTarget) => void;
+  onSeasonStep?: (nextSeason: SeasonState) => void;
+  onReviewAlert?: (alert: PriorityAlert) => void;
+  onStopSimulation?: (keepTarget?: boolean) => void;
 }
 
 const WEEKDAYS = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
@@ -52,9 +72,14 @@ function buildMonthGrid(year: number, month0: number): (string | null)[][] {
 export function CalendarView({
   team,
   season,
+  userLineup,
+  simTarget = null,
   onGoToMatch,
   onAdvanceOneDay,
   onSimulateUntilDate,
+  onSeasonStep,
+  onReviewAlert,
+  onStopSimulation,
 }: CalendarViewProps) {
   const todayIso = season.currentDateIso;
   const todayDate = useMemo(() => parseDateIso(todayIso), [todayIso]);
@@ -63,13 +88,107 @@ export function CalendarView({
   const [viewMonth0, setViewMonth0] = useState(todayDate.getMonth());
   const [selectedIso, setSelectedIso] = useState(todayIso);
 
-  // Sincroniza o mês/seleção quando a data atual avança para outro mês ou temporada
+  // Estado da simulação inline no calendário (sem pop-up)
+  const [simRunning, setSimRunning] = useState(false);
+  const [simFinished, setSimFinished] = useState(false);
+  const [simDays, setSimDays] = useState(0);
+  const [simTotalDays, setSimTotalDays] = useState(1);
+  const [simStepCount, setSimStepCount] = useState(0);
+  const [simLastWasMatch, setSimLastWasMatch] = useState(false);
+  const [simAlerts, setSimAlerts] = useState<PriorityAlert[]>([]);
+  const [simFeed, setSimFeed] = useState<SimFeedEntry[]>([]);
+
+  const seasonRef = useRef(season);
+  const lineupRef = useRef(userLineup);
+  const onStepRef = useRef(onSeasonStep);
+  React.useLayoutEffect(() => {
+    seasonRef.current = season;
+    lineupRef.current = userLineup;
+    onStepRef.current = onSeasonStep;
+  }, [season, userLineup, onSeasonStep]);
+
   useEffect(() => {
-    const d = parseDateIso(todayIso);
+    if (!simTarget) {
+      setSimRunning(false);
+      setSimFinished(false);
+      setSimAlerts([]);
+      setSimFeed([]);
+      setSimDays(0);
+      setSimStepCount(0);
+      setSimLastWasMatch(false);
+      return;
+    }
+    setSimTotalDays(Math.max(1, diffDaysIso(seasonRef.current.currentDateIso, simTarget.targetDateIso)));
+    setSimDays(0);
+    setSimStepCount(0);
+    setSimLastWasMatch(false);
+    setSimAlerts([]);
+    setSimFeed([]);
+    setSimFinished(false);
+    setSimRunning(true);
+  }, [simTarget]);
+
+  useEffect(() => {
+    if (!simTarget || !simRunning) return;
+    const delayMs = simLastWasMatch ? 360 : 105;
+    const timer = setTimeout(() => {
+      const cur = seasonRef.current;
+      if (hasReachedDateTarget(cur, simTarget.targetDateIso)) {
+        setSimRunning(false);
+        setSimFinished(true);
+        return;
+      }
+      const step = simulateOneCalendarStep(cur, simTarget.targetDateIso, lineupRef.current);
+      if (!step) {
+        setSimRunning(false);
+        setSimFinished(true);
+        return;
+      }
+      const arrivals = priorityAlerts(step.nextSeason, cur);
+      onStepRef.current?.(step.nextSeason);
+      if (arrivals.length > 0) {
+        setSimAlerts(arrivals);
+        setSimRunning(false);
+      }
+      setSimDays((d) => d + 1);
+      setSimStepCount((c) => c + 1);
+      if (step.kind === 'match') {
+        setSimLastWasMatch(true);
+        setSimFeed((prev) => [
+          { kind: 'match' as const, id: step.match.id, dateIso: cur.currentDateIso, match: step.match },
+          ...prev,
+        ].slice(0, 12));
+      } else {
+        setSimLastWasMatch(false);
+        if (step.dayNotes.length > 0) {
+          setSimFeed((prev) => [
+            ...step.dayNotes.map((text, idx) => ({
+              kind: 'note' as const,
+              id: `note-${step.dateIso}-${idx}`,
+              dateIso: step.dateIso,
+              text,
+            })),
+            ...prev,
+          ].slice(0, 12));
+        }
+      }
+      if (hasReachedDateTarget(step.nextSeason, simTarget.targetDateIso)) {
+        setSimRunning(false);
+        setSimFinished(true);
+      }
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [simTarget, simRunning, simStepCount, simLastWasMatch]);
+
+  // Sincroniza o mês/seleção quando a data atual avança para outro mês ou temporada
+  const [lastDate, setLastDate] = useState(todayIso);
+  if (todayIso !== lastDate) {
+    setLastDate(todayIso);
+    const d = todayDate;
     setViewYear(d.getFullYear());
     setViewMonth0(d.getMonth());
     setSelectedIso(todayIso);
-  }, [todayIso]);
+  }
 
   const eventsByDate = useMemo(
     () => getFullSeasonCalendarEvents(season),
@@ -165,12 +284,15 @@ export function CalendarView({
     });
   };
 
-  const isWindowMilestone = (iso: string): string | null => {
-    const md = iso.slice(5);
-    if (md === '01-01' || md === '07-14') return 'JAN+';
-    if (md === '03-14' || md === '08-14') return 'JAN✕';
-    return null;
-  };
+  const transferDays = useMemo(() => {
+    const open = new Set<string>();
+    for (const week of weeks) {
+      for (const iso of week) {
+        if (iso && getTransferWindowStatusForDate(parseDateIso(iso)).isOpen) open.add(iso);
+      }
+    }
+    return open;
+  }, [weeks]);
 
   return (
     <View style={styles.root}>
@@ -258,9 +380,11 @@ export function CalendarView({
                   const isToday = iso === todayIso;
                   const isSelected = iso === selectedIso;
                   const isPast = iso < todayIso;
+                  const isSimTargetDay = Boolean(simTarget && iso === simTarget.targetDateIso);
+                  const inSimRange = Boolean(simTarget && iso > todayIso && iso < simTarget.targetDateIso);
                   const isCup = ev?.competition === 'Copa do Brasil';
                   const oppTeam = ev?.opponentId ? getTeamById(ev.opponentId) : null;
-                  const winTag = isWindowMilestone(iso);
+                  const windowOpen = transferDays.has(iso);
 
                   const resColor =
                     ev?.result === 'V'
@@ -272,22 +396,27 @@ export function CalendarView({
                   return (
                     <Pressable
                       key={iso}
+                      accessibilityHint={windowOpen ? 'Janela de transferências aberta' : undefined}
                       onPress={() => setSelectedIso(iso)}
                       style={({ pressed }) => [
                         styles.dayCell,
                         isPast && !ev && styles.dayCellPast,
+                        inSimRange && styles.dayCellSimRange,
                         ev && (isCup ? styles.dayCellCup : styles.dayCellMatch),
+                        isSimTargetDay && styles.dayCellSimTarget,
                         isToday && styles.dayCellToday,
-                        isSelected && styles.dayCellSelected,
+                        isSelected && !simTarget && styles.dayCellSelected,
+                        ev?.played && styles.dayCellPlayed,
                         pressed && styles.pressed,
                       ]}
                     >
+                      {windowOpen && <View style={styles.windowStripe} />}
                       <View style={styles.cellTopRow}>
                         <Text
                           style={[
                             styles.dayNum,
                             isToday && styles.dayNumToday,
-                            isPast && !isToday && styles.dayNumPast,
+                            isPast && !isToday && !ev?.played && styles.dayNumPast,
                           ]}
                         >
                           {dayNum}
@@ -304,8 +433,8 @@ export function CalendarView({
                           >
                             {ev.venue === 'Casa' ? 'C' : 'F'}
                           </Text>
-                        ) : winTag ? (
-                          <Text style={styles.winMini}>{winTag}</Text>
+                        ) : isSimTargetDay ? (
+                          <View style={styles.simTargetDot} />
                         ) : isToday ? (
                           <View style={styles.todayDot} />
                         ) : null}
@@ -370,14 +499,147 @@ export function CalendarView({
               <Text style={styles.legendTxt}>Casa / Fora</Text>
             </View>
             <View style={styles.legendItem}>
-              <Text style={styles.winMini}>JAN+</Text>
-              <Text style={styles.legendTxt}>Janela</Text>
+              <View style={styles.windowKey} />
+              <Text style={styles.windowLegend}>Transferências · 01/01–14/03 e 14/07–14/08</Text>
             </View>
           </View>
         </View>
 
-        {/* Painel Lateral: Detalhes do Dia Selecionado + Simulação por Dias */}
+        {/* Painel Lateral: Simulação Inline OU Inspetor do Dia Selecionado */}
         <View style={styles.detailCard}>
+          {simTarget ? (
+            <View style={styles.simPanel}>
+              <View style={styles.detailHeader}>
+                <Text style={[styles.detailKicker, simAlerts.length > 0 && { color: '#FCD34D' }]}>
+                  {simAlerts.length > 0
+                    ? simFinished
+                      ? 'DESTINO ALCANÇADO · NOVO AVISO'
+                      : 'PAUSA AUTOMÁTICA · NOVO AVISO'
+                    : simFinished
+                    ? matchDayToday
+                      ? 'DIA DE JOGO!'
+                      : 'SIMULAÇÃO CONCLUÍDA'
+                    : simRunning
+                    ? 'AVANÇANDO DIA A DIA...'
+                    : 'SIMULAÇÃO PAUSADA'}
+                </Text>
+                <Text style={styles.detailDate} numberOfLines={2}>
+                  {simTarget.title}
+                </Text>
+              </View>
+
+              <View style={styles.simProgressTrack}>
+                <View
+                  style={[
+                    styles.simProgressFill,
+                    {
+                      width: `${Math.min(
+                        100,
+                        simFinished ? 100 : Math.round((simDays / Math.max(1, simTotalDays)) * 100)
+                      )}%`,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.simSubMeta}>
+                Hoje: {formatDateIsoShort(todayIso)} · {simDays} dia{simDays === 1 ? '' : 's'} avançado{simDays === 1 ? '' : 's'}
+              </Text>
+
+              {simAlerts.length > 0 && onReviewAlert && (
+                <PriorityNotices alerts={simAlerts} onReview={onReviewAlert} />
+              )}
+
+              <ScrollView
+                style={styles.simFeedScroll}
+                contentContainerStyle={styles.simFeedContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {simFeed.length === 0 ? (
+                  <Text style={styles.simEmptyTxt}>
+                    {simRunning
+                      ? 'Acompanhe os dias avançando no calendário ao lado...'
+                      : 'Nenhum evento registrado neste trecho.'}
+                  </Text>
+                ) : (
+                  simFeed.map((entry) =>
+                    entry.kind === 'match' ? (
+                      <View key={entry.id} style={styles.simFeedMatch}>
+                        <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
+                        <Text style={styles.simFeedScore} numberOfLines={1}>
+                          {getTeamById(entry.match.homeTeamId).shortName} {entry.match.homeGoals}×{entry.match.awayGoals}{' '}
+                          {getTeamById(entry.match.awayTeamId).shortName}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View key={entry.id} style={styles.simFeedNote}>
+                        <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
+                        <Text style={styles.simFeedNoteTxt} numberOfLines={2}>
+                          {entry.text}
+                        </Text>
+                      </View>
+                    )
+                  )
+                )}
+              </ScrollView>
+
+              <View style={styles.detailFooter}>
+                {simFinished ? (
+                  matchDayToday ? (
+                    <Pressable
+                      onPress={() => {
+                        onStopSimulation?.(false);
+                        onGoToMatch();
+                      }}
+                      style={({ pressed }) => [styles.matchDayFooterBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.matchDayFooterTxt}>Ir para a partida →</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => onStopSimulation?.(false)}
+                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.primaryBtnTxt}>Concluir</Text>
+                    </Pressable>
+                  )
+                ) : simRunning ? (
+                  <View style={styles.quickDayRow}>
+                    <Pressable
+                      onPress={() => setSimRunning(false)}
+                      style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.advanceDayTxt}>Pausar</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onStopSimulation?.(false)}
+                      style={({ pressed }) => [styles.simStopBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.simStopTxt}>Parar</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.quickDayRow}>
+                    <Pressable
+                      onPress={() => {
+                        setSimAlerts([]);
+                        setSimRunning(true);
+                      }}
+                      style={({ pressed }) => [styles.skipToMatchBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.skipToMatchTxt}>Continuar →</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onStopSimulation?.(simAlerts.length > 0)}
+                      style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.advanceDayTxt}>Fechar</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            </View>
+          ) : (
+            <>
           <View style={styles.detailHeader}>
             <Text style={styles.detailKicker}>
               {selectedDiffDays === 0
@@ -578,6 +840,8 @@ export function CalendarView({
               </View>
             )}
           </View>
+            </>
+          )}
         </View>
       </View>
     </View>
@@ -619,6 +883,104 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 9.5,
     letterSpacing: 0.5,
+  },
+  simPanel: {
+    flex: 1,
+    gap: 8,
+    minHeight: 0,
+  },
+  simProgressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#1E2D42',
+    overflow: 'hidden',
+  },
+  simProgressFill: {
+    height: '100%',
+    backgroundColor: '#5CE1B8',
+    borderRadius: 3,
+  },
+  simSubMeta: {
+    color: '#94A3B8',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11,
+  },
+  simFeedScroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  simFeedContent: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  simEmptyTxt: {
+    color: '#7E95B0',
+    fontFamily: 'Outfit_500Medium',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  simFeedMatch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(92, 225, 184, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(92, 225, 184, 0.25)',
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  simFeedScore: {
+    color: '#F8FAFC',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 12,
+  },
+  simFeedNote: {
+    backgroundColor: '#152438',
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    gap: 2,
+  },
+  simFeedDate: {
+    color: '#7E95B0',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 10,
+  },
+  simFeedNoteTxt: {
+    color: '#CBD5E1',
+    fontFamily: 'Outfit_500Medium',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  simStopBtn: {
+    flex: 1,
+    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.35)',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  simStopTxt: {
+    color: '#FCA5A5',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 12,
+  },
+  dayCellSimRange: {
+    backgroundColor: 'rgba(92, 225, 184, 0.09)',
+    borderColor: 'rgba(92, 225, 184, 0.25)',
+  },
+  dayCellSimTarget: {
+    borderColor: '#FACC15',
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+  },
+  simTargetDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FACC15',
   },
   monthNav: {
     flexDirection: 'row',
@@ -730,7 +1092,9 @@ const styles = StyleSheet.create({
   },
   dayCellPast: {
     backgroundColor: '#0E1725',
-    opacity: 0.65,
+  },
+  dayCellPlayed: {
+    backgroundColor: '#090F19',
   },
   dayCellMatch: {
     backgroundColor: '#15283C',
@@ -787,10 +1151,23 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     backgroundColor: 'rgba(148, 163, 184, 0.14)',
   },
-  winMini: {
-    color: '#38BDF8',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 7.5,
+  windowStripe: {
+    position: 'absolute',
+    top: 0,
+    left: 2,
+    right: 2,
+    height: 2,
+    backgroundColor: '#38BDF8',
+  },
+  windowKey: {
+    width: 10,
+    height: 2,
+    backgroundColor: '#38BDF8',
+  },
+  windowLegend: {
+    color: '#7DD3FC',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 9,
   },
   cellMatchBody: {
     flexDirection: 'row',
@@ -828,8 +1205,10 @@ const styles = StyleSheet.create({
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 12,
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    columnGap: 6,
+    rowGap: 2,
     paddingTop: 2,
   },
   legendItem: {

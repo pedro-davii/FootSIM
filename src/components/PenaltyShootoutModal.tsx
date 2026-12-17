@@ -85,13 +85,6 @@ export function PenaltyShootoutModal({
   const [kicks, setKicks] = useState<KickRecord[]>([]);
   const [autoPlay, setAutoPlay] = useState(false);
 
-  useEffect(() => {
-    if (visible) {
-      setKicks([]);
-      setAutoPlay(false);
-    }
-  }, [visible]);
-
   const homeKicks = kicks.filter((k) => k.side === 'home');
   const awayKicks = kicks.filter((k) => k.side === 'away');
   const homeScore = homeKicks.filter((k) => k.outcome === 'goal').length;

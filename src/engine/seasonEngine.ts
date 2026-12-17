@@ -1,4 +1,27 @@
-import teamsData from '../data/teams.json';
+import { setupContracts, settleContracts, Payroll } from './contracts';
+import {
+  buildBoardStory,
+  buildClinchStory,
+  buildCupPreviewStory,
+  buildCupResultStory,
+  buildDerbyPreviewStory,
+  buildIncomingOfferStory,
+  buildInjuryStory,
+  buildMatchStory,
+  buildRoundSpotlightStory,
+  buildScoutAssignmentStory,
+  buildScoutReportStory,
+  buildStreakStory,
+  buildSuspensionStory,
+  buildTopScorerStory,
+  buildTrainingStory,
+  buildTransferStory,
+  buildTransferWindowStory,
+  getDerbyName,
+} from './news';
+import { AI_CLUB_STYLES } from './matchBalance';
+import { resolveLineup } from './lineup';
+import { CLUBS, getTeamById, legacyCupRoster, nextTopFlight, playoffFixtures, SERIE_A_TEAMS, SERIE_B_TEAMS } from './divisions';
 import { buildBestSquadFromRoster } from '../data/squadMock';
 import { Team } from '../types/game';
 import { MatchState, TeamLineupConfig } from '../types/match';
@@ -10,6 +33,8 @@ import {
   fastForwardSim2D,
 } from './matchSim2D';
 import {
+  FACILITY_UPGRADE_COSTS,
+  academyReplacements,
   applyRoundTraining,
   ClubFacilities,
   computeInitialBudget,
@@ -24,6 +49,8 @@ import {
   TransferRecord,
 } from './marketEngine';
 import {
+  annualBudgets,
+  performanceScores,
   createInitialScouts,
   generateFreeAgents,
   getSeasonDateForRound,
@@ -39,7 +66,7 @@ import {
   simulateAiToAiTransfers,
 } from './transferMarketEngine';
 import {
-  createCup,
+  createCup, repairCup, cupStages, eligibleStage, isFirstLeg,
   CUP_SCHEDULE_AFTER_ROUND,
   CupStage,
   CupState,
@@ -48,7 +75,7 @@ import {
   playCupStage,
 } from './cupEngine';
 
-export const SERIE_A_TEAMS: Team[] = teamsData as Team[];
+export { SERIE_A_TEAMS, SERIE_B_TEAMS, getTeamById };
 
 export interface Fixture {
   id: string;
@@ -72,6 +99,9 @@ export interface StandingEntry {
   ga: number;
   gd: number;
   points: number;
+  redCards?: number;
+  yellowCards?: number;
+  drawOrder?: number;
 }
 
 export interface PlayerSeasonStat {
@@ -90,13 +120,25 @@ export interface PlayerSeasonStat {
 }
 
 export interface SeasonHistoryEntry {
+  payrollPaid?: number;
+  leagueName?: string;
+  movement?: string;
   year: number;
   leaguePos: number;
   leaguePoints: number;
   leagueChampion: string;
+  leagueChampionId?: string;
+  otherLeagueName?: string;
+  otherLeagueChampion?: string;
+  otherLeagueChampionId?: string;
   cupCampaign: string;
+  cupChampion?: string;
+  cupChampionId?: string;
   trophies: string[];
   clubTopScorer?: string;
+  leagueTopScorer?: string;
+  leagueTopAssister?: string;
+  objectiveMet?: boolean;
 }
 
 export interface RecentMatchEntry {
@@ -117,15 +159,37 @@ export interface SeasonObjective {
   targetMaxPos: number;
 }
 
+export interface NewsFact {
+  label: string;
+  value: string;
+}
+
+export interface NewsQuote {
+  text: string;
+  author: string;
+}
+
 export interface NewsItem {
   id: string;
   round: number;
-  category: 'match' | 'injury' | 'training' | 'board' | 'cup';
+  read?: boolean;
+  offerId?: string;
+  scoutPlayerId?: string;
+  marketTab?: 'historico' | 'propostas' | 'buscar';
+  category: 'scouting' | 'suspension' | 'match' | 'injury' | 'training' | 'board' | 'cup' | 'contracts' | 'market';
+  date?: string;
+  kicker?: string;
+  source?: string;
+  subtitle?: string;
+  clubIds?: string[];
+  facts?: NewsFact[];
+  quote?: NewsQuote;
   title: string;
   body: string;
 }
 
 export interface SeasonState {
+  wages: Payroll;
   year: number;
   leagueName: string;
   userTeamId: string;
@@ -134,6 +198,8 @@ export interface SeasonState {
   /** Data atual do calendário da carreira (YYYY-MM-DD) */
   currentDateIso: string;
   isFinished: boolean;
+  otherFixtures: Fixture[];
+  otherStandings: StandingEntry[];
   fixtures: Fixture[];
   standings: StandingEntry[];
   playerStats: Record<string, PlayerSeasonStat>;
@@ -152,6 +218,7 @@ export interface SeasonState {
   boardConfidence: number;
   /** Moral do elenco (0..100) */
   teamMorale: number;
+  aiMorale: Record<string, number>;
   /** Resultados da última rodada simulada */
   lastRoundResults: Fixture[];
   /** Orçamento em caixa do clube do usuário (R$ milhões) */
@@ -172,7 +239,7 @@ export interface SeasonState {
   pendingCupStage: Exclude<CupStage, 'Encerrada'> | null;
   /** Condição física acumulada (0..100) de cada jogador do elenco do usuário */
   playerCondition: Record<string, number>;
-  /** Dias de descanso até o próximo jogo (3d em semana de Copa, 6d em semana cheia) */
+  /** Dias restantes do calendário até a próxima partida. */
   nextRestDays: number;
   /** Feed de notícias da temporada (manchetes de rodadas, DM, treino, Copa) */
   newsFeed: NewsItem[];
@@ -196,14 +263,14 @@ export interface SeasonState {
   incomingOffers: IncomingOffer[];
   /** Jogadores do usuário colocados na lista de transferíveis */
   transferListedIds: string[];
+  loanListedIds?: string[];
   /** Empréstimos ativos (com opção de compra) */
   activeLoans: LoanRecord[];
+  aiBudgets: Record<string, number>;
+  previousForm?: Record<string, number>;
+  previousSeller?: Record<string, string>;
   /** Parcelas pendentes de compras/vendas */
   installments: InstallmentRecord[];
-}
-
-export function getTeamById(id: string): Team {
-  return SERIE_A_TEAMS.find((t) => t.id === id) ?? SERIE_A_TEAMS[0];
 }
 
 /**
@@ -282,12 +349,23 @@ function generateDoubleRoundRobin(clubIds: string[]): Fixture[] {
   return [...firstHalf, ...secondHalf];
 }
 
-export function sortStandings(rows: StandingEntry[]): StandingEntry[] {
+export function sortStandings(rows: StandingEntry[], fixtures: Fixture[] = []): StandingEntry[] {
   return [...rows].sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
     if (b.won !== a.won) return b.won - a.won;
     if (b.gd !== a.gd) return b.gd - a.gd;
     if (b.gf !== a.gf) return b.gf - a.gf;
+    if (a.played === 38 && rows.filter(t => t.points === a.points && t.won === a.won && t.gd === a.gd && t.gf === a.gf).length === 2) {
+      const direct = fixtures.filter(f => f.round <= 38 && f.played &&
+        [a.clubId,b.clubId].includes(f.homeTeamId) && [a.clubId,b.clubId].includes(f.awayTeamId));
+      const diff = direct.reduce((sum,f) => sum + (f.homeGoals! - f.awayGoals!) * (f.homeTeamId === b.clubId ? 1 : -1), 0);
+      if (diff) return diff;
+    }
+    if (a.played === 38) {
+      const cards = (a.redCards ?? 0) - (b.redCards ?? 0) || (a.yellowCards ?? 0) - (b.yellowCards ?? 0);
+      if (cards) return cards;
+      if (a.drawOrder !== undefined && b.drawOrder !== undefined) return a.drawOrder - b.drawOrder;
+    }
     return a.clubName.localeCompare(b.clubName);
   });
 }
@@ -335,10 +413,9 @@ function updateMedicalDept(
   return next;
 }
 
-export function createSeason(userTeamId: string, year = 2027): SeasonState {
-  const clubIds = SERIE_A_TEAMS.map((t) => t.id);
-  const fixtures = generateDoubleRoundRobin(clubIds);
-  const standings: StandingEntry[] = SERIE_A_TEAMS.map((t) => ({
+function initialTable(ids: string[]): StandingEntry[] {
+  return ids.map(getTeamById).map(t => ({
+    drawOrder: Math.random(),
     clubId: t.id,
     clubName: t.name,
     shortName: t.shortName,
@@ -352,13 +429,31 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
     points: 0,
   }));
 
+}
+function objectiveFor(roster: RosterPlayer[], league: string) {
+  if (league === 'Série A') return computeSeasonObjective(roster);
+  const budget = computeInitialBudget(roster);
+  return budget >= 45 ? { label: 'Disputar o acesso direto', targetMaxPos: 2 }
+    : budget >= 25 ? { label: 'Chegar aos playoffs', targetMaxPos: 6 }
+    : { label: 'Metade superior da Série B', targetMaxPos: 10 };
+}
+
+export function createSeason(userTeamId: string, year = 2027,
+  first = SERIE_A_TEAMS.map(t => t.id), bestRemaining: string[] = []): SeasonState {
+  const second = CLUBS.map(t => t.id).filter(id => !first.includes(id));
+  const inA = first.includes(userTeamId);
+  const leagueName = inA ? 'Série A' : 'Série B';
+  const own = inA ? first : second;
+  const other = inA ? second : first;
+  const fixtures = generateDoubleRoundRobin(own);
+  const standings = initialTable(own);
   const clubRosters = createInitialClubRosters();
   const clubFacilities = createInitialClubFacilities(clubRosters);
   const userRoster = clubRosters[userTeamId] ?? [];
   const userFac = clubFacilities[userTeamId] ?? { trainingCenter: 2, youthAcademy: 2 };
   const budget = computeInitialBudget(userRoster);
-  const cup = createCup(SERIE_A_TEAMS, userTeamId, year);
-  const seasonObjective = computeSeasonObjective(userRoster);
+  const cup = createCup(first.map(getTeamById), userTeamId, year, bestRemaining);
+  const seasonObjective = objectiveFor(userRoster, leagueName);
   const { hiredScouts, availableScouts } = createInitialScouts();
   const freeAgents = generateFreeAgents(year, 14);
 
@@ -366,7 +461,9 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
 
   return {
     year,
-    leagueName: 'Série A',
+    leagueName,
+    otherFixtures: generateDoubleRoundRobin(other),
+    otherStandings: sortStandings(initialTable(other)),
     userTeamId,
     currentRound: 1,
     currentDateIso: startDateIso,
@@ -382,9 +479,11 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
     seasonObjective,
     boardConfidence: 72,
     teamMorale: 70,
+    aiMorale: initialAiMorale(userTeamId, 70),
     lastRoundResults: [],
     budget,
-    clubRosters,
+    ...setupContracts(clubRosters,startDateIso,true),
+    aiBudgets: annualBudgets(clubRosters),
     trainingFocus: 'Equilibrado',
     trainingIntensity: 'Moderado',
     trainingLogs: [],
@@ -392,14 +491,20 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
     cup,
     pendingCupStage: null,
     playerCondition: {},
-    nextRestDays: 6,
+    nextRestDays: 4,
     newsFeed: [
       {
-        id: `news-init-${year}`,
+        id: `news-init-${year}`, date:startDateIso,
         round: 1,
         category: 'board',
-        title: `Temporada ${year} aberta!`,
-        body: `Diretoria definiu a meta do ano: ${seasonObjective.label}.`,
+        ...buildBoardStory({
+          kind: 'season_open',
+          year,
+          clubName: getTeamById(userTeamId).name,
+          clubId: userTeamId,
+          leagueName,
+          objective: seasonObjective.label,
+        }),
       },
     ],
     youthAcademy: generateYouthProspects(userTeamId, year, 4, userFac.youthAcademy),
@@ -412,6 +517,7 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
     scoutAssignments: [],
     incomingOffers: [],
     transferListedIds: [],
+    loanListedIds: [],
     activeLoans: [],
     installments: [],
   };
@@ -419,7 +525,24 @@ export function createSeason(userTeamId: string, year = 2027): SeasonState {
 
 /** Garante compatibilidade com saves antigos salvos antes das novas features */
 export function ensureSeasonExtras(season: SeasonState): SeasonState {
+  if (season.wages && 'automatic' in season.wages) {
+    const { limits, paid, months, nextExpiry } = season.wages;
+    season = {...season, wages:{limits, paid, months, nextExpiry}};
+  }
+  if (season.cup) {
+    const cup = repairCup(season.cup);
+    if (cup !== season.cup) {
+      const pendingCupStage = getUserCupMatch(cup,season.userTeamId) ? season.pendingCupStage : null;
+      season = {...season, cup, pendingCupStage};
+    }
+  }
+  if (season.cup?.entries?.['1ª fase'] && !season.cup.matches.some(m=>m.played)) {
+    const top = season.leagueName === 'Série A' ? season.standings : season.otherStandings;
+    season = {...season, cup:createCup(top.map(row=>getTeamById(row.clubId)),season.userTeamId,season.year),
+      pendingCupStage:null};
+  }
   if (
+    season.wages && season.otherFixtures && season.otherStandings &&
     season.clubRosters &&
     typeof season.currentDateIso === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso) &&
@@ -430,9 +553,12 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     season.playerCondition !== undefined &&
     typeof season.nextRestDays === 'number' &&
     season.userInjuries !== undefined &&
+    Array.isArray(season.userSuspendedIds) &&
+    season.userYellowCards !== undefined &&
     season.seasonObjective &&
     typeof season.boardConfidence === 'number' &&
     typeof season.teamMorale === 'number' &&
+    season.aiMorale &&
     Array.isArray(season.newsFeed) &&
     Array.isArray(season.youthAcademy) &&
     season.clubFacilities &&
@@ -445,14 +571,16 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     Array.isArray(season.scoutAssignments) &&
     Array.isArray(season.incomingOffers) &&
     Array.isArray(season.transferListedIds) &&
+    season.aiBudgets &&
     Array.isArray(season.activeLoans) &&
     Array.isArray(season.installments)
   ) {
     return season;
   }
-  const clubRosters = season.clubRosters ?? createInitialClubRosters();
+  const clubRosters = { ...createInitialClubRosters(), ...season.clubRosters };
+  const other = season.otherStandings ? {} : restoreSecondTier(season, clubRosters);
   const clubFacilities =
-    season.clubFacilities ?? createInitialClubFacilities(clubRosters);
+    { ...createInitialClubFacilities(clubRosters), ...season.clubFacilities };
   const userRoster = clubRosters[season.userTeamId] ?? [];
   const userFac = clubFacilities[season.userTeamId] ?? {
     trainingCenter: 2,
@@ -462,14 +590,16 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
   const fallbackDateIso = season.pendingCupStage
     ? getCupStageDateIso(season.pendingCupStage, season.year)
     : getRoundDateIso(season.currentRound, season.year);
+  const currentDateIso = /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso)
+    ? season.currentDateIso : fallbackDateIso;
+  const migrated = setupContracts(clubRosters,currentDateIso,true,undefined,season.activeLoans);
   return {
     ...season,
-    currentDateIso:
-      typeof season.currentDateIso === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso)
-        ? season.currentDateIso
-        : fallbackDateIso,
-    clubRosters,
+    currentDateIso,
+    clubRosters:migrated.clubRosters,
+    wages:season.wages ?? migrated.wages,
+    ...other,
+    aiBudgets: { ...annualBudgets(clubRosters), ...season.aiBudgets },
     budget:
       typeof season.budget === 'number'
         ? season.budget
@@ -483,10 +613,13 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     playerCondition: season.playerCondition ?? {},
     nextRestDays: typeof season.nextRestDays === 'number' ? season.nextRestDays : 6,
     userInjuries: season.userInjuries ?? {},
+    userSuspendedIds: season.userSuspendedIds ?? [],
+    userYellowCards: season.userYellowCards ?? {},
     seasonObjective:
       season.seasonObjective ?? computeSeasonObjective(userRoster),
     boardConfidence:
       typeof season.boardConfidence === 'number' ? season.boardConfidence : 72,
+    aiMorale: season.aiMorale ?? initialAiMorale(season.userTeamId, 70),
     teamMorale: typeof season.teamMorale === 'number' ? season.teamMorale : 70,
     newsFeed: Array.isArray(season.newsFeed) ? season.newsFeed : [],
     youthAcademy: Array.isArray(season.youthAcademy)
@@ -526,108 +659,199 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
   };
 }
 
-function applyPostMatchRecovery(
-  roster: RosterPlayer[],
-  prevCondition: Record<string, number>,
-  finalStamina: Record<string, number> | undefined,
-  restDays: number,
-  intensity: TrainingIntensity = 'Moderado'
-): Record<string, number> {
-  const next: Record<string, number> = {};
-  const isTightWeek = restDays <= 3;
-  const intensityBonus =
-    intensity === 'Leve' ? 7 : intensity === 'Intenso' ? -6 : 0;
-
-  for (const p of roster) {
-    const played = finalStamina && typeof finalStamina[p.id] === 'number';
-    const baseAfterMatch = played
-      ? finalStamina![p.id]
-      : prevCondition[p.id] ?? 100;
-
-    // Recuperação baseada em dias de descanso + OVR/físico + idade + intensidade do treino
-    const effectiveFis = p.stats?.fis ?? Math.max(8, Math.min(18, (p.ovr - 45) * 0.46));
-    const fisBonus = (effectiveFis - 12) * 1.4;
-    const agePenalty = p.age >= 33 ? (p.age - 32) * 2.5 : p.age <= 22 ? -3 : 0;
-    const baseRecovery = played
-      ? isTightWeek
-        ? 26
-        : 48
-      : isTightWeek
-      ? 40
-      : 60;
-
-    const recovered = Math.round(
-      Math.max(
-        35,
-        Math.min(
-          100,
-          baseAfterMatch + baseRecovery + fisBonus - agePenalty + intensityBonus
-        )
-      )
-    );
-    next[p.id] = recovered;
+// Uma noite por mudança de data, inclusive a primeira após o apito final.
+function recoverOvernight(
+  season: SeasonState,
+  stamina: Record<string, number> = {}
+) {
+  const next = { ...season.playerCondition };
+  for (const [clubId, roster] of Object.entries(season.clubRosters)) {
+    const intensity = clubId === season.userTeamId ? season.trainingIntensity : 'Moderado';
+    const base = intensity === 'Leve' ? 8 : intensity === 'Intenso' ? 5 : 6;
+    for (const p of roster) {
+      const current = stamina[p.id] ?? next[p.id] ?? 100;
+      if (current >= 100) continue;
+      const age = p.age <= 22 ? 1 : p.age >= 36 ? -2 : p.age >= 32 ? -1 : 0;
+      const fitness = Math.round(((p.stats?.fis ?? 13) - 13) / 4);
+      next[p.id] = Math.min(100, Math.max(35, Math.round(current + Math.max(3, base + age + fitness))));
+    }
   }
   return next;
 }
 
-function applyPostMatchRecoveryAllClubs(
-  clubRosters: Record<string, RosterPlayer[]>,
-  prevCondition: Record<string, number>,
-  allPlayedStamina: Record<string, number>,
-  restDays: number,
-  userTeamId: string,
-  userIntensity: TrainingIntensity = 'Moderado'
-): Record<string, number> {
-  const next: Record<string, number> = {};
-  for (const [clubId, roster] of Object.entries(clubRosters)) {
-    const intensity = clubId === userTeamId ? userIntensity : 'Moderado';
-    const clubCond = applyPostMatchRecovery(
-      roster,
-      prevCondition,
-      allPlayedStamina,
-      restDays,
-      intensity
-    );
-    Object.assign(next, clubCond);
-  }
-  return next;
+function initialAiMorale(userId: string, value: number): Record<string, number> {
+  return Object.fromEntries(CLUBS.filter(t => t.id !== userId).map(t => [t.id, value]));
 }
 
-const AI_CLUB_STYLES: Record<string, 'Pressão alta' | 'Posse de bola' | 'Contra-ataque' | 'Equilibrado'> = {
-  flamengo: 'Posse de bola',
-  palmeiras: 'Pressão alta',
-  cruzeiro: 'Posse de bola',
-  fluminense: 'Posse de bola',
-  bahia: 'Posse de bola',
-  'sao-paulo': 'Equilibrado',
-  'atletico-mg': 'Pressão alta',
-  bragantino: 'Pressão alta',
-  'athletico-pr': 'Pressão alta',
-  vasco: 'Equilibrado',
-  santos: 'Posse de bola',
-  corinthians: 'Equilibrado',
-  gremio: 'Equilibrado',
-  fortaleza: 'Contra-ataque',
-  coritiba: 'Contra-ataque',
-  vitoria: 'Contra-ataque',
-  mirassol: 'Contra-ataque',
-  juventude: 'Contra-ataque',
-  novorizontino: 'Contra-ataque',
-  'vila-nova': 'Contra-ataque',
+type MoraleResult = Pick<Fixture, 'homeTeamId' | 'awayTeamId' | 'homeGoals' | 'awayGoals'> & {
+  winnerId?: string;
 };
 
-function createDynamicClubInput(
-  team: Team,
-  clubRosters: Record<string, RosterPlayer[]>,
-  playerCondition: Record<string, number>
-) {
-  const tacticalStyle = AI_CLUB_STYLES[team.id] ?? 'Equilibrado';
-  const roster = clubRosters[team.id];
-  if (roster && roster.length >= 11) {
-    const best = buildBestSquadFromRoster(roster, playerCondition);
-    return createMatchTeamInput(team, { ...best, tacticalStyle });
+function moraleAfterMatches(s: SeasonState, results: MoraleResult[]) {
+  const aiMorale = { ...s.aiMorale };
+  let teamMorale = s.teamMorale;
+  const update = (id: string, delta: number) => {
+    const current = id === s.userTeamId ? teamMorale : aiMorale[id] ?? 70;
+    const value = Math.max(15, Math.min(100, current + delta));
+    if (id === s.userTeamId) teamMorale = value;
+    else aiMorale[id] = value;
+  };
+  for (const { homeTeamId, awayTeamId, homeGoals, awayGoals, winnerId } of results) {
+    if (winnerId) {
+      // Mata-mata inclui classificações nos pênaltis.
+      update(homeTeamId, winnerId === homeTeamId ? 8 : -7);
+      update(awayTeamId, winnerId === awayTeamId ? 8 : -7);
+    } else if (homeGoals !== undefined && awayGoals !== undefined) {
+      update(homeTeamId, homeGoals > awayGoals ? 6 : homeGoals === awayGoals ? 1 : -7);
+      update(awayTeamId, awayGoals > homeGoals ? 6 : homeGoals === awayGoals ? 1 : -7);
+    }
   }
-  return createMatchTeamInput(team, { tacticalStyle });
+  return { teamMorale, aiMorale };
+}
+
+// Se o usuário já saiu da Copa, a IA joga na data da fase, com o descanso correto.
+/**
+ * Conta quantos aniversários de `birthDate` ("DD/MM/YYYY" ou "YYYY-MM-DD")
+ * ocorreram no intervalo (fromIso, toIso].
+ */
+export function birthdaysBetween(
+  birthDate: string | undefined,
+  fromIso: string,
+  toIso: string
+): number {
+  if (!birthDate || !fromIso || !toIso || toIso <= fromIso) return 0;
+  let bMonth = 0;
+  let bDay = 0;
+  const br = birthDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (br) {
+    bDay = Number(br[1]);
+    bMonth = Number(br[2]);
+  } else {
+    const iso = birthDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!iso) return 0;
+    bMonth = Number(iso[2]);
+    bDay = Number(iso[3]);
+  }
+  if (!bMonth || !bDay) return 0;
+  const startYear = Number(fromIso.slice(0, 4));
+  const endYear = Number(toIso.slice(0, 4));
+  let count = 0;
+  for (let y = startYear; y <= endYear; y++) {
+    const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const day = bMonth === 2 && bDay === 29 && !isLeap ? 28 : bDay;
+    const anniv = `${y}-${String(bMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (anniv > fromIso && anniv <= toIso) count++;
+  }
+  return count;
+}
+
+function agePlayersBetween(
+  list: RosterPlayer[],
+  fromIso: string,
+  toIso: string
+): RosterPlayer[] {
+  let changed = false;
+  const next = list.map((p) => {
+    const inc = birthdaysBetween(p.birthDate, fromIso, toIso);
+    if (inc <= 0) return p;
+    changed = true;
+    return { ...p, age: p.age + inc };
+  });
+  return changed ? next : list;
+}
+
+function applyBirthdays(
+  s: SeasonState,
+  fromIso: string,
+  toIso: string
+): SeasonState {
+  if (toIso <= fromIso) return s;
+  let rostersChanged = false;
+  const nextRosters: Record<string, RosterPlayer[]> = {};
+  for (const [cid, list] of Object.entries(s.clubRosters)) {
+    const updated = agePlayersBetween(list, fromIso, toIso);
+    if (updated !== list) rostersChanged = true;
+    nextRosters[cid] = updated;
+  }
+  const nextFree = agePlayersBetween(s.freeAgents, fromIso, toIso);
+  const nextYouth = agePlayersBetween(s.youthAcademy, fromIso, toIso);
+  if (!rostersChanged && nextFree === s.freeAgents && nextYouth === s.youthAcademy) {
+    return s;
+  }
+  return {
+    ...s,
+    clubRosters: rostersChanged ? nextRosters : s.clubRosters,
+    freeAgents: nextFree,
+    youthAcademy: nextYouth,
+  };
+}
+
+function windowTransitionNews(
+  prevIso: string,
+  nextIso: string,
+  round: number,
+  existing: NewsItem[]
+): NewsItem | null {
+  if (!prevIso || !nextIso || nextIso <= prevIso) return null;
+  const prevWin = getTransferWindowStatus(round, Number(prevIso.slice(0, 4)), prevIso);
+  const nextWin = getTransferWindowStatus(round, Number(nextIso.slice(0, 4)), nextIso);
+  if (prevWin.isOpen === nextWin.isOpen) return null;
+  const id = `news-win-${nextWin.isOpen ? 'open' : 'close'}-${nextIso.slice(0, 7)}`;
+  if (existing.some((n) => n.id === id)) return null;
+  return {
+    id,
+    round,
+    date: nextIso,
+    category: 'market',
+    marketTab: 'buscar',
+    ...buildTransferWindowStory({
+      opened: nextWin.isOpen,
+      windowLabel: nextWin.label,
+      nextWindowLabel: nextWin.nextWindowLabel,
+      dateIso: nextIso,
+    }),
+  };
+}
+
+function restDay(s: SeasonState): SeasonState {
+  return settleContracts(restWithoutPayroll(s));
+}
+
+function restWithoutPayroll(s: SeasonState): SeasonState {
+  const date = addDaysIso(s.currentDateIso, 1);
+  const stage = s.cup.stage;
+  if (!getUserCupMatch(s.cup, s.userTeamId) && stage !== 'Encerrada' &&
+      s.currentDateIso === getCupStageDateIso(stage, s.year)) {
+    const result = playCupStage(s.cup, CLUBS, s.userTeamId, undefined,
+      undefined, s.clubRosters, s.playerCondition, s.aiMorale);
+    const stats = { ...s.cupPlayerStats };
+    for (const id in stats) stats[id] = { ...stats[id] };
+    for (const game of result.playedMatchStates) {
+      accumulateEventsStats(stats, game.matchState, game.homeTeam, game.awayTeam);
+    }
+    return applyBirthdays({ ...s, cup: result.nextCup, cupPlayerStats: stats, currentDateIso: date,
+      ...moraleAfterMatches(s, result.nextCup.matches.filter(m => m.stage === stage && m.played)),
+      playerCondition: recoverOvernight(s, result.aiFinalStamina) }, s.currentDateIso, date);
+  }
+  return applyBirthdays({ ...s, currentDateIso: date, playerCondition: recoverOvernight(s) }, s.currentDateIso, date);
+}
+
+export function prepareMatchDay(season: SeasonState): SeasonState {
+  const date = getNextMatchDateIso(season);
+  let current = season;
+  while (date && current.currentDateIso < date) current = restDay(current);
+  return current;
+}
+
+export { AI_CLUB_STYLES };
+
+function createDynamicClubInput(team: Team, season: SeasonState) {
+  const roster = season.clubRosters[team.id] ?? legacyCupRoster(team.id, season.year);
+  return createMatchTeamInput(team, {
+    ...(roster ? buildBestSquadFromRoster(roster, season.playerCondition) : {}),
+    tacticalStyle: AI_CLUB_STYLES[team.id] ?? 'Equilibrado',
+    morale: season.aiMorale?.[team.id] ?? 70,
+  });
 }
 
 export interface CalendarScheduleItem {
@@ -698,6 +922,10 @@ export function formatDateIsoVerbose(iso: string): string {
 
 export function getMonthNamePt(monthIndex0: number): string {
   return MONTHS_FULL_PT[monthIndex0] ?? 'Janeiro';
+}
+
+function roundName(round: number) {
+  return round > 38 ? 'Playoff · ' + (round === 39 ? 'ida' : 'volta') : 'Rodada ' + round;
 }
 
 export function getRoundDateIso(round: number, year: number): string {
@@ -781,7 +1009,7 @@ export function getFullSeasonCalendarEvents(
       id: f.id,
       dateIso,
       competition: 'Brasileirão',
-      label: `Rodada ${f.round}`,
+      label: roundName(f.round),
       round: f.round,
       opponentId: opp.id,
       opponentName: opp.name,
@@ -795,20 +1023,16 @@ export function getFullSeasonCalendarEvents(
   }
 
   // 2. Jogos da Copa do Brasil (passados + futuros enquanto não eliminado)
-  const stages: Exclude<CupStage, 'Encerrada'>[] = [
-    'Oitavas',
-    'Quartas',
-    'Semifinal',
-    'Final',
-  ];
+  const stages = cupStages(safe.cup);
   for (const stage of stages) {
+    if (!eligibleStage(safe.cup, safe.userTeamId, stage)) continue;
     const dateIso = getCupStageDateIso(stage, safe.year);
     const cupMatch = safe.cup.matches.find(
       (m) =>
         m.stage === stage &&
         (m.homeTeamId === safe.userTeamId || m.awayTeamId === safe.userTeamId)
     );
-    if (cupMatch) {
+    if (cupMatch && cupMatch.homeTeamId && cupMatch.awayTeamId) {
       const isHome = cupMatch.homeTeamId === safe.userTeamId;
       const opp = getTeamById(isHome ? cupMatch.awayTeamId : cupMatch.homeTeamId);
       const host = getTeamById(cupMatch.homeTeamId);
@@ -824,11 +1048,7 @@ export function getFullSeasonCalendarEvents(
           : '';
         scoreLabel = `${myG}×${oppG}${penTxt}`;
         result =
-          cupMatch.winnerId === safe.userTeamId
-            ? 'V'
-            : myG === oppG
-            ? 'E'
-            : 'D';
+          myG > oppG ? 'V' : myG < oppG ? 'D' : 'E';
       }
       map[dateIso] = {
         id: cupMatch.id,
@@ -847,15 +1067,7 @@ export function getFullSeasonCalendarEvents(
         result,
       };
     } else if (!safe.cup.userEliminated && safe.cup.stage !== 'Encerrada') {
-      const stageOrder: Record<Exclude<CupStage, 'Encerrada'>, number> = {
-        Oitavas: 1,
-        Quartas: 2,
-        Semifinal: 3,
-        Final: 4,
-      };
-      const curOrder =
-        stageOrder[safe.cup.stage as Exclude<CupStage, 'Encerrada'>] ?? 5;
-      if (stageOrder[stage] > curOrder) {
+      if (stages.indexOf(stage) > stages.indexOf(safe.cup.stage)) {
         map[dateIso] = {
           id: `cal-cup-tbd-${stage}`,
           dateIso,
@@ -923,7 +1135,7 @@ export function getInterleavedUpcomingSchedule(
         items.push({
           id: curFix.id,
           competition: 'Brasileirão',
-          label: `Rodada ${curFix.round}`,
+          label: roundName(curFix.round),
           dateLabel: formatDateIsoShort(rDateIso),
           dateIso: rDateIso,
           round: curFix.round,
@@ -942,7 +1154,7 @@ export function getInterleavedUpcomingSchedule(
     ? safe.currentRound
     : safe.currentRound + 1;
 
-  for (let r = startRound; r <= 38 && items.length < limit; r += 1) {
+  for (let r = startRound; r <= (safe.currentRound > 38 ? 40 : 38) && items.length < limit; r += 1) {
     const fix = safe.fixtures.find(
       (f) =>
         f.round === r &&
@@ -952,13 +1164,13 @@ export function getInterleavedUpcomingSchedule(
       const isHome = fix.homeTeamId === safe.userTeamId;
       const opp = getTeamById(isHome ? fix.awayTeamId : fix.homeTeamId);
       const hostTeam = getTeamById(fix.homeTeamId);
-      const prevWasCup =
-        getCupStageForRound(r - 1) !== null && !safe.cup.userEliminated;
+      const previous = getCupStageForRound(r-1,safe.cup);
+      const prevWasCup = previous && eligibleStage(safe.cup,safe.userTeamId,previous) && !safe.cup.userEliminated;
       const rDateIso = getRoundDateIso(r, safe.year);
       items.push({
         id: fix.id,
         competition: 'Brasileirão',
-        label: `R${r}`,
+        label: roundName(r),
         dateLabel: formatDateIsoShort(rDateIso),
         dateIso: rDateIso,
         round: r,
@@ -971,9 +1183,9 @@ export function getInterleavedUpcomingSchedule(
     }
 
     // Intercala fase da Copa do Brasil após rodadas 8, 16, 24 e 32
-    const cupStageAfter = getCupStageForRound(r);
+    const cupStageAfter = getCupStageForRound(r, safe.cup);
     if (
-      cupStageAfter &&
+      cupStageAfter && eligibleStage(safe.cup, safe.userTeamId, cupStageAfter) &&
       !safe.cup.userEliminated &&
       items.length < limit &&
       safe.cup.stage !== 'Encerrada'
@@ -1102,17 +1314,40 @@ function ensurePlayerStat(
       cleanSheets: 0,
     };
   }
+  statsMap[playerId].clubId = club.id;
+  statsMap[playerId].clubShort = club.shortName;
   return statsMap[playerId];
+}
+
+type MatchRating = { playerId: string; playerName: string; rating: number };
+
+function addRatings(stats: Record<string, PlayerSeasonStat>, ratings: MatchRating[]) {
+  for (const r of ratings) {
+    const st = stats[r.playerId];
+    if (!st) continue;
+    st.ratingSum = (st.ratingSum ?? 0) + r.rating;
+    st.ratingCount = (st.ratingCount ?? 0) + 1;
+  }
 }
 
 function accumulateEventsStats(
   statsMap: Record<string, PlayerSeasonStat>,
   matchState: MatchState,
   homeTeam: Team,
-  awayTeam: Team,
-  rosters?: Record<string, RosterPlayer[]>
+  awayTeam: Team
 ): void {
-  const touchedInMatch = new Set<string>();
+  for (const side of ['home', 'away'] as const) {
+    const club = side === 'home' ? homeTeam : awayTeam;
+    const conceded = side === 'home' ? matchState.score.away : matchState.score.home;
+    const seen = new Set<string>();
+    for (const p of matchState.participants?.[side] ?? []) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      const st = ensurePlayerStat(statsMap, p.id, p.name, club);
+      st.matches = (st.matches ?? 0) + 1;
+      if (p.isGoalkeeper && conceded === 0) st.cleanSheets = (st.cleanSheets ?? 0) + 1;
+    }
+  }
 
   for (const ev of matchState.events) {
     const club = ev.side === 'home' ? homeTeam : awayTeam;
@@ -1121,7 +1356,6 @@ function accumulateEventsStats(
       if (ev.playerId && ev.playerName) {
         const st = ensurePlayerStat(statsMap, ev.playerId, ev.playerName, club);
         st.goals += 1;
-        touchedInMatch.add(ev.playerId);
       }
       if (ev.assistPlayerId && ev.assistPlayerName) {
         const st = ensurePlayerStat(
@@ -1131,48 +1365,62 @@ function accumulateEventsStats(
           club
         );
         st.assists += 1;
-        touchedInMatch.add(ev.assistPlayerId);
       }
     } else if (ev.type === 'yellow_card' && ev.playerId && ev.playerName) {
       const st = ensurePlayerStat(statsMap, ev.playerId, ev.playerName, club);
       st.yellowCards = (st.yellowCards ?? 0) + 1;
-      touchedInMatch.add(ev.playerId);
     } else if (
       (ev.type === 'red_card' || ev.type === 'second_yellow') &&
       ev.playerId &&
       ev.playerName
     ) {
       const st = ensurePlayerStat(statsMap, ev.playerId, ev.playerName, club);
+      if (ev.type === 'second_yellow') st.yellowCards = (st.yellowCards ?? 0) + 1;
       st.redCards = (st.redCards ?? 0) + 1;
-      touchedInMatch.add(ev.playerId);
     }
   }
+}
 
-  for (const pid of touchedInMatch) {
-    if (statsMap[pid]) {
-      statsMap[pid].matches = (statsMap[pid].matches ?? 0) + 1;
+// Uma suspensão é cumprida no próximo compromisso oficial, inclusive na Copa.
+function disciplineAfterMatch(season: SeasonState, state: MatchState, homeId: string) {
+  const side = homeId === season.userTeamId ? 'home' : 'away';
+  const userYellowCards = { ...season.userYellowCards };
+  const suspended = new Set<string>();
+  for (const ev of state.events) {
+    if (ev.side !== side || !ev.playerId) continue;
+    if (ev.type === 'red_card' || ev.type === 'second_yellow') {
+      suspended.add(ev.playerId);
+    } else if (ev.type === 'yellow_card') {
+      const count = (userYellowCards[ev.playerId] ?? 0) + 1;
+      userYellowCards[ev.playerId] = count % 3;
+      if (count >= 3) suspended.add(ev.playerId);
     }
   }
+  return { userYellowCards, userSuspendedIds: [...suspended] };
+}
 
-  // Clean sheet (jogo sem sofrer gol) para o goleiro principal de cada equipe
-  if (rosters) {
-    if (matchState.score.away === 0) {
-      const homeGk = (rosters[homeTeam.id] ?? []).find((p) => p.isGoalkeeper);
-      if (homeGk) {
-        const st = ensurePlayerStat(statsMap, homeGk.id, homeGk.name, homeTeam);
-        st.cleanSheets = (st.cleanSheets ?? 0) + 1;
-        st.matches = (st.matches ?? 0) + 1;
-      }
-    }
-    if (matchState.score.home === 0) {
-      const awayGk = (rosters[awayTeam.id] ?? []).find((p) => p.isGoalkeeper);
-      if (awayGk) {
-        const st = ensurePlayerStat(statsMap, awayGk.id, awayGk.name, awayTeam);
-        st.cleanSheets = (st.cleanSheets ?? 0) + 1;
-        st.matches = (st.matches ?? 0) + 1;
-      }
-    }
-  }
+function availabilityNews(s:SeasonState, injuries:SeasonState['userInjuries'], hurt:string[]=[],
+  suspended:string[]=[],date=s.currentDateIso):NewsItem[] {
+  const notices:NewsItem[]=[];
+  const roster=s.clubRosters[s.userTeamId]??[];
+  const players=roster.filter(p=>hurt.includes(p.id)&&injuries[p.id]);
+  const banned=roster.filter(p=>suspended.includes(p.id));
+  const round=s.currentRound;
+  if (players.length) notices.push({
+    id:'dm-'+date+'-'+players[0].id,category:'injury',round,date,
+    ...buildInjuryStory(
+      players.map(p=>({name:p.name,position:p.position,reason:injuries[p.id].reason,roundsLeft:injuries[p.id].roundsLeft})),
+      s.userTeamId
+    ),
+  });
+  if (banned.length) notices.push({
+    id:'susp-'+date+'-'+banned[0].id,category:'suspension',round,date,
+    ...buildSuspensionStory(
+      banned.map(p=>({name:p.name,position:p.position})),
+      s.userTeamId
+    ),
+  });
+  return notices;
 }
 
 /**
@@ -1187,13 +1435,24 @@ export function completeCurrentRound(
   userMatchState: MatchState,
   finalStamina?: Record<string, number>,
   newInjuredIds?: string[],
-  matchRatings?: { playerId: string; playerName: string; rating: number }[]
+  matchRatings?: MatchRating[]
 ): SeasonState {
+  season = ensureSeasonExtras(season);
   const round = season.currentRound;
-  const nextFixtures = season.fixtures.map((f) => ({ ...f }));
+  if (round > 38) return finishPlayoffLeg(season, userMatchState, finalStamina, newInjuredIds, matchRatings);
+  const nextFixtures = season.fixtures.map(f => f.round === round ? { ...f } : f);
   const standingsMap = new Map<string, StandingEntry>(
     season.standings.map((s) => [s.clubId, { ...s }])
   );
+  const otherFixtures = season.otherFixtures.map(f => f.round === round ? { ...f } : f);
+  for (const row of season.otherStandings) standingsMap.set(row.clubId, { ...row });
+  function countCards(f: Fixture, state: MatchState) {
+    for (const side of ['home','away'] as const) {
+      const row = standingsMap.get(side === 'home' ? f.homeTeamId : f.awayTeamId)!;
+      row.redCards = (row.redCards ?? 0) + (state.stats?.[side]?.redCards ?? 0);
+      row.yellowCards = (row.yellowCards ?? 0) + (state.stats?.[side]?.yellowCards ?? 0);
+    }
+  }
   const nextPlayerStats: Record<string, PlayerSeasonStat> = {};
   for (const [k, v] of Object.entries(season.playerStats)) {
     nextPlayerStats[k] = { ...v };
@@ -1201,12 +1460,11 @@ export function completeCurrentRound(
 
   const roundResults: Fixture[] = [];
   let nextRecentForm = [...season.userRecentForm];
-  const nextYellows = { ...season.userYellowCards };
-  const nextSuspended = new Set<string>();
+  let discipline: Partial<ReturnType<typeof disciplineAfterMatch>> = {};
   const safeBase = ensureSeasonExtras(season);
   const allPlayedStamina: Record<string, number> = { ...(finalStamina ?? {}) };
 
-  for (const fix of nextFixtures) {
+  for (const fix of [...nextFixtures, ...otherFixtures]) {
     if (fix.round !== round || fix.played) continue;
 
     const homeTeam = getTeamById(fix.homeTeamId);
@@ -1217,6 +1475,7 @@ export function completeCurrentRound(
 
     if (isUserMatch) {
       const userIsHome = fix.homeTeamId === season.userTeamId;
+      countCards(fix, userMatchState);
       const homeGoals = userMatchState.score.home;
       const awayGoals = userMatchState.score.away;
 
@@ -1236,8 +1495,7 @@ export function completeCurrentRound(
         nextPlayerStats,
         userMatchState,
         homeTeam,
-        awayTeam,
-        season.clubRosters
+        awayTeam
       );
 
       // Forma recente do usuário
@@ -1260,16 +1518,7 @@ export function completeCurrentRound(
       // Acumula notas reais da partida (para Nota Média na tela de Elenco)
       const userTeamObj = getTeamById(season.userTeamId);
       if (matchRatings && matchRatings.length > 0) {
-        for (const r of matchRatings) {
-          const st = ensurePlayerStat(
-            nextPlayerStats,
-            r.playerId,
-            r.playerName,
-            userTeamObj
-          );
-          st.ratingSum = (st.ratingSum ?? 0) + r.rating;
-          st.ratingCount = (st.ratingCount ?? 0) + 1;
-        }
+        addRatings(nextPlayerStats, matchRatings);
       } else if (finalStamina) {
         const userRosterNow = season.clubRosters[season.userTeamId] ?? [];
         const winBonus = result === 'V' ? 0.45 : result === 'D' ? -0.4 : 0.05;
@@ -1286,37 +1535,14 @@ export function completeCurrentRound(
         }
       }
 
-      // Suspensões do usuário (cartão vermelho ou 3º amarelo!)
-      const userSideKey = userIsHome ? 'home' : 'away';
-      for (const ev of userMatchState.events) {
-        if (ev.side !== userSideKey || !ev.playerId) continue;
-        if (ev.type === 'red_card' || ev.type === 'second_yellow') {
-          nextSuspended.add(ev.playerId);
-        } else if (ev.type === 'yellow_card') {
-          const count = (nextYellows[ev.playerId] ?? 0) + 1;
-          if (count >= 3) {
-            nextYellows[ev.playerId] = 0;
-            nextSuspended.add(ev.playerId);
-          } else {
-            nextYellows[ev.playerId] = count;
-          }
-        }
-      }
-
+      discipline = disciplineAfterMatch(safeBase, userMatchState, homeTeam.id);
       roundResults.push({ ...fix });
     } else {
       // Simula os outros 9 jogos da rodada usando os elencos dinâmicos (season.clubRosters) + cansaço acumulado!
-      const homeInput = createDynamicClubInput(
-        homeTeam,
-        safeBase.clubRosters,
-        safeBase.playerCondition
-      );
-      const awayInput = createDynamicClubInput(
-        awayTeam,
-        safeBase.clubRosters,
-        safeBase.playerCondition
-      );
+      const homeInput = createDynamicClubInput(homeTeam, safeBase);
+      const awayInput = createDynamicClubInput(awayTeam, safeBase);
       const sim = simulateFullMatch(homeInput, awayInput);
+      countCards(fix, sim);
 
       // Acumula cansaço real nos 22 titulares da IA que atuaram nesta rodada
       for (const p of [...homeInput.starters, ...awayInput.starters]) {
@@ -1342,8 +1568,7 @@ export function completeCurrentRound(
         nextPlayerStats,
         sim,
         homeTeam,
-        awayTeam,
-        safeBase.clubRosters
+        awayTeam
       );
       roundResults.push({ ...fix });
     }
@@ -1351,7 +1576,8 @@ export function completeCurrentRound(
 
   const isFinished = round >= 38;
   const safeSeason = ensureSeasonExtras(season);
-  const sortedStandings = sortStandings(Array.from(standingsMap.values()));
+  const sortedStandings = sortStandings(season.standings.map(r => standingsMap.get(r.clubId)!), nextFixtures);
+  const otherStandings = sortStandings(season.otherStandings.map(r => standingsMap.get(r.clubId)!), otherFixtures);
 
   // Não há premiação por vitória de rodada no Brasileirão:
   // a premiação da liga vem apenas no encerramento (38ª rodada) conforme a posição final!
@@ -1360,7 +1586,7 @@ export function completeCurrentRound(
     const finalPos =
       sortedStandings.findIndex((s) => s.clubId === season.userTeamId) + 1;
     if (finalPos >= 1 && finalPos <= 16) {
-      endSeasonPrize = Math.max(14, 50 - (finalPos - 1) * 2.2);
+      endSeasonPrize = Math.max(14, 50 - (finalPos - 1) * 2.2) * (season.leagueName === 'Série B' ? 0.35 : 1);
     }
   }
 
@@ -1376,20 +1602,6 @@ export function completeCurrentRound(
     userCtLevel
   );
 
-  // Potencial dinâmico: atletas que jogaram e brilharam (gol/assistência) podem subir potencial oculto
-  if (finalStamina) {
-    for (const p of nextRoster) {
-      if (typeof finalStamina[p.id] === 'number') {
-        const st = nextPlayerStats[p.id];
-        const contributed =
-          st && (st.goals > 0 || st.assists > 0 || (st.cleanSheets ?? 0) > 0);
-        if (p.age <= 25 && contributed && Math.random() < 0.18) {
-          const curPot = p.potential ?? computeInitialPotential(p);
-          p.potential = Math.min(97, curPot + 1);
-        }
-      }
-    }
-  }
   const nextClubRosters: Record<string, RosterPlayer[]> = {
     ...safeSeason.clubRosters,
     [season.userTeamId]: nextRoster,
@@ -1410,55 +1622,11 @@ export function completeCurrentRound(
   const nextTrainingLogs = [...logs, ...safeSeason.trainingLogs].slice(0, 25);
 
   // Verifica se há fase da Copa do Brasil intercalada logo após esta rodada (R8, R16, R24, R32)
-  const triggeredCupStage = getCupStageForRound(round);
-  let nextCup = safeSeason.cup;
-  const nextCupStats: Record<string, PlayerSeasonStat> = {};
-  for (const [k, v] of Object.entries(safeSeason.cupPlayerStats)) {
-    nextCupStats[k] = { ...v };
-  }
-  let pendingCupStage: Exclude<CupStage, 'Encerrada'> | null = null;
-  let nextRestDays = 6;
-
-  if (triggeredCupStage && nextCup.stage === triggeredCupStage) {
-    const userMatch = getUserCupMatch(nextCup, season.userTeamId);
-    if (userMatch && !nextCup.userEliminated) {
-      // Intercala o jogo real do usuário na Copa do Brasil no meio de semana (apenas 3 dias de descanso!)
-      pendingCupStage = triggeredCupStage;
-      nextRestDays = 3;
-    } else {
-      // Usuário já eliminado: simula a fase da Copa em background
-      const simCup = playCupStage(
-        nextCup,
-        SERIE_A_TEAMS,
-        season.userTeamId,
-        undefined,
-        undefined,
-        nextClubRosters,
-        safeSeason.playerCondition
-      );
-      nextCup = simCup.nextCup;
-      Object.assign(allPlayedStamina, simCup.aiFinalStamina);
-      for (const pm of simCup.playedMatchStates) {
-        accumulateEventsStats(
-          nextCupStats,
-          pm.matchState,
-          pm.homeTeam,
-          pm.awayTeam,
-          nextClubRosters
-        );
-      }
-    }
-  }
-
-  // Aplica fadiga acumulada + recuperação para TODOS os 20 clubes conforme dias de descanso!
-  const nextCondition = applyPostMatchRecoveryAllClubs(
-    nextClubRosters,
-    safeSeason.playerCondition,
-    allPlayedStamina,
-    nextRestDays,
-    season.userTeamId,
-    safeSeason.trainingIntensity
-  );
+  const triggeredCupStage = getCupStageForRound(round, safeSeason.cup);
+  const pendingCupStage = triggeredCupStage === safeSeason.cup.stage &&
+    !safeSeason.cup.userEliminated && getUserCupMatch(safeSeason.cup, season.userTeamId)
+    ? triggeredCupStage : null;
+  const nextCondition = recoverOvernight(safeSeason, allPlayedStamina);
 
   // Departamento Médico (decrementa lesionados antigos + adiciona novos lesionados)
   const nextInjuries = updateMedicalDept(safeSeason.userInjuries, newInjuredIds);
@@ -1470,77 +1638,283 @@ export function completeCurrentRound(
   const onTarget = currentPos > 0 && currentPos <= safeSeason.seasonObjective.targetMaxPos;
 
   let confDelta = onTarget ? 1 : currentPos > safeSeason.seasonObjective.targetMaxPos + 4 ? -3 : -1;
-  let moraleDelta = 0;
-  if (lastResult === 'V') {
-    confDelta += 4;
-    moraleDelta += 6;
-  } else if (lastResult === 'D') {
-    confDelta -= 5;
-    moraleDelta -= 7;
-  } else if (lastResult === 'E') {
-    moraleDelta += 1;
-  }
+  if (lastResult === 'V') confDelta += 4;
+  else if (lastResult === 'D') confDelta -= 5;
 
   const nextConfidence = Math.max(10, Math.min(100, safeSeason.boardConfidence + confDelta));
-  const nextMorale = Math.max(15, Math.min(100, safeSeason.teamMorale + moraleDelta));
 
   // Gera manchetes automáticas da rodada
   const newNews: NewsItem[] = [];
   const lastEntry = nextRecentForm[nextRecentForm.length - 1];
-  if (lastEntry) {
-    const verb =
-      lastEntry.result === 'V'
-        ? 'vence'
-        : lastEntry.result === 'D'
-        ? 'perde para'
-        : 'empata com';
-    const userTeamName = getTeamById(season.userTeamId).shortName;
+  if (lastEntry && lastEntry.round===round) {
+    const table=sortedStandings[currentPos-1];
+    const goals=userMatchState.events.filter(e=>e.type==='goal'&&e.playerName)
+      .map(e=>e.playerName+(e.displayMinute?' '+e.displayMinute:''));
+    const userFix = nextFixtures.find(f => f.round === round && (f.homeTeamId === season.userTeamId || f.awayTeamId === season.userTeamId));
+    const userIsHome = userFix ? userFix.homeTeamId === season.userTeamId : true;
+    const oppId = userFix ? (userIsHome ? userFix.awayTeamId : userFix.homeTeamId) : undefined;
+    const oppTeam = oppId ? getTeamById(oppId) : undefined;
+    const userGoals = userIsHome ? userMatchState.score.home : userMatchState.score.away;
+    const oppGoals = userIsHome ? userMatchState.score.away : userMatchState.score.home;
+    const userTeamName = getTeamById(season.userTeamId).name;
     newNews.push({
       id: `news-r${round}-res-${Date.now()}`,
       round,
       category: 'match',
-      title: `${userTeamName} ${verb} ${lastEntry.opponentShort} (${lastEntry.score})`,
-      body: `Após a Rodada ${round}, o clube ocupa a ${currentPos}ª posição na Série A.`,
+      ...buildMatchStory({
+        userTeamName,
+        userTeamId: season.userTeamId,
+        opponentName: oppTeam?.name ?? lastEntry.opponentShort,
+        opponentShort: lastEntry.opponentShort,
+        opponentId: oppId,
+        isHome: userIsHome,
+        result: lastEntry.result,
+        score: lastEntry.score,
+        userGoals,
+        oppGoals,
+        round,
+        leagueName: safeSeason.leagueName,
+        points: table?.points,
+        position: currentPos,
+        goalScorers: goals,
+      }),
     });
   }
-  if (newInjuredIds && newInjuredIds.length > 0) {
-    const names = newInjuredIds
-      .map((id) => nextRoster.find((p) => p.id === id)?.name)
-      .filter(Boolean)
-      .join(', ');
-    if (names) {
-      newNews.push({
-        id: `news-r${round}-dm-${Date.now()}`,
+
+  // Giro da rodada: destaca o principal outro jogo da liga nesta rodada
+  const posByClub = new Map(sortedStandings.map((s, idx) => [s.clubId, idx + 1]));
+  const otherRoundGames = nextFixtures.filter(
+    f => f.round === round && f.played && f.homeTeamId !== season.userTeamId && f.awayTeamId !== season.userTeamId
+  );
+  if (otherRoundGames.length > 0) {
+    const scoreGame = (f: Fixture) => {
+      const hg = f.homeGoals ?? 0;
+      const ag = f.awayGoals ?? 0;
+      const hp = posByClub.get(f.homeTeamId) ?? 10;
+      const ap = posByClub.get(f.awayTeamId) ?? 10;
+      const diff = Math.abs(hg - ag);
+      return (diff >= 3 ? 25 : 0) + (hp <= 6 && ap <= 6 ? 20 : 0) + (hg + ag) * 2 + (hp <= 3 || ap <= 3 ? 6 : 0);
+    };
+    const best = otherRoundGames.reduce((top, cur) => (scoreGame(cur) > scoreGame(top) ? cur : top));
+    newNews.push({
+      id: `news-r${round}-spot-${best.homeTeamId}-${best.awayTeamId}`,
+      round,
+      category: 'match',
+      ...buildRoundSpotlightStory({
+        homeName: getTeamById(best.homeTeamId).name,
+        homeId: best.homeTeamId,
+        awayName: getTeamById(best.awayTeamId).name,
+        awayId: best.awayTeamId,
+        homeGoals: best.homeGoals ?? 0,
+        awayGoals: best.awayGoals ?? 0,
+        homePos: posByClub.get(best.homeTeamId) ?? 10,
+        awayPos: posByClub.get(best.awayTeamId) ?? 10,
         round,
-        category: 'injury',
-        title: `Departamento Médico acionado`,
-        body: `${names} sofreu lesão na Rodada ${round} e vai desfalcar a equipe.`,
+        leagueName: safeSeason.leagueName,
+      }),
+    });
+  }
+
+  // Sequência quente (3, 5, 7... vitórias) ou jejum preocupante (3, 5, 7... sem vencer)
+  if (nextRecentForm.length >= 3) {
+    let winStreak = 0;
+    for (let i = nextRecentForm.length - 1; i >= 0 && nextRecentForm[i].result === 'V'; i--) winStreak++;
+    let coldStreak = 0;
+    for (let i = nextRecentForm.length - 1; i >= 0 && nextRecentForm[i].result !== 'V'; i--) coldStreak++;
+    if (winStreak >= 3 && winStreak % 2 === 1) {
+      newNews.push({
+        id: `news-r${round}-hot-${winStreak}`,
+        round,
+        category: 'match',
+        ...buildStreakStory({
+          clubName: getTeamById(season.userTeamId).name,
+          clubId: season.userTeamId,
+          kind: 'hot',
+          count: winStreak,
+          position: currentPos,
+          leagueName: safeSeason.leagueName,
+          round,
+        }),
+      });
+    } else if (coldStreak >= 3 && coldStreak % 2 === 1) {
+      newNews.push({
+        id: `news-r${round}-cold-${coldStreak}`,
+        round,
+        category: 'match',
+        ...buildStreakStory({
+          clubName: getTeamById(season.userTeamId).name,
+          clubId: season.userTeamId,
+          kind: 'cold',
+          count: coldStreak,
+          position: currentPos,
+          leagueName: safeSeason.leagueName,
+          round,
+        }),
       });
     }
   }
+
+  // Corrida pela artilharia a cada 4 rodadas
+  if (round >= 4 && round % 4 === 0) {
+    const leagueIds = new Set(sortedStandings.map(s => s.clubId));
+    const scorers = Object.values(nextPlayerStats)
+      .filter(p => leagueIds.has(p.clubId) && p.goals > 0)
+      .sort((a, b) => b.goals - a.goals || (a.matches ?? 0) - (b.matches ?? 0));
+    const leader = scorers[0];
+    if (leader && leader.goals >= 3) {
+      const second = scorers[1];
+      newNews.push({
+        id: `news-r${round}-scorer-${leader.playerId}`,
+        round,
+        category: 'match',
+        ...buildTopScorerStory({
+          playerName: leader.playerName,
+          clubName: getTeamById(leader.clubId).name,
+          clubId: leader.clubId,
+          goals: leader.goals,
+          matches: leader.matches ?? round,
+          runnerUpName: second?.playerName,
+          runnerUpGoals: second?.goals,
+          leagueName: safeSeason.leagueName,
+          round,
+        }),
+      });
+    }
+  }
+  newNews.push(...availabilityNews(safeSeason,nextInjuries,newInjuredIds,discipline.userSuspendedIds));
   if (logs.length > 0) {
     const topLog = logs[0];
     newNews.push({
       id: `news-r${round}-tr-${Date.now()}`,
       round,
       category: 'training',
-      title: `${topLog.playerName} em destaque nos treinos`,
-      body: `${topLog.detail} (Foco: ${safeSeason.trainingFocus}).`,
+      ...buildTrainingStory(topLog.playerName, topLog.change, topLog.detail, season.userTeamId),
     });
   }
   if (pendingCupStage) {
+    const upcomingCupMatch = getUserCupMatch(safeSeason.cup, season.userTeamId);
+    const cupOppId = upcomingCupMatch
+      ? (upcomingCupMatch.homeTeamId === season.userTeamId ? upcomingCupMatch.awayTeamId : upcomingCupMatch.homeTeamId)
+      : undefined;
     newNews.push({
       id: `news-r${round}-cup-${Date.now()}`,
       round,
       category: 'cup',
-      title: `Semana de Copa do Brasil: ${pendingCupStage}!`,
-      body: `Mata-mata em jogo único no meio de semana (apenas 3 dias de descanso).`,
+      ...buildCupPreviewStory(
+        pendingCupStage,
+        isFirstLeg(pendingCupStage),
+        season.userTeamId,
+        cupOppId,
+        cupOppId ? getTeamById(cupOppId).name : undefined
+      ),
     });
+  }
+
+  // Definições matemáticas na reta final (título antecipado, acesso direto, rebaixamento)
+  const remainingRounds = Math.max(0, 38 - round);
+  if (round >= 28 && remainingRounds > 0 && sortedStandings.length >= 20) {
+    const maxGain = remainingRounds * 3;
+    const leader = sortedStandings[0];
+    const runnerUp = sortedStandings[1];
+    if (leader && runnerUp && leader.points > runnerUp.points + maxGain) {
+      const id = `news-clinch-title-${safeSeason.year}-${leader.clubId}`;
+      if (!safeSeason.newsFeed.some((n) => n.id === id)) {
+        newNews.push({
+          id,
+          round,
+          category: 'match',
+          ...buildClinchStory({
+            kind: 'title',
+            clubName: leader.clubName,
+            clubId: leader.clubId,
+            leagueName: safeSeason.leagueName,
+            round,
+            points: leader.points,
+          }),
+        });
+      }
+    }
+    if (safeSeason.leagueName === 'Série B') {
+      const third = sortedStandings[2];
+      for (const top of sortedStandings.slice(0, 2)) {
+        if (third && top.points > third.points + maxGain) {
+          const id = `news-clinch-promo-${safeSeason.year}-${top.clubId}`;
+          if (!safeSeason.newsFeed.some((n) => n.id === id)) {
+            newNews.push({
+              id,
+              round,
+              category: 'match',
+              ...buildClinchStory({
+                kind: 'promotion',
+                clubName: top.clubName,
+                clubId: top.clubId,
+                leagueName: safeSeason.leagueName,
+                round,
+                points: top.points,
+              }),
+            });
+          }
+        }
+      }
+    } else {
+      const safeClub = sortedStandings[15];
+      for (const bottom of sortedStandings.slice(16, 20)) {
+        if (safeClub && bottom.points + maxGain < safeClub.points) {
+          const id = `news-clinch-releg-${safeSeason.year}-${bottom.clubId}`;
+          if (!safeSeason.newsFeed.some((n) => n.id === id)) {
+            newNews.push({
+              id,
+              round,
+              category: 'match',
+              ...buildClinchStory({
+                kind: 'relegation',
+                clubName: bottom.clubName,
+                clubId: bottom.clubId,
+                leagueName: safeSeason.leagueName,
+                round,
+                points: bottom.points,
+              }),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Clima pré-jogo: clássico ou confronto direto no G4 na próxima rodada
+  if (!isFinished && !pendingCupStage && round < 38) {
+    const nextFix = nextFixtures.find(
+      (f) => f.round === round + 1 && (f.homeTeamId === season.userTeamId || f.awayTeamId === season.userTeamId)
+    );
+    if (nextFix) {
+      const derby = getDerbyName(nextFix.homeTeamId, nextFix.awayTeamId);
+      const hp = posByClub.get(nextFix.homeTeamId) ?? 10;
+      const ap = posByClub.get(nextFix.awayTeamId) ?? 10;
+      const isTopDuel = round >= 6 && hp <= 4 && ap <= 4;
+      if (derby || isTopDuel) {
+        newNews.push({
+          id: `news-r${round + 1}-prev-${nextFix.homeTeamId}-${nextFix.awayTeamId}`,
+          round: round + 1,
+          category: 'match',
+          ...buildDerbyPreviewStory({
+            derbyName: derby,
+            homeName: getTeamById(nextFix.homeTeamId).name,
+            homeId: nextFix.homeTeamId,
+            awayName: getTeamById(nextFix.awayTeamId).name,
+            awayId: nextFix.awayTeamId,
+            homePos: hp,
+            awayPos: ap,
+            round: round + 1,
+            leagueName: safeSeason.leagueName,
+          }),
+        });
+      }
+    }
   }
 
   // 1. Avança relatórios de olheiros individuais
   const nextScoutReports: Record<string, ScoutReport> = {};
-  let completedReportsCount = 0;
+  const completedReports:ScoutReport[] = [];
   for (const [pid, rep] of Object.entries(safeSeason.scoutReports)) {
     if (rep.completed) {
       nextScoutReports[pid] = rep;
@@ -1548,20 +1922,35 @@ export function completeCurrentRound(
       const rem = rep.roundsLeft - 1;
       if (rem <= 0) {
         nextScoutReports[pid] = { ...rep, roundsLeft: 0, completed: true };
-        completedReportsCount += 1;
+        completedReports.push(nextScoutReports[pid]);
       } else {
         nextScoutReports[pid] = { ...rep, roundsLeft: rem };
       }
     }
   }
-  if (completedReportsCount > 0) {
-    newNews.push({
-      id: `news-r${round}-scout-${Date.now()}`,
-      round,
-      category: 'board',
-      title: `${completedReportsCount} relatório(s) de olheiro pronto(s)!`,
-      body: `Confira OVR e faixa de potencial revelados na aba Mercado.`,
-    });
+  if (completedReports.length) {
+    const wanted = new Set(completedReports.map(r=>r.playerId));
+    const players = new Map<string,RosterPlayer>();
+    for (const group of [...Object.values(nextClubRosters),safeSeason.freeAgents]) {
+      for (const p of group) if (wanted.has(p.id)) players.set(p.id,p);
+    }
+    for (const report of completedReports) {
+      const p=players.get(report.playerId);
+      newNews.unshift({
+        id:'report-'+safeSeason.year+'-'+round+'-'+report.playerId,
+        round,category:'scouting',marketTab:'buscar',scoutPlayerId:report.playerId,
+        ...buildScoutReportStory({
+          playerName: p?.name,
+          position: p?.position,
+          age: p?.age,
+          knownOvr: report.knownOvr,
+          estPotMin: report.estPotMin,
+          estPotMax: report.estPotMax,
+          scoutName: report.scoutName,
+          clubId: p?.contract?.clubId,
+        }),
+      });
+    }
   }
 
   // 2. Avança pedidos de busca (ScoutAssignments)
@@ -1605,12 +1994,11 @@ export function completeCurrentRound(
           };
         }
       }
-      newNews.push({
+      newNews.unshift({
         id: `news-r${round}-asg-${asg.id}`,
         round,
-        category: 'board',
-        title: `Olheiro ${resolved.scoutName} entregou relatório`,
-        body: `${resolved.foundPlayers.length} atleta(s) encontrado(s) para o pedido (${resolved.criteria.sector}).`,
+        category: 'scouting',
+        ...buildScoutAssignmentStory(resolved.scoutName, resolved.foundPlayers.length),
       });
     } else {
       nextAssignments.push({ ...asg, roundsLeft: rem });
@@ -1641,49 +2029,100 @@ export function completeCurrentRound(
   }
 
   // 4. Janela de transferências (por DATA real!): propostas da IA + mercado IA x IA
-  const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year);
-  let nextIncomingOffers = [...safeSeason.incomingOffers];
+  const nextDateIso = addDaysIso(getRoundDateIso(round, safeSeason.year), 1);
+  const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year, nextDateIso);
+  const borrowedIds = new Set(safeSeason.activeLoans.map(l => l.playerId));
+  let nextIncomingOffers = safeSeason.incomingOffers.filter(o => !borrowedIds.has(o.playerId));
   let finalRosters = nextClubRosters;
-  let nextTransfers = [...safeSeason.transfers];
+  let nextTransfers = safeSeason.transfers;
+  let aiBudgets = safeSeason.aiBudgets;
 
   if (windowNext.isOpen && !isFinished) {
+    const form = performanceScores(nextPlayerStats);
+    for (const [id, value] of Object.entries(safeSeason.previousForm ?? {})) {
+      form[id] = Math.max(form[id] ?? 0, value * (round < 10 ? 0.9 : 0.4));
+    }
     const newOffer = maybeGenerateIncomingOffer({
+      wageLimits:safeSeason.wages.limits,
+      form,
       round: nextRoundNum,
       userTeamId: season.userTeamId,
-      userRoster: nextRoster,
+      userRoster: nextRoster.filter(p => !borrowedIds.has(p.id)),
       transferListedIds: safeSeason.transferListedIds,
-      allTeams: SERIE_A_TEAMS,
+      loanListedIds: safeSeason.loanListedIds,
+      allTeams: CLUBS,
       existingOffers: nextIncomingOffers,
+      clubRosters: finalRosters,
+      budgets: aiBudgets,
     });
     if (newOffer) {
       nextIncomingOffers = [newOffer, ...nextIncomingOffers];
-      newNews.push({
+      newNews.unshift({
+        offerId:newOffer.id,
         id: `news-r${round}-offer-${newOffer.id}`,
         round,
-        category: 'board',
-        title: `Proposta recebida por ${newOffer.playerName}!`,
-        body: `${newOffer.fromClubName} ofereceu R$ ${newOffer.amount.toFixed(1).replace('.', ',')}M. Responda na aba Mercado.`,
+        category: 'market',
+        ...buildIncomingOfferStory({
+          fromClubName: newOffer.fromClubName,
+          fromClubId: newOffer.fromClubId,
+          userTeamId: season.userTeamId,
+          playerName: newOffer.playerName,
+          position: newOffer.playerPos,
+          ovr: newOffer.playerOvr,
+          amount: newOffer.amount,
+          installments: newOffer.installments,
+          isLoan: newOffer.isLoan,
+          round,
+        }),
       });
     }
 
     const aiMarket = simulateAiToAiTransfers({
+      date: nextDateIso, wageLimits: safeSeason.wages.limits,
+      form, history: safeSeason.transfers, previousSeller: safeSeason.previousSeller,
+      pendingOffers: nextIncomingOffers,
+      budgets: aiBudgets,
       round: nextRoundNum,
       userTeamId: season.userTeamId,
       clubRosters: finalRosters,
-      allTeams: SERIE_A_TEAMS,
+      allTeams: CLUBS,
     });
+    aiBudgets = aiMarket.budgets;
     finalRosters = aiMarket.nextRosters;
     if (aiMarket.newTransfers.length > 0) {
-      nextTransfers = [...aiMarket.newTransfers, ...nextTransfers].slice(0, 60);
+      nextTransfers = [...aiMarket.newTransfers, ...nextTransfers];
+      const topDeals = [...aiMarket.newTransfers]
+        .filter(t => t.buyerId && t.sellerId)
+        .sort((a, b) => b.fee - a.fee)
+        .slice(0, 2);
+      for (const deal of topDeals) {
+        const movedPlayer = finalRosters[deal.buyerId!]?.find(p => p.id === deal.playerId);
+        newNews.push({
+          id:'news-'+deal.id,round,category:'market',marketTab:'historico',
+          ...buildTransferStory({
+            kind: 'ai_transfer',
+            playerName: deal.playerName,
+            position: deal.position,
+            age: movedPlayer?.age,
+            ovr: deal.ovr,
+            buyerName: getTeamById(deal.buyerId!).name,
+            buyerId: deal.buyerId,
+            sellerName: getTeamById(deal.sellerId!).name,
+            sellerId: deal.sellerId,
+            fee: deal.fee,
+            round,
+          }),
+        });
+      }
     }
   } else if (!windowNext.isOpen) {
     // Janela fechou: limpa ofertas pendentes antigas
     nextIncomingOffers = [];
   }
 
-  const nextNewsFeed = [...newNews, ...safeSeason.newsFeed].slice(0, 30);
-  const completedDateIso = getRoundDateIso(round, safeSeason.year);
-  const nextDateIso = addDaysIso(completedDateIso, 1);
+  const winNotice = windowTransitionNews(safeSeason.currentDateIso, nextDateIso, round, safeSeason.newsFeed);
+  if (winNotice) newNews.push(winNotice);
+  const nextNewsFeed = [...newNews.map(n=>({...n,date:n.date ?? nextDateIso})), ...safeSeason.newsFeed].slice(0, 30);
   const upcomingMatchIso = pendingCupStage
     ? getCupStageDateIso(pendingCupStage, safeSeason.year)
     : isFinished
@@ -1693,30 +2132,29 @@ export function completeCurrentRound(
     ? Math.max(0, diffDaysIso(nextDateIso, upcomingMatchIso))
     : 0;
 
-  return {
+  const completed: SeasonState = applyBirthdays({
     ...safeSeason,
+    otherFixtures, otherStandings,
     currentRound: nextRoundNum,
     currentDateIso: nextDateIso,
     isFinished,
     fixtures: nextFixtures,
     standings: sortedStandings,
     playerStats: nextPlayerStats,
-    cupPlayerStats: nextCupStats,
     userRecentForm: nextRecentForm,
-    userYellowCards: nextYellows,
-    userSuspendedIds: Array.from(nextSuspended),
+    ...discipline,
     userInjuries: nextInjuries,
     boardConfidence: nextConfidence,
-    teamMorale: nextMorale,
-    lastRoundResults: roundResults,
+    ...moraleAfterMatches(safeSeason, roundResults),
+    lastRoundResults: nextFixtures.filter(f => f.round === round),
     budget:
       Math.round(
         (safeSeason.budget + endSeasonPrize + installmentBudgetDelta) * 10
       ) / 10,
     clubRosters: finalRosters,
+    aiBudgets,
     transfers: nextTransfers,
     trainingLogs: nextTrainingLogs,
-    cup: nextCup,
     pendingCupStage,
     playerCondition: nextCondition,
     nextRestDays: computedRestDays,
@@ -1725,7 +2163,8 @@ export function completeCurrentRound(
     scoutAssignments: nextAssignments.slice(0, 12),
     incomingOffers: nextIncomingOffers,
     installments: nextInstallments,
-  };
+  }, safeSeason.currentDateIso, nextDateIso);
+  return settleContracts(isFinished ? schedulePlayoffs(completed) : completed);
 }
 
 /**
@@ -1737,7 +2176,8 @@ export function completePendingCupMatch(
   userMatchState: MatchState,
   finalStamina?: Record<string, number>,
   newInjuredIds?: string[],
-  penalties?: { home: number; away: number }
+  penalties?: { home: number; away: number },
+  matchRatings: MatchRating[] = []
 ): { nextSeason: SeasonState; userPrize: number; summary?: string } {
   const safe = ensureSeasonExtras(season);
   const {
@@ -1748,14 +2188,16 @@ export function completePendingCupMatch(
     aiFinalStamina,
   } = playCupStage(
     safe.cup,
-    SERIE_A_TEAMS,
+    CLUBS,
     safe.userTeamId,
     userMatchState,
     penalties,
     safe.clubRosters,
-    safe.playerCondition
+    safe.playerCondition,
+    safe.aiMorale
   );
 
+  const cupMatch = getUserCupMatch(safe.cup, safe.userTeamId);
   const nextCupStats: Record<string, PlayerSeasonStat> = {};
   for (const [k, v] of Object.entries(safe.cupPlayerStats)) {
     nextCupStats[k] = { ...v };
@@ -1765,43 +2207,42 @@ export function completePendingCupMatch(
       nextCupStats,
       pm.matchState,
       pm.homeTeam,
-      pm.awayTeam,
-      safe.clubRosters
+      pm.awayTeam
     );
   }
 
+  addRatings(nextCupStats, matchRatings);
   const combinedStamina: Record<string, number> = {
     ...aiFinalStamina,
     ...(finalStamina ?? {}),
   };
-  const nextCondition = applyPostMatchRecoveryAllClubs(
-    safe.clubRosters,
-    safe.playerCondition,
-    combinedStamina,
-    3,
-    safe.userTeamId,
-    safe.trainingIntensity
-  );
+  const nextCondition = recoverOvernight(safe, combinedStamina);
   const nextInjuries = updateMedicalDept(safe.userInjuries, newInjuredIds);
 
+  const firstLeg = isFirstLeg(safe.cup.stage);
   const advanced = userPrize > 0;
   const nextConfidence = Math.max(
     10,
-    Math.min(100, safe.boardConfidence + (advanced ? 7 : -6))
-  );
-  const nextMorale = Math.max(
-    15,
-    Math.min(100, safe.teamMorale + (advanced ? 8 : -7))
+    Math.min(100, safe.boardConfidence + (firstLeg ? 0 : advanced ? 7 : -6))
   );
 
+  const discipline = cupMatch && disciplineAfterMatch(safe,userMatchState,cupMatch.homeTeamId);
+  const cupOppId = cupMatch
+    ? (cupMatch.homeTeamId === safe.userTeamId ? cupMatch.awayTeamId : cupMatch.homeTeamId)
+    : undefined;
   const cupNews: NewsItem = {
     id: `news-cup-${safe.pendingCupStage}-${Date.now()}`,
     round: safe.currentRound,
-    category: 'cup',
-    title: advanced
-      ? `Classificado na Copa do Brasil (${safe.pendingCupStage})!`
-      : `Eliminado na Copa do Brasil (${safe.pendingCupStage})`,
-    body: userMatchSummary || 'Confronto encerrado na Copa do Brasil.',
+    category: 'cup',date:safe.currentDateIso,
+    ...buildCupResultStory({
+      stage: safe.pendingCupStage ?? safe.cup.stage,
+      firstLeg,
+      advanced,
+      summary: userMatchSummary || 'Confronto encerrado na Copa do Brasil.',
+      prize: userPrize,
+      userTeamId: safe.userTeamId,
+      opponentId: cupOppId,
+    }),
   };
 
   const playedCupDateIso = safe.pendingCupStage
@@ -1816,8 +2257,9 @@ export function completePendingCupMatch(
     : 0;
 
   return {
-    nextSeason: {
+    nextSeason: settleContracts(applyBirthdays({
       ...safe,
+      ...discipline,
       currentDateIso: nextDateIso,
       cup: nextCup,
       cupPlayerStats: nextCupStats,
@@ -1826,10 +2268,10 @@ export function completePendingCupMatch(
       playerCondition: nextCondition,
       userInjuries: nextInjuries,
       boardConfidence: nextConfidence,
-      teamMorale: nextMorale,
+      ...moraleAfterMatches(safe, nextCup.matches.filter(m => m.stage === safe.cup.stage && m.played)),
       nextRestDays: computedRestDays,
-      newsFeed: [cupNews, ...safe.newsFeed].slice(0, 30),
-    },
+      newsFeed: [cupNews, ...availabilityNews(safe,nextInjuries,newInjuredIds,discipline?.userSuspendedIds), ...safe.newsFeed].slice(0, 30),
+    }, safe.currentDateIso, nextDateIso)),
     userPrize,
     summary: userMatchSummary,
   };
@@ -1856,7 +2298,7 @@ export function simulateSingleNextMatch(
   season: SeasonState,
   userLineup?: TeamLineupConfig
 ): { nextSeason: SeasonState; match: SingleSimMatchSummary } | null {
-  const cur = ensureSeasonExtras(season);
+  const cur = prepareMatchDay(ensureSeasonExtras(season));
   if (cur.isFinished && !cur.pendingCupStage) return null;
 
   const userTeam = getTeamById(cur.userTeamId);
@@ -1872,12 +2314,8 @@ export function simulateSingleNextMatch(
     const oppTeam = getTeamById(
       isHome ? cupMatch.awayTeamId : cupMatch.homeTeamId
     );
-    const userInput = createMatchTeamInput(userTeam, userLineup);
-    const oppInput = createDynamicClubInput(
-      oppTeam,
-      cur.clubRosters,
-      cur.playerCondition
-    );
+    const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup));
+    const oppInput = createDynamicClubInput(oppTeam, cur);
     const world = createSim2DWorld(
       isHome ? userInput : oppInput,
       isHome ? oppInput : userInput,
@@ -1893,7 +2331,11 @@ export function simulateSingleNextMatch(
       cur,
       world.state,
       finalStamina,
-      injuredIds
+      injuredIds,
+      undefined,
+      computeMatchRatings(world).ratings
+        .filter(r => r.side === userSide)
+        .map(r => ({ playerId: r.playerId, playerName: r.name, rating: r.rating }))
     );
     const playedCup = res.nextSeason.cup.matches.find(
       (m) => m.id === cupMatch.id
@@ -1902,14 +2344,7 @@ export function simulateSingleNextMatch(
     const ag = world.state.score.away;
     const myG = isHome ? hg : ag;
     const opG = isHome ? ag : hg;
-    const userResult: 'V' | 'E' | 'D' =
-      playedCup?.winnerId === cur.userTeamId
-        ? 'V'
-        : myG === opG
-        ? 'D'
-        : myG > opG
-        ? 'V'
-        : 'D';
+    const userResult = myG > opG ? 'V' : myG < opG ? 'D' : 'E';
 
     return {
       nextSeason: res.nextSeason,
@@ -1935,12 +2370,8 @@ export function simulateSingleNextMatch(
   const isHome = curFix.homeTeamId === cur.userTeamId;
   const userSide = isHome ? 'home' : 'away';
   const oppTeam = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
-  const userInput = createMatchTeamInput(userTeam, userLineup);
-  const oppInput = createDynamicClubInput(
-    oppTeam,
-    cur.clubRosters,
-    cur.playerCondition
-  );
+  const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup));
+  const oppInput = createDynamicClubInput(oppTeam, cur);
 
   const world = createSim2DWorld(
     isHome ? userInput : oppInput,
@@ -1981,7 +2412,7 @@ export function simulateSingleNextMatch(
     match: {
       id: `sim-r${rNum}-${Date.now()}`,
       competition: 'Brasileirão',
-      label: `Rodada ${rNum}`,
+      label: roundName(rNum),
       homeTeamId: curFix.homeTeamId,
       awayTeamId: curFix.awayTeamId,
       homeGoals: hg,
@@ -2018,33 +2449,15 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
     };
   }
 
-  const nextDateIso = addDaysIso(safe.currentDateIso, 1);
+  const rested = restDay(safe);
+  const nextDateIso = rested.currentDateIso;
   const dayNotes: string[] = [];
 
-  // 1. Recuperação física diária em todos os clubes
-  const dailyBaseRec =
-    safe.trainingIntensity === 'Leve'
-      ? 6
-      : safe.trainingIntensity === 'Intenso'
-      ? 3
-      : 4.5;
-  const nextCondition: Record<string, number> = { ...safe.playerCondition };
-  for (const [clubId, roster] of Object.entries(safe.clubRosters)) {
-    const rec = clubId === safe.userTeamId ? dailyBaseRec : 4.5;
-    for (const p of roster) {
-      const cur = nextCondition[p.id] ?? 100;
-      if (cur < 100) {
-        const ageMod = p.age >= 33 ? -1 : p.age <= 22 ? 1 : 0;
-        nextCondition[p.id] = Math.min(100, Math.round(cur + Math.max(1, rec + ageMod)));
-      }
-    }
-  }
-
   // 2. Micro-sessão diária de treino (chance proporcional a ~1/8 da semana para dar vida ao avanço diário)
-  const userRoster = safe.clubRosters[safe.userTeamId] ?? [];
-  const nextClubRosters = { ...safe.clubRosters };
+  const userRoster = rested.clubRosters[safe.userTeamId] ?? [];
+  let nextClubRosters = rested.clubRosters;
   let nextTrainingLogs = safe.trainingLogs;
-  let nextNewsFeed = safe.newsFeed;
+  let nextNewsFeed = rested.newsFeed;
   const ctLevel = safe.clubFacilities[safe.userTeamId]?.trainingCenter ?? 5;
 
   if (Math.random() < 0.16 && userRoster.length > 0) {
@@ -2063,7 +2476,7 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
         const match = trainRes.nextRoster.find((x) => x.id === p.id);
         return match ?? p;
       });
-      nextClubRosters[safe.userTeamId] = updatedRoster;
+      nextClubRosters = { ...rested.clubRosters, [safe.userTeamId]: updatedRoster };
       nextTrainingLogs = [
         { ...firstLog, id: `tr-day-${nextDateIso}-${firstLog.playerName}` },
         ...safe.trainingLogs,
@@ -2073,13 +2486,18 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
         {
           id: `news-day-tr-${nextDateIso}-${firstLog.playerName}`,
           round: safe.currentRound,
-          category: 'training' as const,
-          title: `Destaque no treino (${formatDateIsoShort(nextDateIso)})`,
-          body: `${firstLog.playerName} (${firstLog.change}) — ${firstLog.detail}.`,
+          category: 'training' as const, date:nextDateIso,
+          ...buildTrainingStory(firstLog.playerName, firstLog.change, firstLog.detail, safe.userTeamId),
         },
-        ...safe.newsFeed,
+        ...rested.newsFeed,
       ].slice(0, 30);
     }
+  }
+
+  const winNotice = windowTransitionNews(safe.currentDateIso, nextDateIso, safe.currentRound, nextNewsFeed);
+  if (winNotice) {
+    nextNewsFeed = [winNotice, ...nextNewsFeed].slice(0, 30);
+    dayNotes.push(winNotice.title);
   }
 
   const daysLeft = nextMatchIso
@@ -2088,9 +2506,10 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
   const reachedMatchDay = Boolean(nextMatchIso && nextDateIso >= nextMatchIso);
 
   const nextSeason: SeasonState = {
-    ...safe,
-    currentDateIso: nextDateIso,
-    playerCondition: nextCondition,
+    ...rested,
+    incomingOffers: rested.incomingOffers.length &&
+      !getTransferWindowStatus(rested.currentRound, rested.year, nextDateIso).isOpen
+      ? [] : rested.incomingOffers,
     clubRosters: nextClubRosters,
     trainingLogs: nextTrainingLogs,
     newsFeed: nextNewsFeed,
@@ -2211,7 +2630,7 @@ export function simulateUntilTarget(
   let cur = ensureSeasonExtras(season);
   let simulatedCount = 0;
   const summaryLines: string[] = [];
-  const MAX_STEPS = 45;
+  const MAX_STEPS = 55;
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
     if (cur.isFinished && !cur.pendingCupStage) break;
@@ -2233,88 +2652,14 @@ export function simulateUntilTarget(
       break;
     }
 
-    const userTeam = getTeamById(cur.userTeamId);
-    const userRoster = cur.clubRosters[cur.userTeamId] ?? [];
-
-    if (cur.pendingCupStage) {
-      const stage = cur.pendingCupStage;
-      const cupMatch = getUserCupMatch(cur.cup, cur.userTeamId);
-      if (!cupMatch) {
-        cur = { ...cur, pendingCupStage: null };
-        continue;
-      }
-      const isHome = cupMatch.homeTeamId === cur.userTeamId;
-      const oppTeam = getTeamById(
-        isHome ? cupMatch.awayTeamId : cupMatch.homeTeamId
-      );
-      const userInput = createMatchTeamInput(userTeam, userLineup);
-      const oppInput = createMatchTeamInput(oppTeam);
-      const simState = simulateFullMatch(
-        isHome ? userInput : oppInput,
-        isHome ? oppInput : userInput
-      );
-
-      // Estamina aproximada dos titulares após simulação rápida
-      const finalStamina: Record<string, number> = {};
-      for (const p of userInput.starters) {
-        const prev = cur.playerCondition[p.id] ?? 100;
-        finalStamina[p.id] = Math.max(
-          35,
-          Math.round(prev - (p.isGoalkeeper ? 8 : 26 + Math.random() * 14))
-        );
-      }
-      const injuredIds: string[] = [];
-      if (Math.random() < 0.14 && userInput.starters.length > 0) {
-        const outfield = userInput.starters.filter((p) => !p.isGoalkeeper);
-        const unlucky = outfield[Math.floor(Math.random() * outfield.length)];
-        if (unlucky) injuredIds.push(unlucky.id);
-      }
-
-      const res = completePendingCupMatch(
-        cur,
-        simState,
-        finalStamina,
-        injuredIds
-      );
-      cur = res.nextSeason;
-      simulatedCount += 1;
-      summaryLines.push(`Copa (${stage}): ${res.summary || `${simState.score.home}×${simState.score.away}`}`);
-      continue;
-    }
-
-    // Simula rodada atual do Brasileirão
-    const curFix = getCurrentUserFixture(cur);
-    if (!curFix) break;
-    const isHome = curFix.homeTeamId === cur.userTeamId;
-    const oppTeam = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
-    const userInput = createMatchTeamInput(userTeam, userLineup);
-    const oppInput = createDynamicClubInput(
-      oppTeam,
-      cur.clubRosters,
-      cur.playerCondition
-    );
-    const simState = simulateFullMatch(userInput, oppInput);
-
-    const finalStamina: Record<string, number> = {};
-    for (const p of userInput.starters) {
-      const prev = cur.playerCondition[p.id] ?? 100;
-      finalStamina[p.id] = Math.max(
-        35,
-        Math.round(prev - (p.isGoalkeeper ? 8 : 24 + Math.random() * 15))
-      );
-    }
-    const injuredIds: string[] = [];
-    if (Math.random() < 0.12 && userRoster.length > 0) {
-      const outfield = userInput.starters.filter((p) => !p.isGoalkeeper);
-      const unlucky = outfield[Math.floor(Math.random() * outfield.length)];
-      if (unlucky) injuredIds.push(unlucky.id);
-    }
-
-    const rNum = cur.currentRound;
-    cur = completeCurrentRound(cur, simState, finalStamina, injuredIds);
+    const result = simulateSingleNextMatch(cur, userLineup);
+    if (!result) break;
+    cur = result.nextSeason;
     simulatedCount += 1;
+    const m = result.match;
     summaryLines.push(
-      `R${rNum}: ${userTeam.shortName} ${simState.score.home}×${simState.score.away} ${oppTeam.shortName}`
+      m.label + ': ' + getTeamById(m.homeTeamId).shortName + ' ' +
+      m.homeGoals + '×' + m.awayGoals + ' ' + getTeamById(m.awayTeamId).shortName
     );
   }
 
@@ -2329,6 +2674,7 @@ export function getTopScorers(
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
   return Object.values(source)
+    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
     .filter((p) => p.goals > 0)
     .sort((a, b) => b.goals - a.goals || b.assists - a.assists)
     .slice(0, limit);
@@ -2342,6 +2688,7 @@ export function getTopAssists(
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
   return Object.values(source)
+    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
     .filter((p) => p.assists > 0)
     .sort((a, b) => b.assists - a.assists || b.goals - a.goals)
     .slice(0, limit);
@@ -2355,6 +2702,7 @@ export function getTopCleanSheets(
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
   return Object.values(source)
+    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
     .filter((p) => (p.cleanSheets ?? 0) > 0)
     .sort((a, b) => (b.cleanSheets ?? 0) - (a.cleanSheets ?? 0))
     .slice(0, limit);
@@ -2368,6 +2716,7 @@ export function getMostCarded(
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
   return Object.values(source)
+    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
     .filter((p) => (p.yellowCards ?? 0) + (p.redCards ?? 0) > 0)
     .sort(
       (a, b) =>
@@ -2381,13 +2730,13 @@ export function getMostCarded(
 /**
  * Inicia a próxima temporada preservando os elencos, caixa, histórico e aplicando:
  * - Envelhecimento (+1 ano para todos os jogadores dos 20 clubes)
- * - Potencial dinâmico anual (sobe para quem jogou bem/fez G/A, cai se encostado)
+ * - Potencial fixo desde a geração do atleta
  * - Aposentadoria de veteranos (37+)
  * - Nova fornada da Categoria de Base (Sub-20)
  * - Registro na Sala de Troféus / Histórico da Carreira
  */
 export function startNextSeason(prevSeason: SeasonState): SeasonState {
-  const safe = ensureSeasonExtras(prevSeason);
+  const safe = settleContracts(ensureSeasonExtras(prevSeason),(prevSeason.year+1)+'-01-01');
   const nextYear = safe.year + 1;
   const userId = safe.userTeamId;
 
@@ -2399,58 +2748,114 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   const wonCup = safe.cup.championId === userId;
 
   const trophies: string[] = [];
-  if (wonLeague) trophies.push(`Brasileirão ${safe.year}`);
+  if (wonLeague) trophies.push(`Brasileirão ${safe.leagueName} ${safe.year}`);
   if (wonCup) trophies.push(`Copa do Brasil ${safe.year}`);
 
-  const cupCampaign = wonCup
+  const elimination = safe.cup.matches.find(m =>
+    m.played && m.winnerId && m.winnerId !== userId &&
+    (m.homeTeamId === userId || m.awayTeamId === userId)
+  );
+  const cupCampaign = !safe.cup.matches.some(m => [m.homeTeamId,m.awayTeamId].includes(userId)) ? 'Não participou' : wonCup
     ? 'Campeão'
+    : elimination
+    ? 'Eliminado (' + elimination.stage + ')'
     : safe.cup.userEliminated
-    ? `Eliminado (${safe.cup.stage})`
+    ? 'Eliminado'
     : safe.cup.stage;
 
   const clubTop = Object.values(safe.playerStats)
     .filter((s) => s.clubId === userId && s.goals > 0)
     .sort((a, b) => b.goals - a.goals)[0];
+  const leagueScorer = getTopScorers(safe, 1, 'league')[0];
+  const leagueAssister = getTopAssists(safe, 1, 'league')[0];
 
   const historyEntry: SeasonHistoryEntry = {
+    payrollPaid:safe.wages.paid[userId],
     year: safe.year,
+    leagueName: safe.leagueName,
+    movement: movementLabel(safe),
     leaguePos: finalPos,
     leaguePoints: userStanding?.points ?? 0,
     leagueChampion: leagueChamp,
+    leagueChampionId: safe.standings[0]?.clubId,
+    otherLeagueName: safe.leagueName === 'Série A' ? 'Série B' : 'Série A',
+    otherLeagueChampion: safe.otherStandings[0]?.clubName,
+    otherLeagueChampionId: safe.otherStandings[0]?.clubId,
     cupCampaign,
+    cupChampion: safe.cup.championId ? getTeamById(safe.cup.championId).name : undefined,
+    cupChampionId: safe.cup.championId,
     trophies,
     clubTopScorer: clubTop
       ? `${clubTop.playerName} (${clubTop.goals}G)`
       : undefined,
+    leagueTopScorer: leagueScorer
+      ? `${leagueScorer.playerName} (${leagueScorer.goals}G)`
+      : undefined,
+    leagueTopAssister: leagueAssister
+      ? `${leagueAssister.playerName} (${leagueAssister.assists}A)`
+      : undefined,
+    objectiveMet: finalPos <= safe.seasonObjective.targetMaxPos,
   };
 
   const nextRosters: Record<string, RosterPlayer[]> = {};
   const retiredUserNames: string[] = [];
+  const promotedUserNames: string[] = [];
 
-  for (const [clubId, players] of Object.entries(safe.clubRosters)) {
+  // Parte do saldo positivo de transferências financia uma melhoria por ano, sem gastar o caixa duas vezes.
+  const facilities = { ...safe.clubFacilities };
+  const unspent = { ...safe.aiBudgets };
+  const revenue: Record<string, number> = {};
+  for (const tr of safe.transfers) {
+    if (tr.sellerId && tr.sellerId !== userId) {
+      revenue[tr.sellerId] = (revenue[tr.sellerId] ?? 0) + tr.fee;
+    }
+    if (tr.buyerId && tr.buyerId !== userId) {
+      revenue[tr.buyerId] = (revenue[tr.buyerId] ?? 0) - tr.fee;
+    }
+  }
+  for (const [club, income] of Object.entries(revenue)) {
+    const site = facilities[club];
+    if (!site) continue;
+    const kind = site.youthAcademy <= site.trainingCenter ? 'youthAcademy' : 'trainingCenter';
+    const level = site[kind];
+    const cost = FACILITY_UPGRADE_COSTS[level];
+    // Em níveis altos, preservar mais receita para manter a estrutura já construída.
+    const investmentShare = level <= 3 ? 0.25 : level === 4 ? 0.16 : 0.1;
+    if (level >= 7 || !cost || income * investmentShare < cost || unspent[club] < cost) continue;
+    unspent[club] -= cost;
+    facilities[club] = { ...site, [kind]: level + 1 };
+  }
+
+  const ownedRosters = { ...safe.clubRosters };
+  // Devolve jogadores emprestados (que não tiveram a opção de compra exercida) ao clube de origem
+  for (const loan of safe.activeLoans) {
+    const curList = ownedRosters[loan.toClubId] ?? [];
+    const borrowed = curList.find((p) => p.id === loan.playerId);
+    if (borrowed) {
+      ownedRosters[loan.toClubId] = curList.filter((p) => p.id !== loan.playerId);
+      const originList = ownedRosters[loan.fromClubId] ?? [];
+      if (!originList.some((p) => p.id === borrowed.id)) {
+        ownedRosters[loan.fromClubId] = [...originList, borrowed].sort(
+          (a, b) => b.ovr - a.ovr
+        );
+      }
+    }
+  }
+
+  const nextStartIso = addDaysIso(getRoundDateIso(1, nextYear), -4);
+  for (const [clubId, players] of Object.entries(ownedRosters)) {
     const aged: RosterPlayer[] = [];
     for (const p of players) {
-      const nextAge = p.age + 1;
+      // Envelhece conforme a data real de nascimento; fallback +1 apenas para saves sem birthDate.
+      const birthdayDelta = p.birthDate
+        ? birthdaysBetween(p.birthDate, safe.currentDateIso, nextStartIso)
+        : 1;
+      const nextAge = p.age + birthdayDelta;
       const retireProb =
         nextAge >= 40 ? 0.8 : nextAge >= 38 ? 0.45 : nextAge >= 37 ? 0.2 : 0;
-      const canRetire = aged.length + (players.length - aged.length) > 18;
-      if (retireProb > 0 && canRetire && Math.random() < retireProb) {
+      if (retireProb > 0 && Math.random() < retireProb) {
         if (clubId === userId) retiredUserNames.push(`${p.name} (${p.age}a)`);
         continue;
-      }
-
-      const st = safe.playerStats[p.id];
-      const ga = (st?.goals ?? 0) + (st?.assists ?? 0);
-      const cs = st?.cleanSheets ?? 0;
-      const matches = st?.matches ?? 0;
-      let nextPot = p.potential ?? computeInitialPotential(p);
-
-      // Potencial dinâmico anual APENAS para jogadores do seu clube!
-      // Atletas de outros clubes mantêm seu potencial inicial fixo até chegarem ao seu time.
-      if (clubId === userId && nextAge <= 25) {
-        if (ga >= 10 || cs >= 10) nextPot = Math.min(97, nextPot + 2);
-        else if (ga >= 5 || matches >= 15) nextPot = Math.min(97, nextPot + 1);
-        else if (matches <= 2 && nextAge >= 21) nextPot = Math.max(p.ovr, nextPot - 1);
       }
 
       // Declínio físico leve para veteranos >= 34
@@ -2468,17 +2873,24 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
         ...p,
         age: nextAge,
         ovr: nextOvr,
-        potential: Math.max(nextOvr, nextPot),
+        potential: p.potential ?? computeInitialPotential(p),
         stats: nextStats,
         ovrDelta: 0,
       });
     }
+    const promoted = academyReplacements(clubId, nextYear, aged,
+      facilities[clubId]?.youthAcademy ?? 2, clubId === userId);
+    if (clubId === userId) promotedUserNames.push(...promoted.map(p => p.name + ' (' + p.position + ')'));
+    aged.push(...promoted);
     nextRosters[clubId] = aged.sort((a, b) => b.ovr - a.ovr);
   }
 
-  const freshBase = createSeason(userId, nextYear);
+  const first = nextTopFlight(safe);
+  const lower = safe.leagueName === 'Série B' ? safe.standings : safe.otherStandings;
+  const remaining = lower.map(r => r.clubId).filter(id => !first.includes(id));
+  const freshBase = createSeason(userId, nextYear, first, remaining);
   const userRoster = nextRosters[userId] ?? freshBase.clubRosters[userId] ?? [];
-  const nextObjective = computeSeasonObjective(userRoster);
+  const nextObjective = objectiveFor(userRoster, freshBase.leagueName);
   const userAcademyLvl = safe.clubFacilities[userId]?.youthAcademy ?? 2;
   const nextYouth = generateYouthProspects(userId, nextYear, 4, userAcademyLvl);
 
@@ -2487,59 +2899,139 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
       id: `news-newseason-${nextYear}`,
       round: 1,
       category: 'board',
-      title: `Temporada ${nextYear} iniciada!`,
-      body: `Nova meta da diretoria: ${nextObjective.label}. 4 novos jovens subiram para a base Sub-20.`,
+      ...buildBoardStory({
+        kind: 'new_season',
+        year: nextYear,
+        clubName: getTeamById(userId).name,
+        clubId: userId,
+        leagueName: freshBase.leagueName,
+        objective: nextObjective.label,
+      }),
     },
   ];
+  if (promotedUserNames.length) {
+    news.push({
+      id: 'news-depth-' + nextYear, round: 1, category: 'board',
+      ...buildBoardStory({
+        kind: 'youth_depth',
+        names: promotedUserNames,
+        clubId: userId,
+      }),
+    });
+  }
   if (retiredUserNames.length > 0) {
     news.push({
       id: `news-retire-${nextYear}`,
       round: 1,
       category: 'board',
-      title: `Aposentadoria no elenco`,
-      body: `Penduraram as chuteiras ao fim de ${safe.year}: ${retiredUserNames.join(', ')}.`,
+      ...buildBoardStory({
+        kind: 'retirement',
+        year: safe.year,
+        names: retiredUserNames,
+        clubId: userId,
+      }),
     });
-  }
-
-  // Devolve jogadores emprestados (que não tiveram a opção de compra exercida) ao clube de origem
-  for (const loan of safe.activeLoans) {
-    const curList = nextRosters[loan.toClubId] ?? [];
-    const borrowed = curList.find((p) => p.id === loan.playerId);
-    if (borrowed) {
-      nextRosters[loan.toClubId] = curList.filter((p) => p.id !== loan.playerId);
-      const originList = nextRosters[loan.fromClubId] ?? [];
-      if (!originList.some((p) => p.id === borrowed.id)) {
-        nextRosters[loan.fromClubId] = [...originList, borrowed].sort(
-          (a, b) => b.ovr - a.ovr
-        );
-      }
-    }
   }
 
   return {
     ...freshBase,
     budget: safe.budget,
-    clubRosters: nextRosters,
+    ...setupContracts(nextRosters,freshBase.currentDateIso,false,safe.wages),
+    aiBudgets: annualBudgets(nextRosters, unspent),
+    previousForm: performanceScores(safe.playerStats),
+    previousSeller: Object.fromEntries(safe.transfers.flatMap(tr =>
+      tr.playerId && tr.sellerId ? [[tr.playerId, tr.sellerId]] : []
+    )),
     seasonObjective: nextObjective,
     boardConfidence: 72,
     teamMorale: 72,
+    aiMorale: initialAiMorale(userId, 72),
     trainingFocus: safe.trainingFocus,
     trainingIntensity: safe.trainingIntensity,
     youthAcademy: nextYouth,
-    clubFacilities: safe.clubFacilities,
+    clubFacilities: facilities,
     careerHistory: [historyEntry, ...safe.careerHistory],
-    freeAgents: generateFreeAgents(nextYear, 14),
+    freeAgents: [...safe.freeAgents.filter(p=>!p.id.startsWith('free-') && p.age<38)
+      .map(p=>({...p,age:p.age+1})), ...generateFreeAgents(nextYear, 14)],
     hiredScouts: safe.hiredScouts,
     availableScouts: safe.availableScouts,
     scoutReports: safe.scoutReports,
     scoutAssignments: [],
     incomingOffers: [],
     transferListedIds: [],
+    loanListedIds: [],
     activeLoans: [],
     installments: safe.installments.map((inst) => ({
       ...inst,
       nextDueRound: Math.max(2, inst.nextDueRound - 38),
     })),
-    newsFeed: [...news, ...safe.newsFeed].slice(0, 30),
+    newsFeed: [...news.map(n=>({...n,date:freshBase.currentDateIso})), ...safe.newsFeed].slice(0, 30),
   };
+}
+
+export function movementLabel(s: SeasonState) {
+  if (!s.isFinished) return '';
+  const next = nextTopFlight(s).includes(s.userTeamId) ? 'Série A' : 'Série B';
+  if (s.leagueName === next) return 'Permanece na ' + next;
+  return next === 'Série A' ? 'Acesso à Série A' : 'Rebaixado à Série B';
+}
+
+function finishPlayoffLeg(s: SeasonState, user: MatchState, stamina = {}, injuries: string[] = [], ratings: MatchRating[] = []) {
+  const fixtures = s.fixtures.map(f => ({...f}));
+  const legs = fixtures.filter(f => f.round === s.currentRound);
+  const stats = Object.fromEntries(Object.entries(s.playerStats).map(([id,p]) => [id,{...p}]));
+  const played = { ...stamina } as Record<string,number>;
+  for (const f of legs) {
+    const home = getTeamById(f.homeTeamId), away = getTeamById(f.awayTeamId);
+    const mine = [home.id,away.id].includes(s.userTeamId);
+    const state = mine ? user : simulateFullMatch(createDynamicClubInput(home,s), createDynamicClubInput(away,s));
+    Object.assign(f, {played:true, homeGoals:state.score.home, awayGoals:state.score.away});
+    accumulateEventsStats(stats,state,home,away);
+    if (!mine) for (const p of [...state.participants?.home ?? [], ...state.participants?.away ?? []]) {
+      played[p.id] = Math.max(35,(s.playerCondition[p.id] ?? 100) - (p.isGoalkeeper ? 8 : 32));
+    }
+  }
+  addRatings(stats,ratings);
+  const done = s.currentRound === 40;
+  const nextPlayoffDate = addDaysIso(getRoundDateIso(s.currentRound,s.year),1);
+  return settleContracts(applyBirthdays({ ...s, fixtures, playerStats:stats, lastRoundResults:legs, isFinished:done,
+    currentRound:40, currentDateIso:nextPlayoffDate,
+    nextRestDays:done ? 0 : 8, playerCondition:recoverOvernight(s,played),
+    ...disciplineAfterMatch(s,user,getCurrentUserFixture(s)!.homeTeamId),
+    userInjuries:updateMedicalDept(s.userInjuries,injuries), ...moraleAfterMatches(s,legs) }, s.currentDateIso, nextPlayoffDate));
+}
+
+function schedulePlayoffs(s: SeasonState): SeasonState {
+  const own = s.leagueName === 'Série B';
+  const legs = playoffFixtures(own ? s.standings : s.otherStandings);
+  const playing = legs.some(f => [f.homeTeamId,f.awayTeamId].includes(s.userTeamId));
+  if (!playing) {
+    for (const f of legs) {
+      const input = (id: string) => createDynamicClubInput(getTeamById(id),s);
+      const {score} = simulateFullMatch(input(f.homeTeamId),input(f.awayTeamId));
+      Object.assign(f,{played:true,homeGoals:score.home,awayGoals:score.away});
+    }
+  }
+  return { ...s, ...(own ? {fixtures:[...s.fixtures,...legs]} : {otherFixtures:[...s.otherFixtures,...legs]}),
+    ...(playing ? {isFinished:false,currentRound:39,nextRestDays:8} : {}) };
+}
+
+// Saves anteriores mantêm a Série A já disputada. Só a divisão ausente é simulada.
+function restoreSecondTier(s: SeasonState, rosters: SeasonState['clubRosters']) {
+  const ids = SERIE_B_TEAMS.map(t => t.id);
+  const otherFixtures = generateDoubleRoundRobin(ids);
+  const rows = new Map(initialTable(ids).map(r => [r.clubId,r]));
+  const input = (id: string) => createMatchTeamInput(getTeamById(id), buildBestSquadFromRoster(rosters[id]));
+  for (const f of otherFixtures) {
+    if (!s.isFinished && f.round >= s.currentRound) break;
+    const {score} = simulateFullMatch(input(f.homeTeamId),input(f.awayTeamId));
+    Object.assign(f,{played:true,homeGoals:score.home,awayGoals:score.away});
+    applyMatchToStandings(rows,f.homeTeamId,f.awayTeamId,score.home,score.away);
+  }
+  const otherStandings = sortStandings([...rows.values()],otherFixtures);
+  if (s.isFinished) {
+    const restored = schedulePlayoffs({...s, otherStandings,otherFixtures,clubRosters:rosters});
+    return {otherStandings,otherFixtures:restored.otherFixtures};
+  }
+  return {otherStandings,otherFixtures};
 }

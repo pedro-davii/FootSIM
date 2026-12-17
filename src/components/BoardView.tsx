@@ -26,7 +26,7 @@ function getMoraleStatus(val: number): {
   if (val >= 80) {
     return {
       label: 'Vestiário voando',
-      effect: '+4% nos atributos em campo',
+      effect: '+1,8% nos atributos técnicos',
       color: '#5CE1B8',
     };
   }
@@ -46,7 +46,7 @@ function getMoraleStatus(val: number): {
   }
   return {
     label: 'Elenco abalado',
-    effect: '-5% nos atributos em campo',
+    effect: '−2% nos atributos técnicos',
     color: '#F87171',
   };
 }
@@ -65,11 +65,14 @@ export function BoardView({ team, season }: BoardViewProps) {
   const transferBalance = useMemo(() => {
     let spent = 0;
     let earned = 0;
+    let count = 0;
     for (const tr of season.transfers) {
+      if (tr.id.startsWith('tr-ai-')) continue;
+      count += 1;
       if (tr.type === 'buy') spent += tr.fee;
       else earned += tr.fee;
     }
-    return { spent, earned };
+    return { spent, earned, count };
   }, [season.transfers]);
 
   return (
@@ -132,9 +135,9 @@ export function BoardView({ team, season }: BoardViewProps) {
               {season.seasonObjective.label}
             </Text>
             <Text style={styles.objectiveSub}>
-              Posição atual na Série A: {currentPos}º lugar · Alvo: até{' '}
+              Posição atual na {season.leagueName}: {currentPos}º lugar · Alvo: até{' '}
               {season.seasonObjective.targetMaxPos}º · Rodada{' '}
-              {season.currentRound}/38
+              {Math.min(38,season.currentRound)}/38
             </Text>
           </View>
 
@@ -228,7 +231,7 @@ export function BoardView({ team, season }: BoardViewProps) {
             <View style={styles.finRow}>
               <Text style={styles.finLabel}>Movimentações na temporada</Text>
               <Text style={[styles.finVal, { color: '#CBD5E1' }]}>
-                {season.transfers.length} negócio(s)
+                {transferBalance.count} negócio(s)
               </Text>
             </View>
             <Text style={styles.finNote}>

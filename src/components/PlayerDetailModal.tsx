@@ -1,3 +1,7 @@
+import { Team } from '../types/game';
+import { TeamCrest } from './TeamCrest';
+import { reais, contractDate, renewalOutlook } from '../engine/contracts';
+import { ContractSignal, ContractSummary } from './ContractsView';
 import React, { useMemo, useState } from 'react';
 import {
   Modal,
@@ -25,6 +29,7 @@ export interface PlayerWithMeta {
 }
 
 interface PlayerDetailModalProps {
+  profile?: {team:Team; status:string; date:string};
   visible: boolean;
   target: PlayerWithMeta | null;
   comparePool: PlayerWithMeta[];
@@ -41,6 +46,7 @@ export function PlayerDetailModal({
   target,
   comparePool,
   onClose,
+  profile,
 }: PlayerDetailModalProps) {
   const [pickingCompare, setPickingCompare] = useState(false);
   const [compareSearch, setCompareSearch] = useState('');
@@ -81,20 +87,12 @@ export function PlayerDetailModal({
   const val2 = p2 ? computePlayerMarketValue(p2) : 0;
   const potRange2 = p2 ? getPotentialRange(p2) : null;
 
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="fade"
-      onRequestClose={handleClose}
-    >
-      <View style={styles.overlay}>
-        <View style={styles.card}>
+  const content = (
+        <View style={profile ? styles.page : styles.card}>
           {/* Topo */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
+              {profile && <TeamCrest team={profile.team} size={32}/>}
               <View style={styles.posPill}>
                 <Text style={styles.posPillTxt}>{p1.position}</Text>
               </View>
@@ -105,6 +103,7 @@ export function PlayerDetailModal({
                 <Text style={styles.sub} numberOfLines={1}>
                   {p2
                     ? `Comparação direta (${p1.position} × ${p2.position})`
+                    : profile ? [target.clubName,p1.nationality,p1.age+' anos',p1.number!=null?'#'+p1.number:null].filter(Boolean).join(' · ')
                     : `${target.clubName ?? 'Elenco'} · ${p1.age} anos · Posições: ${p1.positions.join(', ')}`}
                 </Text>
               </View>
@@ -145,7 +144,7 @@ export function PlayerDetailModal({
               )}
 
               <Pressable onPress={handleClose} style={styles.closeBtn}>
-                <Text style={styles.closeTxt}>Fechar</Text>
+                <Text style={styles.closeTxt}>{profile?'Voltar':'Fechar'}</Text>
               </Pressable>
             </View>
           </View>
@@ -361,9 +360,12 @@ export function PlayerDetailModal({
                 })()}
               </View>
             </ScrollView>
+          ) : profile ? (
+            <PerformanceProfile target={target} profile={profile}/>
           ) : (
             /* Modo Detalhes Individuais */
             <ScrollView showsVerticalScrollIndicator={false}>
+              <ContractSummary player={p1}/>
               <View style={styles.kpiRow}>
                 <View style={styles.kpiBox}>
                   <Text style={styles.kpiLabel}>OVR</Text>
@@ -427,12 +429,87 @@ export function PlayerDetailModal({
             </ScrollView>
           )}
         </View>
+  );
+  if (profile) return content;
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="fade"
+      onRequestClose={handleClose}
+    >
+      <View style={styles.overlay}>
+        {content}
       </View>
     </Modal>
   );
 }
 
+function PerformanceProfile({target,profile}:{target:PlayerWithMeta;profile:NonNullable<PlayerDetailModalProps['profile']>}) {
+  const {player:p,stats:st} = target;
+  const pot = getPotentialRange(p);
+  const c = p.contract;
+  const borrowed = c && c.clubId!==profile.team.id;
+  const talk = c && renewalOutlook(p,profile.date).active;
+  const rating = getAvgRating(st);
+  const detail = (label:string,value:React.ReactNode) => (
+    <View style={styles.detail}>
+      <Text style={styles.caption}>{label}</Text>
+      {typeof value==='string' ? <Text numberOfLines={1} style={styles.value}>{value}</Text> : value}
+    </View>
+  );
+  const stats = [
+    ['Jogos',st?.matches??0],['Gols',st?.goals??0],['Assist.',st?.assists??0],
+    ...(p.isGoalkeeper ? [['Sem sofrer gols',st?.cleanSheets??0]] : []),
+    ['CA',st?.yellowCards??0],['CV',st?.redCards??0],['Média',rating?rating.toFixed(1):'—']
+  ] as const;
+  return (
+    <ScrollView contentContainerStyle={styles.body}>
+      <View style={styles.columns}>
+        <View style={styles.block}>
+          <View style={styles.detail}>
+            <Text style={styles.section}>OVR  {p.ovr}</Text>
+            <Text style={[styles.section,{color:'#FACC15'}]}>POT  {pot.min===pot.max?pot.max:pot.min+'–'+pot.max}</Text>
+          </View>
+          {detail('Valor',formatMoneyBRL(computePlayerMarketValue(p)))}
+          {detail('Condição',Math.round(target.condition??100)+'%')}
+          {detail('Situação',profile.status)}
+          {c && detail('Satisfação',<ContractSignal kind="happiness" value={c.happiness}/>)}
+          {c && detail('Interesse em ficar',<ContractSignal kind="interest" value={c.interest}/>)}
+        </View>
+        <View style={styles.block}>
+          <Text style={styles.section}>{borrowed?'EMPRÉSTIMO':'CONTRATO'}</Text>
+          {detail('Salário mensal',c?reais(c.monthly):'—')}
+          {detail('Vencimento',c?contractDate(c.expires):'—')}
+          {detail('Multa',c?formatMoneyBRL(c.clause):'—')}
+          {detail('Importância',c?.role??'—')}
+          {detail('Negociação',borrowed?'Clube de origem':!c?'—':talk?.response==='refused'?'Recusada':talk?'Contraproposta':'Disponível')}
+        </View>
+      </View>
+      <View style={[styles.block,{flexBasis:'auto'}]}>
+        <Text style={styles.section}>DESEMPENHO NA TEMPORADA</Text>
+        <View style={styles.columns}>
+          {stats.map(([label,value])=><View key={label} style={{flex:1,alignItems:'center'}}>
+            <Text style={styles.caption}>{label}</Text>
+            <Text style={styles.value}>{value}</Text>
+          </View>)}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
 const styles = StyleSheet.create({
+  page:{flex:1,gap:10},
+  body:{gap:8,paddingBottom:4},
+  columns:{flexDirection:'row',gap:8},
+  block:{flexGrow:1,flexBasis:0,minWidth:0,backgroundColor:'#131F30',paddingHorizontal:13,paddingVertical:9,borderRadius:10,gap:4},
+  detail:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:6,minHeight:18},
+  caption:{color:'#A7BBD1',fontFamily:'Outfit_500Medium',fontSize:11},
+  section:{color:'#5CE1B8',fontFamily:'Outfit_800ExtraBold',fontSize:12},
+  value:{color:'#F1F5F9',fontFamily:'Outfit_700Bold',fontSize:12,flexShrink:1},
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(6, 11, 19, 0.84)',

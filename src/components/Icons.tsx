@@ -49,6 +49,14 @@ export function MedicalIcon({ size = 15, color = '#FB923C' }: IconProps) {
   );
 }
 
+export function SuspensionIcon() {
+  return (
+    <Svg width={10} height={14} viewBox="0 0 10 14" accessible accessibilityLabel="Suspenso">
+      <Rect x={0.5} y={0.5} width={9} height={13} rx={1.5} fill="#EF233C" stroke="#FFF1F2" />
+    </Svg>
+  );
+}
+
 export function CardIcon({
   size = 14,
   color = '#FACC15',

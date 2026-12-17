@@ -1,0 +1,349 @@
+{
+  "runs": 5,
+  "user": "gremio",
+  "checkpoints": [
+    0,
+    5,
+    10,
+    15
+  ],
+  "byClub": [
+    {
+      "club": "flamengo",
+      "ovr": [
+        79.73,
+        81.89,
+        83.6,
+        84.16
+      ]
+    },
+    {
+      "club": "palmeiras",
+      "ovr": [
+        78.55,
+        80.75,
+        81.93,
+        83.38
+      ]
+    },
+    {
+      "club": "cruzeiro",
+      "ovr": [
+        77.55,
+        79.98,
+        80.02,
+        79.91
+      ]
+    },
+    {
+      "club": "fluminense",
+      "ovr": [
+        76.45,
+        77.58,
+        78.05,
+        80.31
+      ]
+    },
+    {
+      "club": "vasco",
+      "ovr": [
+        76.27,
+        78.27,
+        77.8,
+        79.18
+      ]
+    },
+    {
+      "club": "santos",
+      "ovr": [
+        76.09,
+        78.05,
+        77.49,
+        79.29
+      ]
+    },
+    {
+      "club": "athletico-pr",
+      "ovr": [
+        75.55,
+        78.84,
+        78.62,
+        79.22
+      ]
+    },
+    {
+      "club": "bahia",
+      "ovr": [
+        75.27,
+        79.11,
+        77.96,
+        79.11
+      ]
+    },
+    {
+      "club": "corinthians",
+      "ovr": [
+        75.18,
+        77.18,
+        77.55,
+        78.75
+      ]
+    },
+    {
+      "club": "sao-paulo",
+      "ovr": [
+        75,
+        77.76,
+        77.38,
+        79.05
+      ]
+    },
+    {
+      "club": "atletico-mg",
+      "ovr": [
+        74.91,
+        77.91,
+        77.82,
+        78.76
+      ]
+    },
+    {
+      "club": "bragantino",
+      "ovr": [
+        74.82,
+        78.29,
+        77.49,
+        78.49
+      ]
+    },
+    {
+      "club": "gremio",
+      "ovr": [
+        74.55,
+        78.13,
+        78.25,
+        76.47
+      ]
+    },
+    {
+      "club": "coritiba",
+      "ovr": [
+        73.45,
+        76.22,
+        76.04,
+        78
+      ]
+    },
+    {
+      "club": "vitoria",
+      "ovr": [
+        73.09,
+        73.98,
+        74.45,
+        76.35
+      ]
+    },
+    {
+      "club": "mirassol",
+      "ovr": [
+        72.18,
+        74.82,
+        73.96,
+        77.84
+      ]
+    },
+    {
+      "club": "fortaleza",
+      "ovr": [
+        72,
+        75.51,
+        74.95,
+        76.85
+      ]
+    },
+    {
+      "club": "juventude",
+      "ovr": [
+        70.91,
+        74.62,
+        73.91,
+        76.67
+      ]
+    },
+    {
+      "club": "novorizontino",
+      "ovr": [
+        70.82,
+        74.11,
+        74.69,
+        76.31
+      ]
+    },
+    {
+      "club": "vila-nova",
+      "ovr": [
+        70.09,
+        74.05,
+        73.95,
+        76.15
+      ]
+    }
+  ],
+  "league": [
+    74.62,
+    77.35,
+    77.3,
+    78.71
+  ],
+  "big": [
+    "flamengo",
+    "palmeiras",
+    "cruzeiro",
+    "fluminense",
+    "vasco"
+  ],
+  "small": [
+    "mirassol",
+    "fortaleza",
+    "juventude",
+    "novorizontino",
+    "vila-nova"
+  ],
+  "all": {
+    "transfers": 61.52,
+    "upwards": 3.79,
+    "stars": 2.57,
+    "downwards": 6.28,
+    "sales": 12.91,
+    "returns": 0,
+    "offers": 3.75,
+    "min": 21.89,
+    "bigOvr": 79.99,
+    "bigPts": 63.91,
+    "bigRank": 5.42,
+    "bigG4": 2.71,
+    "smallOvr": 74.48,
+    "smallPts": 41.06,
+    "smallRank": 15.59,
+    "smallG4": 0,
+    "titles": {
+      "cruzeiro": 12,
+      "bahia": 3,
+      "palmeiras": 10,
+      "flamengo": 31,
+      "corinthians": 2,
+      "bragantino": 3,
+      "fluminense": 4,
+      "santos": 3,
+      "athletico-pr": 5,
+      "gremio": 1,
+      "atletico-mg": 1
+    },
+    "bigTitles": 57,
+    "smallTitles": 0,
+    "minTrades": 41,
+    "maxTrades": 87,
+    "minimum": 21
+  },
+  "early": {
+    "transfers": 52.24,
+    "upwards": 3.2,
+    "stars": 2.24,
+    "downwards": 5.32,
+    "sales": 9.44,
+    "returns": 0,
+    "offers": 4.84,
+    "min": 22.76,
+    "bigOvr": 79.23,
+    "bigPts": 63.63,
+    "bigRank": 5.49,
+    "bigG4": 2.52,
+    "smallOvr": 73.67,
+    "smallPts": 40.38,
+    "smallRank": 15.82,
+    "smallG4": 0,
+    "titles": {
+      "cruzeiro": 6,
+      "bahia": 3,
+      "palmeiras": 2,
+      "flamengo": 6,
+      "santos": 3,
+      "bragantino": 1,
+      "athletico-pr": 3,
+      "fluminense": 1
+    },
+    "bigTitles": 15,
+    "smallTitles": 0,
+    "minTrades": 41,
+    "maxTrades": 62,
+    "minimum": 21
+  },
+  "winners": [
+    "flamengo",
+    "fluminense",
+    "flamengo",
+    "palmeiras",
+    "cruzeiro"
+  ],
+  "late": {
+    "transfers": 66.36,
+    "upwards": 4.16,
+    "stars": 2.88,
+    "downwards": 7.08,
+    "sales": 15.64,
+    "returns": 0,
+    "offers": 0.96,
+    "min": 21.24,
+    "bigOvr": 80.69,
+    "bigPts": 64.78,
+    "bigRank": 5.39,
+    "bigG4": 3,
+    "smallOvr": 75.26,
+    "smallPts": 41.98,
+    "smallRank": 15.23,
+    "smallG4": 0,
+    "titles": {
+      "flamengo": 10,
+      "bragantino": 1,
+      "palmeiras": 5,
+      "fluminense": 3,
+      "cruzeiro": 4,
+      "athletico-pr": 1,
+      "atletico-mg": 1
+    },
+    "bigTitles": 22,
+    "smallTitles": 0,
+    "minTrades": 54,
+    "maxTrades": 87,
+    "minimum": 21
+  },
+  "last": {
+    "transfers": 64,
+    "upwards": 3.6,
+    "stars": 2.8,
+    "downwards": 8,
+    "sales": 17.8,
+    "returns": 0,
+    "offers": 0,
+    "min": 21.2,
+    "bigOvr": 81.39,
+    "bigPts": 67,
+    "bigRank": 4.16,
+    "bigG4": 3.4,
+    "smallOvr": 76.76,
+    "smallPts": 44.76,
+    "smallRank": 14.28,
+    "smallG4": 0,
+    "titles": {
+      "flamengo": 2,
+      "fluminense": 1,
+      "palmeiras": 1,
+      "cruzeiro": 1
+    },
+    "bigTitles": 5,
+    "smallTitles": 0,
+    "minTrades": 62,
+    "maxTrades": 66,
+    "minimum": 21
+  }
+}

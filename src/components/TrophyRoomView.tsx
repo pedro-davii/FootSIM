@@ -191,7 +191,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
             ]}
           >
             <LeagueTrophySvg unlocked={leagueYears.length > 0} size={82} />
-            <Text style={styles.trophyName}>Brasileirão Série A</Text>
+            <Text style={styles.trophyName}>Campeonato Brasileiro</Text>
             <Text
               style={[
                 styles.trophyCount,
@@ -248,31 +248,41 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
             </Text>
           ) : (
             <View style={styles.historyList}>
-              {season.careerHistory.map((h) => (
-                <View key={h.year} style={styles.historyRow}>
-                  <View style={styles.yearBadge}>
-                    <Text style={styles.yearTxt}>{h.year}</Text>
-                  </View>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={styles.histLine}>
-                      Série A: {h.leaguePos}º lugar ({h.leaguePoints} pts) ·
-                      Copa: {h.cupCampaign}
-                    </Text>
-                    {h.clubTopScorer && (
-                      <Text style={styles.histSub}>
-                        Artilheiro do clube: {h.clubTopScorer}
-                      </Text>
-                    )}
-                  </View>
-                  {h.trophies.length > 0 && (
-                    <View style={styles.champPill}>
-                      <Text style={styles.champTxt}>
-                        {h.trophies.length} TAÇA{h.trophies.length > 1 ? 'S' : ''}
+              {season.careerHistory.map((h) => {
+                const leagueLabel = h.leagueName ?? 'Série A';
+                return (
+                  <View key={h.year} style={styles.historyRow}>
+                    <View style={styles.yearBadge}>
+                      <Text style={styles.yearTxt}>{h.year}</Text>
+                    </View>
+
+                    <View style={styles.histMain}>
+                      <View style={styles.histTopRow}>
+                        <Text style={styles.histLine} numberOfLines={1}>
+                          {leagueLabel} · {h.leaguePos}º ({h.leaguePoints} pts)
+                        </Text>
+                        {!!h.movement && (
+                          <View style={styles.moveChip}>
+                            <Text style={styles.moveChipTxt}>{h.movement}</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.histSub} numberOfLines={1}>
+                        Copa: {h.cupCampaign}
+                        {h.clubTopScorer ? `  ·  Artilheiro: ${h.clubTopScorer}` : ''}
                       </Text>
                     </View>
-                  )}
-                </View>
-              ))}
+
+                    {h.trophies.length > 0 && (
+                      <View style={styles.champPill}>
+                        <Text style={styles.champTxt}>
+                          {h.trophies.length} TAÇA{h.trophies.length > 1 ? 'S' : ''}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           )}
         </View>
@@ -404,17 +414,40 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   historyList: {
-    gap: 7,
+    gap: 8,
   },
   historyRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     backgroundColor: '#0C1524',
-    borderRadius: 9,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    padding: 10,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+  },
+  histMain: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  histTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+  moveChip: {
+    backgroundColor: 'rgba(148, 163, 184, 0.14)',
+    borderRadius: 5,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  moveChipTxt: {
+    color: '#CBD5E1',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 9.5,
   },
   yearBadge: {
     backgroundColor: 'rgba(92, 225, 184, 0.14)',

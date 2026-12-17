@@ -1,0 +1,202 @@
+[
+  {
+    "id": "botafogo",
+    "name": "Botafogo",
+    "shortName": "BOT",
+    "state": "RJ",
+    "primaryColor": "#121212",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "botafogo"
+  },
+  {
+    "id": "internacional",
+    "name": "Internacional",
+    "shortName": "INT",
+    "state": "RS",
+    "primaryColor": "#D71026",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "chapecoense",
+    "name": "Chapecoense",
+    "shortName": "CHA",
+    "state": "SC",
+    "primaryColor": "#008340",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "remo",
+    "name": "Remo",
+    "shortName": "REM",
+    "state": "PA",
+    "primaryColor": "#101B40",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "sport",
+    "name": "Sport",
+    "shortName": "SPT",
+    "state": "PE",
+    "primaryColor": "#CB1429",
+    "secondaryColor": "#141414",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "ceara",
+    "name": "Ceará",
+    "shortName": "CEA",
+    "state": "CE",
+    "primaryColor": "#181818",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "goias",
+    "name": "Goiás",
+    "shortName": "GOI",
+    "state": "GO",
+    "primaryColor": "#007A46",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "atletico-go",
+    "name": "Atlético-GO",
+    "shortName": "ACG",
+    "state": "GO",
+    "primaryColor": "#CB172B",
+    "secondaryColor": "#141414",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "criciuma",
+    "name": "Criciúma",
+    "shortName": "CRI",
+    "state": "SC",
+    "primaryColor": "#F8BE16",
+    "secondaryColor": "#141414",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "cuiaba",
+    "name": "Cuiabá",
+    "shortName": "CUI",
+    "state": "MT",
+    "primaryColor": "#08743F",
+    "secondaryColor": "#FFD21B",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "crb",
+    "name": "CRB",
+    "shortName": "CRB",
+    "state": "AL",
+    "primaryColor": "#CB1730",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "operario-pr",
+    "name": "Operário-PR",
+    "shortName": "OPE",
+    "state": "PR",
+    "primaryColor": "#151515",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "botafogo-sp",
+    "name": "Botafogo-SP",
+    "shortName": "BSP",
+    "state": "SP",
+    "primaryColor": "#CF1928",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "nautico",
+    "name": "Náutico",
+    "shortName": "NAU",
+    "state": "PE",
+    "primaryColor": "#D81029",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "athletic-club",
+    "name": "Athletic Club",
+    "shortName": "ATH",
+    "state": "MG",
+    "primaryColor": "#222222",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "sao-bernardo",
+    "name": "São Bernardo",
+    "shortName": "SBE",
+    "state": "SP",
+    "primaryColor": "#F5C019",
+    "secondaryColor": "#141414",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "maringa",
+    "name": "Maringá",
+    "shortName": "MAR",
+    "state": "PR",
+    "primaryColor": "#107047",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "ferroviaria",
+    "name": "Ferroviária",
+    "shortName": "FER",
+    "state": "SP",
+    "primaryColor": "#761B39",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "santa-cruz",
+    "name": "Santa Cruz",
+    "shortName": "STA",
+    "state": "PE",
+    "primaryColor": "#B41629",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  },
+  {
+    "id": "inter-de-limeira",
+    "name": "Inter de Limeira",
+    "shortName": "ILI",
+    "state": "SP",
+    "primaryColor": "#212121",
+    "secondaryColor": "#FFFFFF",
+    "accentColor": "#FFFFFF",
+    "crestStyle": "generic"
+  }
+]

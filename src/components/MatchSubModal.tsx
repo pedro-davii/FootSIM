@@ -1,737 +1,192 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { Player } from '../data/squadMock';
-import { Agent2D, TeamSubTracker } from '../engine/matchSim2D';
+import React, { useState } from 'react';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { computeFormationLabel, getPositionForSlot, POSITION_ZONE_OPTIONS, Player } from '../data/squadMock';
+import { applySubstitutions2D, liveSlots, Sim2DWorld } from '../engine/matchSim2D';
 import { Team } from '../types/game';
-import { MatchInterruption } from '../types/match';
+import { DraggablePlayerMarker, PitchMarkings } from './TacticsView';
 
-export interface PendingSubChange {
-  outPlayerId: string;
-  outPlayerName: string;
-  inPlayerId: string;
-  inPlayerName: string;
-}
-
-export interface PendingPosSwap {
-  idA: string;
-  idB: string;
-}
-
-interface MatchSubModalProps {
-  visible: boolean;
+interface Props {
+  world: Sim2DWorld;
   team: Team;
-  side?: 'home' | 'away';
-  agents: Agent2D[];
-  subTracker: TeamSubTracker;
-  isFreeWindow: boolean;
-  clockLabel: string;
-  interruption: MatchInterruption | null;
-  onConfirm: (changes: PendingSubChange[], swaps: PendingPosSwap[]) => void;
-  onDismissWithoutSub: () => void;
+  onConfirm: () => void;
+  onDismiss: () => void;
 }
 
-type Selection =
-  | { group: 'pitch'; id: string }
-  | { group: 'bench'; id: string }
-  | null;
+type Selection = { field: number } | { bench: Player } | null;
 
-export function MatchSubModal({
-  visible,
-  team,
-  side = 'home',
-  agents,
-  subTracker,
-  isFreeWindow,
-  clockLabel,
-  interruption,
-  onConfirm,
-  onDismissWithoutSub,
-}: MatchSubModalProps) {
-  const [selected, setSelected] = useState<Selection>(null);
-  const [pendingSubs, setPendingSubs] = useState<PendingSubChange[]>([]);
-  const [pendingSwaps, setPendingSwaps] = useState<PendingPosSwap[]>([]);
-
-  const homeAgents = useMemo(
-    () => agents.filter((a) => a.side === side),
-    [agents, side]
-  );
-
-  // Calcula visão atualizada após trocas pendentes
-  const subsRemainingTotal = Math.max(
-    0,
-    subTracker.max - subTracker.used - pendingSubs.length
-  );
-  const windowsRemaining = Math.max(
-    0,
-    subTracker.maxWindows - subTracker.windowsUsed
-  );
-  const canStartNewSub =
-    subsRemainingTotal > 0 &&
-    (isFreeWindow || windowsRemaining > 0 || pendingSubs.length > 0);
-
-  const injuredAgent = useMemo(
-    () =>
-      interruption?.type === 'injury'
-        ? homeAgents.find((a) => a.id === interruption.playerId && a.injured)
-        : undefined,
-    [homeAgents, interruption]
-  );
-
-  const injuredIsBeingSubbed = Boolean(
-    injuredAgent && pendingSubs.some((s) => s.outPlayerId === injuredAgent.id)
-  );
-
-  const mustSubInjured =
-    Boolean(injuredAgent) && !injuredIsBeingSubbed && canStartNewSub;
-
-  const isOutQueued = (id: string) => pendingSubs.some((s) => s.outPlayerId === id);
-  const isInQueued = (id: string) => pendingSubs.some((s) => s.inPlayerId === id);
-
-  const getEffectivePosition = (agent: Agent2D): string => {
-    let pos = agent.position;
-    for (const sw of pendingSwaps) {
-      if (sw.idA === agent.id) {
-        const other = homeAgents.find((x) => x.id === sw.idB);
-        if (other) pos = other.position;
-      } else if (sw.idB === agent.id) {
-        const other = homeAgents.find((x) => x.id === sw.idA);
-        if (other) pos = other.position;
-      }
-    }
-    return pos;
+export function MatchSubModal({ world, team, onConfirm, onDismiss }: Props) {
+  const [slots, setSlots] = useState(() => liveSlots(world));
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [selected, select] = useState<Selection>(null);
+  // A vaga mantém o ID original até a confirmação, inclusive após arrastes.
+  const [incoming, setIncoming] = useState<Record<number, Player>>({});
+  const tracker = world.subs[world.userSide];
+  const { phase, clockLabel } = world.state;
+  const free = phase === 'pre_match' || phase === 'half_time';
+  const windows = tracker.maxWindows - tracker.windowsUsed;
+  const entries = Object.entries(incoming);
+  const remaining = tracker.max - tracker.used - entries.length;
+  const canSub = remaining > 0 && (free || windows > 0);
+  const stop = world.pendingInterruption;
+  const injured = stop?.type === 'injury' ? slots.findIndex(s => s.player.id === stop.playerId) : -1;
+  const mandatory = injured >= 0 && tracker.used < tracker.max &&
+    (free || windows > 0) && tracker.bench.length > 0;
+  const needsSub = mandatory && !incoming[injured];
+  const index = selected && 'field' in selected ? selected.field : -1;
+  const current = slots[index];
+  const roles = current ? POSITION_ZONE_OPTIONS[getPositionForSlot(current.x, current.y)]
+    .filter(r => (r === 'GOL') === (current.position === 'GOL')) : [];
+  const condition = (p: Player) => Math.round(world.initialCondition[p.id] ?? 100);
+  const reset = () => {
+    setSlots(liveSlots(world));
+    setIncoming({});
+    select(null);
   };
-
-  const handleTapPitch = (agent: Agent2D) => {
-    if (agent.sentOff) return;
-
-    // Se já está marcado pra sair, desfaz a substituição dele
-    if (isOutQueued(agent.id)) {
-      setPendingSubs((prev) => prev.filter((s) => s.outPlayerId !== agent.id));
-      setSelected(null);
-      return;
-    }
-
-    if (!selected) {
-      setSelected({ group: 'pitch', id: agent.id });
-      return;
-    }
-
-    if (selected.group === 'pitch') {
-      if (selected.id === agent.id) {
-        setSelected(null);
-        return;
-      }
-      // Troca de posição tática entre dois jogadores em campo (não gasta substituição!)
-      setPendingSwaps((prev) => [...prev, { idA: selected.id, idB: agent.id }]);
-      setSelected(null);
-      return;
-    }
-
-    // selected é do banco -> enfileira substituição!
-    if (canStartNewSub) {
-      const benchPlayer = subTracker.bench.find((p) => p.id === selected.id);
-      if (benchPlayer && !isInQueued(benchPlayer.id)) {
-        setPendingSubs((prev) => [
-          ...prev,
-          {
-            outPlayerId: agent.id,
-            outPlayerName: agent.name,
-            inPlayerId: benchPlayer.id,
-            inPlayerName: benchPlayer.name,
-          },
-        ]);
-      }
-    }
-    setSelected(null);
+  const queue = (i: number, p: Player) => {
+    if (!canSub || (needsSub && injured !== i)) return;
+    setIncoming(prev => ({ ...prev, [i]: p }));
+    select(null);
   };
-
-  const handleTapBench = (player: Player) => {
-    if (isInQueued(player.id)) {
-      setPendingSubs((prev) => prev.filter((s) => s.inPlayerId !== player.id));
-      setSelected(null);
-      return;
-    }
-
-    if (!canStartNewSub) return;
-
-    if (!selected) {
-      // Se há um lesionado obrigatório, tocar no reserva já faz a troca direta!
-      if (injuredAgent && !injuredIsBeingSubbed) {
-        setPendingSubs((prev) => [
-          ...prev,
-          {
-            outPlayerId: injuredAgent.id,
-            outPlayerName: injuredAgent.name,
-            inPlayerId: player.id,
-            inPlayerName: player.name,
-          },
-        ]);
-        return;
-      }
-      setSelected({ group: 'bench', id: player.id });
-      return;
-    }
-
-    if (selected.group === 'bench') {
-      setSelected(selected.id === player.id ? null : { group: 'bench', id: player.id });
-      return;
-    }
-
-    // selected é de campo -> enfileira substituição!
-    const pitchAgent = homeAgents.find((a) => a.id === selected.id);
-    if (pitchAgent && !pitchAgent.sentOff && !isOutQueued(pitchAgent.id)) {
-      setPendingSubs((prev) => [
-        ...prev,
-        {
-          outPlayerId: pitchAgent.id,
-          outPlayerName: pitchAgent.name,
-          inPlayerId: player.id,
-          inPlayerName: player.name,
-        },
-      ]);
-    }
-    setSelected(null);
+  const tapBench = (p: Player) => {
+    const queued = entries.find(([, player]) => player.id === p.id);
+    if (queued) {
+      const next = { ...incoming };
+      delete next[Number(queued[0])];
+      setIncoming(next);
+      select(null);
+    } else if (needsSub) queue(injured, p);
+    else if (current) queue(index, p);
+    else select(selected && 'bench' in selected && selected.bench.id === p.id ? null : { bench: p });
   };
-
-  const handleResetPending = () => {
-    setPendingSubs([]);
-    setPendingSwaps([]);
-    setSelected(null);
+  const tapField = (i: number) => {
+    if (selected && 'bench' in selected) return queue(i, selected.bench);
+    if (!current) return select({ field: i });
+    if (index !== i) {
+      setSlots(slots.map((slot, j) => {
+        if (j !== i && j !== index) return slot;
+        const { x, y, position } = slots[j === i ? index : i];
+        return { ...slot, x, y, position };
+      }));
+    }
+    select(null);
   };
-
-  const handleConfirm = () => {
-    const subsToApply = [...pendingSubs];
-    const swapsToApply = [...pendingSwaps];
-    setPendingSubs([]);
-    setPendingSwaps([]);
-    setSelected(null);
-    onConfirm(subsToApply, swapsToApply);
+  const apply = () => {
+    if (needsSub) return;
+    const changes = entries.map(([key, player]) => ({
+      outPlayerId: slots[Number(key)].player.id, inPlayerId: player.id,
+    }));
+    const result = applySubstitutions2D(world, world.userSide, changes, undefined, slots);
+    if (!result.ok) return Alert.alert('Não foi possível aplicar', result.error);
+    onConfirm();
   };
-
-  const handleDismiss = () => {
-    setPendingSubs([]);
-    setPendingSwaps([]);
-    setSelected(null);
-    onDismissWithoutSub();
-  };
+  const unavailable = injured >= 0 && !incoming[injured];
+  const warning = stop?.type === 'red_card' ? 'Expulso · ' + stop.playerName
+    : unavailable ? stop?.playerName + (needsSub ? ' lesionado · escolha um reserva' : ' saiu por lesão') : '';
+  const hint = current ? (incoming[index] ?? current.player).name + ' · Energia ' +
+    (incoming[index] ? condition(incoming[index]) : Math.round(current.stamina)) + '%'
+    : selected && 'bench' in selected ? selected.bench.name + ' entra · toque em quem sai'
+    : 'Arraste para mover · Toque em duas camisas para inverter ou em uma e no reserva para substituir';
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={mustSubInjured ? undefined : handleDismiss}
-    >
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          {/* Cabeçalho */}
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={styles.title}>
-                Substituições & Tática · {team.shortName}
-              </Text>
-              <Text style={styles.subtitle}>
-                {clockLabel} · Toque em 1 titular + 1 reserva para trocar, ou 2
-                titulares para inverter posições
-              </Text>
-            </View>
-
-            <View style={styles.rulesBadges}>
-              <View style={styles.rulePill}>
-                <Text style={styles.rulePillLabel}>TROCAS</Text>
-                <Text style={styles.rulePillValue}>
-                  {subTracker.used + pendingSubs.length}/{subTracker.max}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.rulePill,
-                  isFreeWindow && styles.rulePillFree,
-                ]}
-              >
-                <Text style={styles.rulePillLabel}>
-                  {isFreeWindow ? 'INTERVALO' : 'PARADAS'}
-                </Text>
-                <Text
-                  style={[
-                    styles.rulePillValue,
-                    isFreeWindow && styles.rulePillValueFree,
-                  ]}
-                >
-                  {isFreeWindow
-                    ? 'LIVRE'
-                    : `${subTracker.windowsUsed}/${subTracker.maxWindows}`}
-                </Text>
-              </View>
-            </View>
+    <Modal visible supportedOrientations={['landscape']} animationType="fade"
+      onRequestClose={() => { if (!mandatory) onDismiss(); else reset(); }}>
+      <View style={s.root}>
+        <View style={s.bar}>
+          <Text style={s.accent}>{clockLabel}  ·  {computeFormationLabel(slots
+            .filter((_, i) => i !== injured || !unavailable).map(slot => slot.position))}</Text>
+          <Text style={[s.hint, !!warning && s.warning]} numberOfLines={2}>{warning || hint}</Text>
+          <Text style={s.label}>Trocas {remaining}  ·  {free ? 'Parada livre' : 'Paradas ' + windows}</Text>
+        </View>
+        <View style={s.body}>
+          <View style={s.pitch} onLayout={({ nativeEvent: { layout } }) => setSize(layout)}>
+            <PitchMarkings />
+            {size.width > 0 && slots.map((slot, i) => {
+              const player = incoming[i] ?? slot.player;
+              const hurt = i === injured && unavailable;
+              if (hurt && !needsSub) return null;
+              return (
+                <DraggablePlayerMarker key={slot.player.id} player={player} team={team}
+                  compact={size.width < 490 || size.height < 265}
+                  slot={slot} currentPos={slot.position} pitchSize={size}
+                  unavailable={hurt ? 'LESÃO' : undefined}
+                  booked={!incoming[i] && world.agents.some(a => a.id === player.id && a.yellowCards === 1)}
+                  condition={incoming[i] ? condition(player) : slot.stamina}
+                  isSelected={index === i} onTap={() => tapField(i)}
+                  onMove={point => {
+                    const x = slot.position === 'GOL' ? Math.min(17, point.x) : Math.max(18, point.x);
+                    const y = point.y;
+                    select({ field: i });
+                    setSlots(prev => prev.map((item, j) => i === j
+                      ? { ...item, x, y, position: getPositionForSlot(x, y) } : item));
+                  }}
+                />
+              );
+            })}
           </View>
-
-          {/* Alerta de Expulsão ou Lesão */}
-          {interruption && (
-            <View
-              style={[
-                styles.alertBanner,
-                interruption.type === 'red_card'
-                  ? styles.alertRed
-                  : styles.alertInjury,
-              ]}
-            >
-              <Text style={styles.alertTitle}>
-                {interruption.type === 'red_card'
-                  ? `🟥 EXPULSÃO: ${interruption.playerName} recebeu cartão vermelho!`
-                  : `🏥 LESÃO: ${interruption.playerName} não consegue continuar!`}
-              </Text>
-              <Text style={styles.alertDesc}>
-                {interruption.type === 'red_card'
-                  ? 'Reorganize as posições em campo ou faça substituições antes de retomar a partida.'
-                  : canStartNewSub
-                  ? 'Toque em um jogador do banco para substituir o lesionado.'
-                  : 'Sem substituições ou paradas disponíveis — o jogador sairá e o time seguirá com um a menos.'}
-              </Text>
-            </View>
-          )}
-
-          {/* Corpo 2 colunas: Em Campo x Banco */}
-          <View style={styles.columns}>
-            {/* Em campo */}
-            <View style={styles.col}>
-              <Text style={styles.colTitle}>EM CAMPO</Text>
-              <ScrollView showsVerticalScrollIndicator={false}>
-                {homeAgents.map((agent) => {
-                  const isSel =
-                    selected?.group === 'pitch' && selected.id === agent.id;
-                  const subQueued = pendingSubs.find(
-                    (s) => s.outPlayerId === agent.id
-                  );
-                  const effPos = getEffectivePosition(agent);
-
-                  return (
-                    <Pressable
-                      key={agent.id}
-                      onPress={() => handleTapPitch(agent)}
-                      disabled={agent.sentOff}
-                      style={[
-                        styles.row,
-                        isSel && styles.rowSelected,
-                        Boolean(subQueued) && styles.rowSubOut,
-                        agent.injured && styles.rowInjured,
-                        agent.sentOff && styles.rowSentOff,
-                      ]}
-                    >
-                      <View style={styles.posBadge}>
-                        <Text style={styles.posText}>{effPos}</Text>
-                      </View>
-                      <Text style={styles.numText}>#{agent.number}</Text>
-                      <Text style={styles.nameText} numberOfLines={1}>
-                        {agent.name}
-                      </Text>
-
-                      <View style={styles.statusIcons}>
-                        {agent.yellowCards === 1 && !agent.sentOff && (
-                          <View style={styles.yellowDot} />
-                        )}
-                        {agent.sentOff && (
-                          <Text style={styles.tagRed}>EXPULSO</Text>
-                        )}
-                        {agent.injured && !subQueued && (
-                          <Text style={styles.tagInjury}>LESÃO</Text>
-                        )}
-                        {subQueued && (
-                          <Text style={styles.tagSubOut}>
-                            SAI → {subQueued.inPlayerName}
-                          </Text>
-                        )}
-                        <Text style={styles.ovrText}>{agent.ovr}</Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Banco */}
-            <View style={styles.col}>
-              <Text style={styles.colTitle}>
-                BANCO DE RESERVAS ({subTracker.bench.length})
-              </Text>
-              <ScrollView showsVerticalScrollIndicator={false}>
-                {subTracker.bench.length === 0 ? (
-                  <Text style={styles.emptyBench}>
-                    Nenhum reserva disponível.
-                  </Text>
-                ) : (
-                  subTracker.bench.map((player) => {
-                    const isSel =
-                      selected?.group === 'bench' && selected.id === player.id;
-                    const subQueued = pendingSubs.find(
-                      (s) => s.inPlayerId === player.id
-                    );
-                    const disabled = !canStartNewSub && !subQueued;
-
-                    return (
-                      <Pressable
-                        key={player.id}
-                        onPress={() => handleTapBench(player)}
-                        disabled={disabled}
-                        style={[
-                          styles.row,
-                          isSel && styles.rowSelected,
-                          Boolean(subQueued) && styles.rowSubIn,
-                          disabled && styles.rowDisabled,
-                        ]}
-                      >
-                        <View style={styles.posBadge}>
-                          <Text style={styles.posText}>{player.position}</Text>
-                        </View>
-                        <Text style={styles.numText}>#{player.number}</Text>
-                        <Text style={styles.nameText} numberOfLines={1}>
-                          {player.name}
-                        </Text>
-
-                        <View style={styles.statusIcons}>
-                          {subQueued && (
-                            <Text style={styles.tagSubIn}>ENTRA</Text>
-                          )}
-                          <Text style={styles.ovrText}>{player.ovr}</Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })
-                )}
-              </ScrollView>
-            </View>
+          <View style={s.panel}>
+            <Text style={s.heading}>BANCO  ·  {tracker.bench.length}</Text>
+            <ScrollView>
+              {tracker.bench.map(p => {
+                const queued = entries.find(([, player]) => player.id === p.id);
+                const active = selected && 'bench' in selected && selected.bench.id === p.id;
+                const disabled = !queued && !canSub;
+                return (
+                  <Pressable key={p.id} disabled={disabled} onPress={() => tapBench(p)}
+                    style={[s.row, active && s.active, !!queued && s.pending, disabled && s.disabled]}>
+                    <View style={s.bar}>
+                      <Text style={s.pos}>{p.position}</Text>
+                      <Text numberOfLines={1} style={s.name}>{p.name}</Text>
+                      <Text style={s.label}>{p.ovr}</Text>
+                    </View>
+                    <Text numberOfLines={1} style={queued ? s.accent : s.detail}>
+                      {queued ? 'Sai ' + slots[Number(queued[0])].player.name + ' · desfazer'
+                        : '#' + p.number + '   Energia ' + condition(p) + '%'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              {!tracker.bench.length && <Text style={s.hint}>Sem reservas</Text>}
+            </ScrollView>
           </View>
-
-          {/* Rodapé */}
-          <View style={styles.footer}>
-            <View style={styles.footerLeft}>
-              {(pendingSubs.length > 0 || pendingSwaps.length > 0) && (
-                <Pressable
-                  onPress={handleResetPending}
-                  style={styles.ghostBtn}
-                >
-                  <Text style={styles.ghostBtnText}>Desfazer</Text>
-                </Pressable>
-              )}
-              {pendingSubs.length > 0 && !isFreeWindow && (
-                <Text style={styles.windowHint}>
-                  {pendingSubs.length} troca(s) nesta parada (gasta 1 parada)
-                </Text>
-              )}
-            </View>
-
-            <View style={styles.footerRight}>
-              {!mustSubInjured && (
-                <Pressable onPress={handleDismiss} style={styles.ghostBtn}>
-                  <Text style={styles.ghostBtnText}>
-                    {injuredAgent && !canStartNewSub
-                      ? 'Seguir com 1 a menos'
-                      : 'Voltar'}
-                  </Text>
-                </Pressable>
-              )}
-
-              <Pressable
-                onPress={handleConfirm}
-                disabled={mustSubInjured}
-                style={[
-                  styles.confirmBtn,
-                  mustSubInjured && styles.confirmBtnDisabled,
-                ]}
-              >
-                <Text style={styles.confirmBtnText}>
-                  {pendingSubs.length > 0 || pendingSwaps.length > 0
-                    ? `Aplicar (${pendingSubs.length} troca${
-                        pendingSubs.length === 1 ? '' : 's'
-                      }) e Jogar`
-                    : 'Continuar Partida'}
-                </Text>
+        </View>
+        <View style={s.bar}>
+          <View style={s.roles}>
+            {current ? roles.map(role => (
+              <Pressable key={role} style={[s.button, current.position === role && s.active]}
+                onPress={() => setSlots(slots.map((slot, i) => i === index ? { ...slot, position: role } : slot))}>
+                <Text style={s.label}>{role}</Text>
               </Pressable>
-            </View>
+            )) : <Text style={s.hint}>{entries.length ? 'Toque na troca no banco para desfazer' : 'Tática e substituições'}</Text>}
           </View>
+          <Pressable style={s.button} onPress={reset}><Text style={s.label}>Restaurar</Text></Pressable>
+          {!mandatory && <Pressable style={s.button} onPress={onDismiss}><Text style={s.label}>Cancelar</Text></Pressable>}
+          <Pressable style={[s.button, s.active, needsSub && s.disabled]} disabled={needsSub} onPress={apply}>
+            <Text style={s.label}>{entries.length ? 'Aplicar (' + entries.length + ')' : 'Aplicar'}</Text>
+          </Pressable>
         </View>
       </View>
     </Modal>
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(6, 11, 19, 0.86)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 14,
-  },
-  sheet: {
-    width: '100%',
-    maxWidth: 780,
-    maxHeight: '94%',
-    flex: 1,
-    backgroundColor: '#0E1726',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    padding: 14,
-    gap: 10,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  headerLeft: {
-    flex: 1,
-  },
-  title: {
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 16,
-  },
-  subtitle: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_400Regular',
-    fontSize: 11,
-    marginTop: 1,
-  },
-  rulesBadges: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  rulePill: {
-    backgroundColor: '#162436',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    alignItems: 'center',
-  },
-  rulePillFree: {
-    borderColor: 'rgba(92, 225, 184, 0.45)',
-    backgroundColor: 'rgba(92, 225, 184, 0.12)',
-  },
-  rulePillLabel: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 8.5,
-    letterSpacing: 0.7,
-  },
-  rulePillValue: {
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 13,
-  },
-  rulePillValueFree: {
-    color: '#5CE1B8',
-  },
-  alertBanner: {
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-  },
-  alertRed: {
-    backgroundColor: 'rgba(248, 113, 113, 0.14)',
-    borderColor: 'rgba(248, 113, 113, 0.5)',
-  },
-  alertInjury: {
-    backgroundColor: 'rgba(251, 146, 60, 0.15)',
-    borderColor: 'rgba(251, 146, 60, 0.55)',
-  },
-  alertTitle: {
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 12,
-  },
-  alertDesc: {
-    color: '#CBD5E1',
-    fontFamily: 'Outfit_400Regular',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  columns: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 12,
-    minHeight: 0,
-  },
-  col: {
-    flex: 1,
-    backgroundColor: '#131F30',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.07)',
-    padding: 8,
-    minHeight: 0,
-  },
-  colTitle: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 10,
-    letterSpacing: 1,
-    marginBottom: 6,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 7,
-    marginBottom: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  rowSelected: {
-    borderColor: '#5CE1B8',
-    backgroundColor: 'rgba(92, 225, 184, 0.14)',
-  },
-  rowSubOut: {
-    borderColor: 'rgba(251, 146, 60, 0.5)',
-    backgroundColor: 'rgba(251, 146, 60, 0.1)',
-  },
-  rowSubIn: {
-    borderColor: 'rgba(92, 225, 184, 0.55)',
-    backgroundColor: 'rgba(92, 225, 184, 0.12)',
-  },
-  rowInjured: {
-    borderColor: 'rgba(251, 146, 60, 0.8)',
-    backgroundColor: 'rgba(251, 146, 60, 0.16)',
-  },
-  rowSentOff: {
-    opacity: 0.45,
-    backgroundColor: 'rgba(248, 113, 113, 0.08)',
-  },
-  rowDisabled: {
-    opacity: 0.4,
-  },
-  posBadge: {
-    width: 32,
-    paddingVertical: 2,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    alignItems: 'center',
-  },
-  posText: {
-    color: '#CBD5E1',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9.5,
-  },
-  numText: {
-    color: '#64748B',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 10.5,
-    width: 24,
-  },
-  nameText: {
-    flex: 1,
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 12,
-  },
-  statusIcons: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  yellowDot: {
-    width: 7,
-    height: 10,
-    borderRadius: 1.5,
-    backgroundColor: '#FACC15',
-  },
-  tagRed: {
-    color: '#F87171',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8.5,
-  },
-  tagInjury: {
-    color: '#FB923C',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8.5,
-  },
-  tagSubOut: {
-    color: '#FDBA74',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9,
-  },
-  tagSubIn: {
-    color: '#5CE1B8',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8.5,
-  },
-  ovrText: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 11,
-    width: 20,
-    textAlign: 'right',
-  },
-  emptyBench: {
-    color: '#64748B',
-    fontFamily: 'Outfit_400Regular',
-    fontSize: 12,
-    padding: 12,
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  footerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  footerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  windowHint: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 10.5,
-  },
-  ghostBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-  },
-  ghostBtnText: {
-    color: '#E2E8F0',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 11.5,
-  },
-  confirmBtn: {
-    backgroundColor: '#6EE7B7',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 7,
-  },
-  confirmBtnDisabled: {
-    opacity: 0.4,
-  },
-  confirmBtnText: {
-    color: '#0A111B',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 12,
-  },
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#091520', paddingHorizontal: '5%', paddingVertical: 12, gap: 7 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  body: { flex: 1, flexDirection: 'row', gap: 8 },
+  pitch: { flex: 1, borderRadius: 10, overflow: 'hidden' },
+  panel: { width: '25%', minWidth: 142, maxWidth: 225, backgroundColor: '#122436', borderRadius: 9, overflow: 'hidden' },
+  heading: { color: '#A6BCD2', fontWeight: '800', fontSize: 10, padding: 8 },
+  roles: { flex: 1, flexDirection: 'row', gap: 4 },
+  button: { paddingHorizontal: 9, paddingVertical: 10, borderRadius: 7, backgroundColor: '#20384B' },
+  row: { padding: 7, borderTopWidth: 1, borderColor: '#274056', gap: 3 },
+  active: { backgroundColor: '#08725F' },
+  pending: { backgroundColor: '#13423F' },
+  disabled: { opacity: 0.45 },
+  hint: { flex: 1, color: '#ACC4D8', fontSize: 11 },
+  name: { flex: 1, color: '#F1F7FF', fontSize: 11 },
+  label: { color: '#F1F7FF', fontSize: 11, fontWeight: '700' },
+  detail: { color: '#ACC4D8', fontSize: 10 },
+  warning: { color: '#FFAC8B', fontWeight: '700' },
+  pos: { color: '#7EDBDD', fontSize: 10, fontWeight: '700' },
+  accent: { color: '#5CE1B8', fontSize: 11, fontWeight: '700' },
 });

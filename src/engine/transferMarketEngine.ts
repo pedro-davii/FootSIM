@@ -1,5 +1,9 @@
+import { payroll, salaryAsk, sign } from './contracts';
 import { Team } from '../types/game';
 import {
+  createInitialClubRosters,
+  computeInitialBudget,
+  POSITION_DEPTH,
   computeInitialPotential,
   computePlayerMarketValue,
   formatMoneyBRL,
@@ -180,6 +184,7 @@ function hashStr(str: string): number {
 
 /** Cláusula de rescisão determinística (1.7x a 2.4x o valor de mercado) */
 export function computeReleaseClause(player: RosterPlayer): number {
+  if (player.contract) return player.contract.clause;
   const baseVal = computePlayerMarketValue(player);
   const mult = 1.7 + ((hashStr(`${player.id}-rc`) % 70) / 100);
   return Math.round(baseVal * mult * 10) / 10;
@@ -285,6 +290,9 @@ export function generateFreeAgents(year: number, count = 14): RosterPlayer[] {
     const last = FREE_AGENT_LAST[(seed >> 3) % FREE_AGENT_LAST.length];
     const tpl = templates[i % templates.length];
     const age = 20 + (seed % 14); // 20..33
+    const birthMonth = 1 + ((seed >> 5) % 12);
+    const birthDay = 1 + ((seed >> 9) % 28);
+    const birthDate = `${String(birthDay).padStart(2, '0')}/${String(birthMonth).padStart(2, '0')}/${year - age}`;
     const ovr = 72 + (seed % 11); // 72..82
     const potential = Math.min(90, ovr + (age <= 23 ? 5 + (seed % 6) : 1));
     const baseStat = Math.max(9, Math.round((ovr - 45) * 0.46));
@@ -293,6 +301,7 @@ export function generateFreeAgents(year: number, count = 14): RosterPlayer[] {
       id: `free-${year}-${i}`,
       name: `${first} ${last}`,
       age,
+      birthDate,
       nationality: i % 3 === 0 ? 'Argentina' : 'Brasil',
       position: tpl.pos,
       positions: tpl.positions,
@@ -426,6 +435,8 @@ export function resolveScoutAssignment(
 export function evaluateBuyProposal(params: {
   player: RosterPlayer;
   sellerRoster: RosterPlayer[];
+  buyerId?: string;
+  sellerId?: string;
   offerAmount: number;
   installments: 1 | 2 | 3;
   isLoan: boolean;
@@ -449,6 +460,10 @@ export function evaluateBuyProposal(params: {
   const marketVal = computePlayerMarketValue(player);
   const clause = computeReleaseClause(player);
 
+  const depth = depthAt(sellerRoster, player.position);
+  if (sellerRoster.length <= 18 || (player.isGoalkeeper && depth <= -1)) {
+    return { status: 'rejected', message: 'O clube precisa manter 18 atletas e um goleiro.' };
+  }
   if (payReleaseClause && offerAmount >= clause) {
     return {
       status: 'accepted',
@@ -464,6 +479,9 @@ export function evaluateBuyProposal(params: {
   const isHighPotYouth = player.age <= 22 && pot >= 84;
 
   if (isLoan) {
+    if (depth <= 0) {
+      return { status: 'rejected', message: 'O clube não tem reposição suficiente nessa posição para emprestar o atleta.' };
+    }
     if (isKeyPlayer) {
       return {
         status: 'rejected',
@@ -496,7 +514,14 @@ export function evaluateBuyProposal(params: {
 
   // Valor mínimo aceito pelo clube vendedor
   let askingMult = 1.04;
+  if (depth < 0) askingMult += 0.24;
+  if (depth > 0 && !isKeyPlayer) askingMult -= 0.10;
+  if (player.age >= 32 && depth > 0) askingMult -= 0.08;
   if (isKeyPlayer) askingMult += 0.18;
+  // Um salto de patamar facilita o acordo, mas a revelação ainda rende um prêmio.
+  if (params.buyerId && params.sellerId && stepUp(params.buyerId, params.sellerId)) {
+    askingMult -= isKeyPlayer ? 0.12 : 0.05;
+  }
   if (isHighPotYouth) askingMult += 0.14;
   if (installments === 2) askingMult += 0.06;
   if (installments === 3) askingMult += 0.12;
@@ -533,14 +558,94 @@ export function evaluateBuyProposal(params: {
   };
 }
 
+// A força inicial representa a estrutura financeira. O elenco atual também pesa.
+const baseFunds: Record<string, number> = {};
+for (const [id, roster] of Object.entries(createInitialClubRosters())) {
+  baseFunds[id] = computeInitialBudget(roster);
+}
+
+function stepUp(buyer: string, seller: string) {
+  return (baseFunds[buyer] ?? 0) - (baseFunds[seller] ?? 0) >= 30;
+}
+
+export function annualBudgets(rosters: Record<string, RosterPlayer[]>, previous?: Record<string, number>) {
+  const budgets: Record<string, number> = {};
+  for (const [club, roster] of Object.entries(rosters)) {
+    const current = computeInitialBudget(roster);
+    const base = baseFunds[club] ?? current;
+    // A valorização do elenco não se converte integralmente em receita recorrente.
+    const retained = Math.min(25, base * 0.2, (previous?.[club] ?? 0) * 0.25);
+    budgets[club] = Math.round((base * 0.85 + current * 0.15 + retained) * 10) / 10;
+  }
+  return budgets;
+}
+
+type SeasonNumbers = Record<string, {
+  matches?: number;
+  goals: number;
+  assists: number;
+  cleanSheets?: number;
+}>;
+
+export function performanceScores(stats: SeasonNumbers) {
+  const scores: Record<string, number> = {};
+  for (const [id, st] of Object.entries(stats)) {
+    const games = st.matches ?? 0;
+    const production = st.goals + st.assists + (st.cleanSheets ?? 0);
+    scores[id] = Math.min(4, games / 6) + Math.min(7, production * 0.55);
+  }
+  return scores;
+}
+
+function profile(roster: RosterPlayer[]) {
+  const sorted = [...roster].sort((a,b) => b.ovr - a.ovr);
+  const positions: Record<string, RosterPlayer[]> = {};
+  for (const p of sorted) (positions[p.position] ??= []).push(p);
+  return { size: roster.length, positions, starOvr: sorted[2]?.ovr ?? 99,
+    firstTeam: sorted[10]?.ovr ?? 68, keyOvr: sorted[4]?.ovr ?? 99 };
+}
+
+function depthAt(roster: RosterPlayer[], position: string) {
+  return roster.filter(p => p.position === position).length - (POSITION_DEPTH[position] ?? 2);
+}
+
+// Um reforço precisa cobrir uma carência, melhorar o time ou oferecer sucessão.
+function recruitment(team: ReturnType<typeof profile>, player: RosterPlayer, risingStar = false) {
+  const options = team.positions[player.position] ?? [];
+  const depth = options.length - (POSITION_DEPTH[player.position] ?? 2);
+  const best = options[0];
+  const reference = player.position === 'ZAG' ? options[1] ?? best : best;
+  const gain = player.ovr - (reference?.ovr ?? team.firstTeam);
+  const upside = player.age <= 23 ? Math.max(0, (player.potential ?? player.ovr) - player.ovr) : 0;
+  const successor = best && best.age >= 30 && player.age <= 25 && gain + upside >= -2;
+  const rotation = depth < 0 && gain >= -9;
+  const upgrade = gain >= 1 || (!best && player.ovr >= team.firstTeam - 7);
+  const prospect = risingStar && gain >= -5 && player.ovr >= team.firstTeam - 3;
+  if (team.size >= 36 || depth >= 2 || (!rotation && !upgrade && !successor && !prospect)) return -Infinity;
+  if (depth > 0 && gain < 2 && !successor) return -Infinity;
+  return 7 + Math.min(14, gain * 1.7) - depth * 7 + Math.min(6, upside)
+    + (successor ? 9 : 0) + (prospect ? 10 : 0) - Math.max(0, player.age - 30) * 2;
+}
+
+export function acceptsCounter(roster: RosterPlayer[], player: RosterPlayer, amount: number, budget: number) {
+  const interest = recruitment(profile(roster), player, player.ovr >= 75);
+  const ceiling = computePlayerMarketValue(player) * (1 + Math.min(0.28, interest * 0.012));
+  return interest > 0 && amount <= budget && amount <= ceiling;
+}
+
 /** Gera 0..1 proposta da IA por um jogador do usuário durante a janela aberta */
 export function maybeGenerateIncomingOffer(params: {
+  wageLimits?: Record<string, number>;
   round: number;
   userTeamId: string;
   userRoster: RosterPlayer[];
   transferListedIds: string[];
+  loanListedIds?: string[];
   allTeams: Team[];
   existingOffers: IncomingOffer[];
+  form?: Record<string, number>;
+  clubRosters: Record<string, RosterPlayer[]>;
+  budgets: Record<string, number>;
 }): IncomingOffer | null {
   const {
     round,
@@ -554,26 +659,43 @@ export function maybeGenerateIncomingOffer(params: {
   if (userRoster.length <= 18 || existingOffers.length >= 4) return null;
 
   const listedSet = new Set(transferListedIds);
-  const hasListed = listedSet.size > 0;
-  const prob = hasListed ? 0.52 : 0.28;
+  const loans = new Set(params.loanListedIds);
+  const hasListed = listedSet.size + loans.size > 0;
+  const prob = hasListed ? 0.82 : 0.52;
   if (Math.random() > prob) return null;
 
   const existingPids = new Set(existingOffers.map((o) => o.playerId));
-  const pool = userRoster.filter((p) => !existingPids.has(p.id));
+  const seller = profile(userRoster);
+  const pool = userRoster.filter(p => !existingPids.has(p.id) &&
+    (!p.isGoalkeeper || seller.positions.GOL.length > 1));
   if (pool.length === 0) return null;
 
-  // Prioriza quem está na lista de transferíveis ou destaques
-  const listedPool = pool.filter((p) => listedSet.has(p.id));
-  const target =
-    listedPool.length > 0 && Math.random() < 0.72
-      ? listedPool[Math.floor(Math.random() * listedPool.length)]
-      : pool[Math.floor(Math.random() * Math.min(12, pool.length))];
-
-  const otherClubs = allTeams.filter((t) => t.id !== userTeamId);
-  const buyer = otherClubs[Math.floor(Math.random() * otherClubs.length)];
-  const val = computePlayerMarketValue(target);
-  const mult = 0.88 + Math.random() * 0.28; // 0.88x a 1.16x
-  const amount = Math.max(1.2, Math.round(val * mult * 10) / 10);
+  let choice: { buyer: Team; target: RosterPlayer; amount: number; score: number } | undefined;
+  for (const buyer of allTeams) {
+    if (buyer.id === userTeamId || existingOffers.some(o => o.fromClubId === buyer.id)) continue;
+    const roster = params.clubRosters[buyer.id];
+    if (!roster) continue;
+    const buying = profile(roster);
+    const wageRoom = (params.wageLimits?.[buyer.id] ?? Infinity)-payroll(roster);
+    for (const target of pool) {
+      const isLoan = loans.has(target.id);
+      const salary = isLoan ? target.contract?.monthly ?? salaryAsk(target) : salaryAsk(target);
+      if (salary > wageRoom) continue;
+      const standout = target.ovr >= Math.max(75, seller.starOvr) && stepUp(buyer.id, userTeamId);
+      const interest = recruitment(buying, target, standout);
+      if (interest <= 0) continue;
+      const listed = isLoan || listedSet.has(target.id);
+      const value = computePlayerMarketValue(target);
+      const amount = isLoan ? Math.max(0.1, Math.round(value * 1.4) / 10)
+        : Math.round(value * ((listed ? 0.88 : standout ? 1.04 : 0.97) + Math.min(0.14, interest / 160)) * 10) / 10;
+      if (amount > params.budgets[buyer.id]) continue;
+      const score = interest + (listed ? 18 : 0) + (standout ? 10 : 0)
+        + (params.form?.[target.id] ?? 0) + Math.random() * 10;
+      if (!choice || score > choice.score) choice = { buyer, target, amount, score };
+    }
+  }
+  if (!choice) return null;
+  const { buyer, target, amount } = choice;
   const installments: 1 | 2 | 3 =
     Math.random() < 0.55 ? 1 : Math.random() < 0.7 ? 2 : 3;
 
@@ -587,12 +709,20 @@ export function maybeGenerateIncomingOffer(params: {
     fromClubId: buyer.id,
     fromClubName: buyer.name,
     amount,
-    installments,
+    isLoan: loans.has(target.id),
+    installments: loans.has(target.id) ? 1 : installments,
   };
 }
 
-/** Simula 1–2 transferências reais entre os outros 19 clubes da IA durante a janela */
+/** Rodada de mercado entre os clubes da IA. Compras e vendas acumulam nas duas janelas. */
 export function simulateAiToAiTransfers(params: {
+  date?: string;
+  wageLimits?: Record<string,number>;
+  budgets: Record<string, number>;
+  pendingOffers: IncomingOffer[];
+  history?: TransferRecord[];
+  previousSeller?: Record<string, string>;
+  form?: Record<string, number>;
   round: number;
   userTeamId: string;
   clubRosters: Record<string, RosterPlayer[]>;
@@ -600,47 +730,100 @@ export function simulateAiToAiTransfers(params: {
 }): {
   nextRosters: Record<string, RosterPlayer[]>;
   newTransfers: TransferRecord[];
+  budgets: Record<string, number>;
 } {
   const { round, userTeamId, clubRosters, allTeams } = params;
-  const nextRosters: Record<string, RosterPlayer[]> = {};
-  for (const [k, v] of Object.entries(clubRosters)) {
-    nextRosters[k] = [...v];
-  }
+  const nextRosters = { ...clubRosters };
+  const budgets = { ...params.budgets };
   const newTransfers: TransferRecord[] = [];
+  const aiClubs = allTeams.filter(t => t.id !== userTeamId);
+  const profiles = new Map(aiClubs.map(t => [t.id, profile(nextRosters[t.id])]));
+  const moved = new Set<string>();
+  const purchases: Record<string, number> = {};
+  const sales: Record<string, number> = {};
+  const starsSold = new Set<string>();
+  const reserved: Record<string, number> = {};
+  for (const o of params.pendingOffers) reserved[o.fromClubId] = (reserved[o.fromClubId] ?? 0) + o.amount;
+  function register(tr: TransferRecord) {
+    if (tr.playerId) moved.add(tr.playerId);
+    if (tr.buyerId) purchases[tr.buyerId] = (purchases[tr.buyerId] ?? 0) + 1;
+    if (tr.sellerId) {
+      sales[tr.sellerId] = (sales[tr.sellerId] ?? 0) + 1;
+      // As duas janelas ocorrem em semestres diferentes.
+      if (tr.standout && (tr.round <= 19) === (round <= 19)) starsSold.add(tr.sellerId);
+    }
+  }
+  for (const tr of params.history ?? []) register(tr);
 
-  const aiClubs = allTeams.filter((t) => t.id !== userTeamId);
-  const attempts = Math.random() < 0.65 ? 1 : 2;
+  const buyers = aiClubs.filter(t => (purchases[t.id] ?? 0) < 5);
+  const attempts = 5 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < attempts && buyers.length; i++) {
+    const [buyer] = buyers.splice(Math.floor(Math.random() * buyers.length), 1);
+    const wageRoom = (params.wageLimits?.[buyer.id] ?? Infinity) - payroll(nextRosters[buyer.id]);
+    const funds = budgets[buyer.id] - (reserved[buyer.id] ?? 0);
+    const buying = profiles.get(buyer.id)!;
+    // Reserva para salários e reposições: uma venda excepcional não banca sozinha um contrato caro.
+    const base = baseFunds[buyer.id] ?? funds;
+    const dealBudget = Math.min(funds, 0.48 * base + 0.12 * funds + 0.45 * Math.max(0, base - 60));
+    if (funds < 1 || buying.size >= 36) continue;
+    let best: { seller: Team; player: RosterPlayer; fee: number; score: number; standout: boolean } | undefined;
+    for (const seller of aiClubs) {
+      const selling = profiles.get(seller.id)!;
+      if (seller.id === buyer.id || selling.size <= 21 || (sales[seller.id] ?? 0) >= 5) continue;
+      const jump = stepUp(buyer.id, seller.id);
+      const reverse = stepUp(seller.id, buyer.id);
+      for (const player of nextRosters[seller.id]) {
+        if (player.contract && player.contract.clubId !== seller.id) continue;
+        if (moved.has(player.id) || params.previousSeller?.[player.id] === buyer.id) continue;
+        const group = selling.positions[player.position];
+        const depth = group.length - (POSITION_DEPTH[player.position] ?? 2);
+        if (group.length <= (player.isGoalkeeper || player.position === 'ZAG' ? 2 : 1)) continue;
+        const standout = player.ovr >= selling.starOvr;
+        const key = player.ovr >= selling.keyOvr;
+        const coveted = standout && jump && player.ovr >= 75 && player.age <= 30;
+        if (standout && starsSold.has(seller.id)) continue;
+        if (key && !jump && (depth < 0 || reverse || (depth === 0 && player.age < 29))) continue;
+        if (depth < 0 && !coveted) continue;
+        const interest = recruitment(buying, player, coveted);
+        if (interest <= 0) continue;
+        if (salaryAsk(player)>wageRoom) continue;
+        const form = params.form?.[player.id] ?? 0;
+        const reserve = group[0] !== player && !key;
+        const price = 1 + (key ? 0.18 : 0) + (depth < 0 ? 0.12 : 0)
+          + (player.age <= 23 ? 0.08 : 0) + form * 0.009
+          - (reserve && depth > 0 ? 0.15 : 0) - (player.age >= 31 ? 0.09 : 0);
+        const fee = Math.min(computeReleaseClause(player), Math.round(computePlayerMarketValue(player) * price * 10) / 10);
+        if (fee > dealBudget || (reverse && !reserve && player.age < 30)) continue;
+        const replacing = (sales[buyer.id] ?? 0) > (purchases[buyer.id] ?? 0);
+        const score = interest + form + (coveted ? 14 : 0) + (reverse && reserve ? 5 : 0)
+          + (replacing && player.ovr >= buying.firstTeam ? 6 : 0)
+          - 8 * fee / funds - (key && !jump ? 12 : 0) + Math.random() * 12;
+        if (score > 6 && (!best || score > best.score)) best = { seller, player, fee, score, standout };
+      }
+    }
+    if (!best) continue;
+    const { seller, player, fee, standout } = best;
+    budgets[buyer.id] = Math.round((budgets[buyer.id] - fee) * 10) / 10;
+    budgets[seller.id] = Math.round((budgets[seller.id] + fee) * 10) / 10;
+    nextRosters[seller.id] = nextRosters[seller.id].filter(p => p.id !== player.id);
+    const signed = sign(player,buyer.id,nextRosters[buyer.id],params.date ?? '2027-01-06');
+    nextRosters[buyer.id] = [...nextRosters[buyer.id], signed].sort((a,b) => b.ovr - a.ovr);
+    profiles.set(buyer.id, profile(nextRosters[buyer.id]));
+    profiles.set(seller.id, profile(nextRosters[seller.id]));
 
-  for (let i = 0; i < attempts; i += 1) {
-    if (Math.random() > 0.55) continue;
-    const seller = aiClubs[Math.floor(Math.random() * aiClubs.length)];
-    const buyer = aiClubs[Math.floor(Math.random() * aiClubs.length)];
-    if (!seller || !buyer || seller.id === buyer.id) continue;
-
-    const sRoster = nextRosters[seller.id] ?? [];
-    const bRoster = nextRosters[buyer.id] ?? [];
-    if (sRoster.length <= 20 || bRoster.length >= 36) continue;
-
-    // Escolhe um jogador do meio do elenco (evita desmontar todo o top 3)
-    const idx = 3 + Math.floor(Math.random() * Math.max(1, sRoster.length - 5));
-    const player = sRoster[idx];
-    if (!player) continue;
-
-    nextRosters[seller.id] = sRoster.filter((p) => p.id !== player.id);
-    nextRosters[buyer.id] = [...bRoster, player].sort((a, b) => b.ovr - a.ovr);
-
-    const fee = computePlayerMarketValue(player);
     newTransfers.push({
       id: `tr-ai-${round}-${player.id}-${Date.now()}-${i}`,
       round,
       type: 'buy',
-      playerName: `${player.name} (${buyer.shortName})`,
+      playerName: player.name,
+      playerId: player.id, buyerId: buyer.id, sellerId: seller.id, standout,
       position: player.position,
       ovr: player.ovr,
       otherClubName: seller.name,
       fee,
     });
+    register(newTransfers[newTransfers.length - 1]);
   }
 
-  return { nextRosters, newTransfers };
+  return { nextRosters, newTransfers, budgets };
 }

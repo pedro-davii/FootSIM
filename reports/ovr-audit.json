@@ -1,0 +1,213 @@
+{
+  "pairs": 1000,
+  "result": [
+    {
+      "mode": "2D",
+      "gap": 0,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 375,
+          "draw": 314,
+          "loss": 311,
+          "goals": 1161,
+          "conceded": 994
+        },
+        {
+          "side": "away",
+          "win": 294,
+          "draw": 310,
+          "loss": 396,
+          "goals": 971,
+          "conceded": 1206
+        }
+      ],
+      "net": -0.019,
+      "margin95": 0.01814717891305703
+    },
+    {
+      "mode": "2D",
+      "gap": 0,
+      "morale": 90,
+      "captain": true,
+      "totals": [
+        {
+          "side": "home",
+          "win": 432,
+          "draw": 307,
+          "loss": 261,
+          "goals": 1291,
+          "conceded": 938
+        },
+        {
+          "side": "away",
+          "win": 315,
+          "draw": 300,
+          "loss": 385,
+          "goals": 998,
+          "conceded": 1127
+        }
+      ],
+      "net": 0.0505,
+      "margin95": 0.03519945398953212
+    },
+    {
+      "mode": "2D",
+      "gap": 0,
+      "morale": 30,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 357,
+          "draw": 329,
+          "loss": 314,
+          "goals": 1118,
+          "conceded": 1036
+        },
+        {
+          "side": "away",
+          "win": 260,
+          "draw": 290,
+          "loss": 450,
+          "goals": 907,
+          "conceded": 1258
+        }
+      ],
+      "net": -0.0735,
+      "margin95": 0.034684851958100574
+    },
+    {
+      "mode": "2D",
+      "gap": 5,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 667,
+          "draw": 230,
+          "loss": 103,
+          "goals": 1870,
+          "conceded": 609
+        },
+        {
+          "side": "away",
+          "win": 522,
+          "draw": 292,
+          "loss": 186,
+          "goals": 1435,
+          "conceded": 782
+        }
+      ],
+      "net": 0.45,
+      "margin95": 0.03165025337242241
+    },
+    {
+      "mode": "2D",
+      "gap": -5,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 184,
+          "draw": 290,
+          "loss": 526,
+          "goals": 759,
+          "conceded": 1387
+        },
+        {
+          "side": "away",
+          "win": 103,
+          "draw": 244,
+          "loss": 653,
+          "goals": 588,
+          "conceded": 1711
+        }
+      ],
+      "net": -0.446,
+      "margin95": 0.0315031417852623
+    },
+    {
+      "mode": "rápido",
+      "gap": 0,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 412,
+          "draw": 285,
+          "loss": 303,
+          "goals": 1310,
+          "conceded": 1104
+        },
+        {
+          "side": "away",
+          "win": 303,
+          "draw": 285,
+          "loss": 412,
+          "goals": 1104,
+          "conceded": 1310
+        }
+      ],
+      "net": 0,
+      "margin95": 0
+    },
+    {
+      "mode": "rápido",
+      "gap": 5,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 538,
+          "draw": 259,
+          "loss": 203,
+          "goals": 1604,
+          "conceded": 877
+        },
+        {
+          "side": "away",
+          "win": 441,
+          "draw": 268,
+          "loss": 291,
+          "goals": 1342,
+          "conceded": 1059
+        }
+      ],
+      "net": 0.2425,
+      "margin95": 0.024448935773576395
+    },
+    {
+      "mode": "rápido",
+      "gap": -5,
+      "morale": 70,
+      "captain": false,
+      "totals": [
+        {
+          "side": "home",
+          "win": 291,
+          "draw": 270,
+          "loss": 439,
+          "goals": 1059,
+          "conceded": 1339
+        },
+        {
+          "side": "away",
+          "win": 203,
+          "draw": 260,
+          "loss": 537,
+          "goals": 877,
+          "conceded": 1600
+        }
+      ],
+      "net": -0.241,
+      "margin95": 0.024486282045431195
+    }
+  ]
+}

@@ -43,6 +43,7 @@ export type MatchEventType =
   | 'second_yellow'
   | 'red_card'
   | 'injury'
+  | 'tactical_change'
   | 'substitution'
   | 'half_time'
   | 'second_half_start'
@@ -114,6 +115,7 @@ export interface MatchInterruption {
 }
 
 export interface MatchTeamInput {
+  morale?: number;
   team: Team;
   kit: TeamKit;
   starters: Player[];
@@ -126,6 +128,7 @@ export interface MatchTeamInput {
 }
 
 export interface MatchState {
+  participants?: Record<TeamSide, Pick<Player, 'id' | 'name' | 'isGoalkeeper'>[]>;
   phase: MatchPhase;
   /** Minuto base atual (0..90) */
   minute: number;

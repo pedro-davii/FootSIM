@@ -1,3 +1,4 @@
+import { legacyCupRoster } from '../engine/divisions';
 import React, { useMemo } from 'react';
 import {
   Modal,
@@ -62,12 +63,12 @@ export function OpponentScoutModal({
   onClose,
 }: OpponentScoutModalProps) {
   const oppSquad = useMemo(() => {
-    const dynRoster = season.clubRosters[opponentTeam.id];
+    const dynRoster = season.clubRosters[opponentTeam.id] ?? legacyCupRoster(opponentTeam.id,season.year);
     if (dynRoster && dynRoster.length >= 11) {
       return buildBestSquadFromRoster(dynRoster, season.playerCondition);
     }
     return getSquadForClub(opponentTeam.id);
-  }, [opponentTeam.id, season.clubRosters, season.playerCondition]);
+  }, [opponentTeam.id, season.clubRosters, season.playerCondition,season.year]);
 
   const mySec = useMemo(() => computeSectors(userStarters), [userStarters]);
   const oppSec = useMemo(
@@ -75,11 +76,13 @@ export function OpponentScoutModal({
     [oppSquad.starters]
   );
 
-  const oppStandingIdx = season.standings.findIndex(
+  const sameLeague = season.standings.some(s=>s.clubId===opponentTeam.id);
+  const table = sameLeague ? season.standings : season.otherStandings;
+  const oppStandingIdx = table.findIndex(
     (s) => s.clubId === opponentTeam.id
   );
   const oppStanding =
-    oppStandingIdx >= 0 ? season.standings[oppStandingIdx] : undefined;
+    oppStandingIdx >= 0 ? table[oppStandingIdx] : undefined;
 
   const oppTopScorer = useMemo(
     () =>
@@ -90,7 +93,7 @@ export function OpponentScoutModal({
   );
 
   const oppRecent = useMemo(() => {
-    return season.fixtures
+    return (sameLeague ? season.fixtures : season.otherFixtures)
       .filter(
         (f) =>
           f.played &&
@@ -103,7 +106,7 @@ export function OpponentScoutModal({
         const ga = (isH ? f.awayGoals : f.homeGoals) ?? 0;
         return gf > ga ? 'V' : gf < ga ? 'D' : 'E';
       });
-  }, [season.fixtures, opponentTeam.id]);
+  }, [season.fixtures, season.otherFixtures,sameLeague, opponentTeam.id]);
 
   const rows: { label: string; mine: number; opp: number }[] = [
     { label: 'Ataque', mine: mySec.att, opp: oppSec.att },
@@ -129,7 +132,7 @@ export function OpponentScoutModal({
                 <Text style={styles.kicker}>RELATÓRIO DO RIVAL</Text>
                 <Text style={styles.title}>{opponentTeam.name}</Text>
                 <Text style={styles.sub}>
-                  {oppStandingIdx >= 0 ? `${oppStandingIdx + 1}º lugar` : 'Série A'}{' '}
+                  {oppStandingIdx >= 0 ? `${oppStandingIdx + 1}º lugar` : 'Copa do Brasil'}{' '}
                   · {oppStanding?.points ?? 0} pts ·{' '}
                   {opponentTeam.stadium ?? 'Estádio'}
                 </Text>

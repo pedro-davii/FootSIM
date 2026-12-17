@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
@@ -34,20 +34,61 @@ export default function App() {
   const [activeSession, setActiveSession] =
     useState<ActiveCareerSession | null>(null);
 
+  const [saveState,setSaveState] = useState<'Salvo'|'Salvando…'|'Não salvo'>('Salvo');
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCareerUpdated = useCallback((updated: StoredCareer) => {
-    setActiveSession((prev) =>
-      prev ? { ...prev, career: updated } : prev
-    );
-    // Debounce de 200ms evita race conditions ao arrastar jogadores no campo tático
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(() => {
-      saveCareer(updated).catch(() => {});
-    }, 200);
+  const pending = useRef<StoredCareer | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
+
+  const flush = useCallback((): Promise<boolean> => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    if (saving.current) return saving.current;
+    if (!pending.current) return Promise.resolve(true);
+    setSaveState('Salvando…');
+    saving.current = (async () => {
+      try {
+        while (pending.current) {
+          const snapshot = pending.current;
+          await saveCareer(snapshot);
+          if (pending.current === snapshot) pending.current = null;
+        }
+        setSaveState('Salvo');
+        return true;
+      } catch (error) {
+        setSaveState('Não salvo');
+        const reason = error instanceof Error ? error.message : String(error);
+        Alert.alert('Carreira não salva', 'Seu progresso continua aberto. Tente novamente antes de sair.\n\n'+reason.slice(0,220), [
+          { text: 'Voltar ao jogo' },
+          { text: 'Tentar novamente', onPress: () => { void flush(); } },
+        ]);
+        return false;
+      } finally {
+        saving.current = null;
+      }
+    })();
+    return saving.current;
   }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') void flush();
+    });
+    return () => {
+      subscription.remove();
+      void flush();
+    };
+  }, [flush]);
+
+  const handleCareerUpdated = useCallback((updated: StoredCareer) => {
+    setActiveSession(prev => prev ? { ...prev, career: updated } : prev);
+    pending.current = updated;
+    setSaveState('Salvando…');
+    // Limita o intervalo mesmo durante uma simulação contínua do calendário.
+    if (!saveTimerRef.current) {
+      saveTimerRef.current = setTimeout(() => { void flush(); }, 200);
+    }
+  }, [flush]);
 
   if (!fontsLoaded) {
     return (
@@ -64,8 +105,12 @@ export default function App() {
         <CareerHomeScreen
           team={activeSession.team}
           career={activeSession.career}
+          saveState={saveState}
+          retrySave={flush}
           onCareerUpdated={handleCareerUpdated}
-          onBackToMenu={() => setActiveSession(null)}
+          onBackToMenu={async () => {
+            if (await flush() && !pending.current) setActiveSession(null);
+          }}
         />
       ) : (
         <MainMenuScreen

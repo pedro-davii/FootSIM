@@ -1,12 +1,10 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
-  CUP_PRIZES,
-  CUP_SCHEDULE_AFTER_ROUND,
+  CUP_SCHEDULE_AFTER_ROUND, cupStages, eligibleStage,
   CupStage,
   CupState,
 } from '../engine/cupEngine';
-import { formatMoneyBRL } from '../engine/marketEngine';
 import { getTeamById } from '../engine/seasonEngine';
 import { TeamCrest } from './TeamCrest';
 import { TrophyIcon } from './Icons';
@@ -19,13 +17,6 @@ interface CupViewProps {
   onGoToCupMatch: () => void;
 }
 
-const STAGES: Exclude<CupStage, 'Encerrada'>[] = [
-  'Oitavas',
-  'Quartas',
-  'Semifinal',
-  'Final',
-];
-
 export function CupView({
   cup,
   pendingCupStage,
@@ -33,11 +24,16 @@ export function CupView({
   budget,
   onGoToCupMatch,
 }: CupViewProps) {
+  const stages = cupStages(cup);
+  const [selection, setSelection] = React.useState<{year:number; current:CupStage; stage:CupStage}>();
+  const visible = selection?.year === cup.year && selection.current === cup.stage
+    ? selection.stage : cup.stage === 'Encerrada' ? 'Final' : cup.stage;
+  const entry = stages.find(stage => eligibleStage(cup,userTeamId,stage));
   const championTeam = cup.championId ? getTeamById(cup.championId) : null;
 
   return (
     <View style={styles.root}>
-      {(pendingCupStage || championTeam) && (
+      {(
         <View style={styles.header}>
           {championTeam ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -47,7 +43,8 @@ export function CupView({
               </Text>
             </View>
           ) : (
-            <View />
+            <Text style={styles.sub}>{cup.userEliminated ? 'Eliminado' : !entry ? 'Não classificado' :
+              'Entrada · ' + entry}  ·  {cup.stage}</Text>
           )}
 
           {pendingCupStage && (
@@ -70,21 +67,27 @@ export function CupView({
         contentContainerStyle={styles.bracketContent}
         showsVerticalScrollIndicator={false}
       >
-        {STAGES.map((stage) => {
+        {stages.slice().reverse().map((stage) => {
           const stageMatches = cup.matches.filter((m) => m.stage === stage);
           if (stageMatches.length === 0) return null;
 
           return (
             <View key={stage} style={styles.stageCard}>
-              <View style={styles.stageHeader}>
-                <Text style={styles.stageTitle}>{stage.toUpperCase()}</Text>
+              <Pressable style={styles.stageHeader} accessibilityRole="button"
+                accessibilityState={{expanded: visible === stage}}
+                onPress={() => setSelection({year:cup.year, current:cup.stage, stage})}>
+                <Text style={styles.stageTitle}>{visible === stage ? "− " : "+ "}{stage.toUpperCase()}</Text>
                 <Text style={styles.stagePrize}>
                   após Rodada {CUP_SCHEDULE_AFTER_ROUND[stage]}
                 </Text>
-              </View>
+              </Pressable>
 
-              <View style={styles.matchesGrid}>
+              {visible === stage && <View style={styles.matchesGrid}>
                 {stageMatches.map((m) => {
+                  if (!m.homeTeamId || !m.awayTeamId) {
+                    const team = getTeamById(m.homeTeamId || m.awayTeamId);
+                    return <Text key={m.id} style={styles.teamName}>{team.name} · sem adversário</Text>;
+                  }
                   const home = getTeamById(m.homeTeamId);
                   const away = getTeamById(m.awayTeamId);
                   const isUser =
@@ -115,6 +118,7 @@ export function CupView({
                         <Text style={styles.scoreTxt}>
                           {m.played ? `${m.homeGoals} × ${m.awayGoals}` : '×'}
                         </Text>
+                        {m.carry && <Text style={styles.penTxt}>Ag. {m.carry.home+(m.homeGoals ?? 0)}–{m.carry.away+(m.awayGoals ?? 0)}</Text>}
                         {m.played && m.penalties && (
                           <Text style={styles.penTxt}>
                             ({m.penalties.home}–{m.penalties.away}p)
@@ -138,7 +142,7 @@ export function CupView({
                     </View>
                   );
                 })}
-              </View>
+              </View>}
             </View>
           );
         })}

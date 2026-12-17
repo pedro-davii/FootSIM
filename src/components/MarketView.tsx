@@ -1,3 +1,4 @@
+import { payroll, reais } from '../engine/contracts';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -33,9 +34,11 @@ import { ClosedDealPayload, NegotiationModal } from './NegotiationModal';
 import { PlayerDetailModal, PlayerWithMeta } from './PlayerDetailModal';
 
 interface MarketViewProps {
+  initialTab?: MarketTab;
+  initialPlayerId?:string;
   userTeam: Team;
   season: SeasonState;
-  onDealClosed: (deal: ClosedDealPayload) => void;
+  onDealClosed: (deal: ClosedDealPayload) => boolean;
   onSignFreeAgent: (player: RosterPlayer) => void;
   onStartScoutPlayer: (player: RosterPlayer, scoutId: string) => void;
   onHireScout: (scout: Scout) => void;
@@ -65,6 +68,8 @@ interface MarketListing {
 }
 
 export function MarketView({
+  initialTab = 'buscar',
+  initialPlayerId,
   userTeam,
   season,
   onDealClosed,
@@ -75,14 +80,22 @@ export function MarketView({
   onRespondIncomingOffer,
   onExerciseLoanOption,
 }: MarketViewProps) {
-  const [subTab, setSubTab] = useState<MarketTab>('buscar');
+  const [subTab, setSubTab] = useState<MarketTab>(()=>
+    initialPlayerId && season.freeAgents.some(p=>p.id===initialPlayerId) ? 'livres' : initialTab);
+  const [observed] = useState(()=>{
+    if (!initialPlayerId) return;
+    for (const roster of Object.values(season.clubRosters)) {
+      const player=roster.find(p=>p.id===initialPlayerId);
+      if (player) return player;
+    }
+  });
 
   // Filtros de busca (lista só aparece após o jogador clicar em "Buscar"!)
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(observed?.name??'');
   const [sector, setSector] = useState<SectorFilter>('TODOS');
   const [ageFilter, setAgeFilter] = useState<AgeFilter>('ANY');
   const [valueFilter, setValueFilter] = useState<ValueFilter>('ANY');
-  const [hasSearched, setHasSearched] = useState(false);
+  const [hasSearched, setHasSearched] = useState(!!observed);
 
   // Modais
   const [selectedDetail, setSelectedDetail] = useState<PlayerWithMeta | null>(
@@ -164,6 +177,7 @@ export function MarketView({
       if (clubId === userTeam.id) continue;
       const club = getTeamById(clubId);
       for (const player of players) {
+        if (player.contract && player.contract.clubId!==clubId) continue;
         if (!matchesSectorFilter(player.position, sector)) continue;
         if (ageFilter === 'U21' && player.age > 21) continue;
         if (ageFilter === 'U25' && player.age > 25) continue;
@@ -194,6 +208,10 @@ export function MarketView({
 
     return out
       .sort((a, b) => {
+        if (observed && query===observed.name && a.player.id!==b.player.id) {
+          if (a.player.id===observed.id) return -1;
+          if (b.player.id===observed.id) return 1;
+        }
         const ak = isPlayerScouted(a.player, season.scoutReports) ? 1 : 0;
         const bk = isPlayerScouted(b.player, season.scoutReports) ? 1 : 0;
         if (ak !== bk) return bk - ak;
@@ -201,7 +219,7 @@ export function MarketView({
       })
       .slice(0, 60);
   }, [
-    hasSearched,
+    hasSearched,observed,
     season.clubRosters,
     season.scoutReports,
     season.budget,
@@ -222,7 +240,7 @@ export function MarketView({
     }
     const list = season.clubRosters[clubId] ?? [];
     const p = list.find((x) => x.id === playerId);
-    if (!p) return null;
+    if (!p || (p.contract && p.contract.clubId!==clubId)) return null;
     return { player: p, clubName: getTeamById(clubId).name };
   };
 
@@ -256,6 +274,10 @@ export function MarketView({
           </View>
         </View>
 
+        <View style={styles.budgetPill}>
+          <Text style={styles.budgetLabel}>FOLHA LIVRE / MÊS</Text>
+          <Text style={styles.budgetVal}>{reais(season.wages.limits[userTeam.id]-payroll(season.clubRosters[userTeam.id]))}</Text>
+        </View>
         <View style={styles.budgetPill}>
           <Text style={styles.budgetLabel}>CAIXA</Text>
           <Text style={styles.budgetVal}>{formatMoneyBRL(season.budget)}</Text>
@@ -724,7 +746,7 @@ export function MarketView({
                       {off.playerName} ({off.playerPos} · OVR {off.playerOvr})
                     </Text>
                     <Text style={styles.metaTxt}>
-                      {off.fromClubName} ofereceu{' '}
+                      {off.fromClubName} · {off.isLoan ? 'Empréstimo até o fim da temporada · Salário integral pelo destino' : 'Compra'} · {' '}
                       <Text style={{ color: '#5CE1B8', fontWeight: 'bold' }}>
                         {formatMoneyBRL(off.amount)}
                       </Text>
@@ -740,7 +762,7 @@ export function MarketView({
                     >
                       <Text style={styles.buyBtnTxt}>Aceitar</Text>
                     </Pressable>
-                    {!off.countered && (
+                    {!off.isLoan && !off.countered && (
                       <Pressable
                         onPress={() => onRespondIncomingOffer(off, 'counter')}
                         style={styles.scoutBtn}
@@ -770,13 +792,13 @@ export function MarketView({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.nameTxt}>{loan.playerName}</Text>
                     <Text style={styles.metaTxt}>
-                      Emprestado pelo {loan.fromClubName}
+                      {loan.fromClubId===userTeam.id ? 'Emprestado ao '+getTeamById(loan.toClubId).name : 'Emprestado pelo '+loan.fromClubName}
                       {loan.buyOptionFee
                         ? ` · Opção de compra: ${formatMoneyBRL(loan.buyOptionFee)}`
                         : ' · Sem opção de compra'}
                     </Text>
                   </View>
-                  {loan.buyOptionFee && (
+                  {loan.toClubId===userTeam.id && loan.buyOptionFee && (
                     <Pressable
                       onPress={() => onExerciseLoanOption(loan)}
                       style={styles.buyBtn}
@@ -831,7 +853,8 @@ export function MarketView({
               Nenhum jogador livre disponível nesta temporada.
             </Text>
           ) : (
-            season.freeAgents.map((fa) => {
+            (initialPlayerId ? [...season.freeAgents].sort((a,b)=>
+              Number(b.id===initialPlayerId)-Number(a.id===initialPlayerId)) : season.freeAgents).map((fa) => {
               const rep = season.scoutReports[fa.id];
               const isKnown = isPlayerScouted(fa, season.scoutReports);
               const isScouting = Boolean(rep && !rep.completed);
@@ -919,7 +942,7 @@ export function MarketView({
                       tr.type === 'buy' ? styles.typeBuyTxt : styles.typeSellTxt,
                     ]}
                   >
-                    {tr.type === 'buy' ? 'COMPRA' : 'VENDA'}
+                    {tr.id.startsWith('tr-ai-') ? 'LIGA' : tr.type === 'buy' ? 'COMPRA' : 'VENDA'}
                   </Text>
                 </View>
                 <View style={styles.infoCol}>
@@ -928,6 +951,7 @@ export function MarketView({
                   </Text>
                   <Text style={styles.metaTxt}>
                     Rodada {tr.round} · {tr.otherClubName}
+                    {tr.buyerId && tr.id.startsWith('tr-ai-') ? ' → ' + getTeamById(tr.buyerId).name : ''}
                   </Text>
                 </View>
                 <Text style={styles.feeTxt}>{formatMoneyBRL(tr.fee)}</Text>
@@ -1080,7 +1104,9 @@ export function MarketView({
       </Modal>
 
       {/* Modal de Negociação */}
-      <NegotiationModal
+      {negotiating && <NegotiationModal
+        key={negotiating.player.id}
+        buyerId={userTeam.id}
         visible={Boolean(negotiating)}
         player={negotiating?.player ?? null}
         fromClubId={negotiating?.clubId ?? ''}
@@ -1092,7 +1118,7 @@ export function MarketView({
         windowOpen={windowStatus.isOpen}
         onDealClosed={onDealClosed}
         onClose={() => setNegotiating(null)}
-      />
+      />}
 
       {/* Modal de Detalhes + Comparação */}
       <PlayerDetailModal

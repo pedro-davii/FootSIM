@@ -23,12 +23,80 @@ import {
   TACTICAL_STYLES,
   TacticalStyle,
 } from '../data/squadMock';
+import { startingCaptain } from '../engine/matchBalance';
 import { RosterPlayer } from '../engine/marketEngine';
 import { getEffectiveOvrForPosition } from '../engine/positionFit';
 import { Team } from '../types/game';
 import { SetPieceTakers, TeamLineupConfig } from '../types/match';
 import { TeamJersey } from './TeamJersey';
-import { SparklesIcon } from './Icons';
+import { SparklesIcon, SuspensionIcon } from './Icons';
+
+export function PitchMarkings() {
+  return (
+    <Svg
+      width="100%"
+      height="100%"
+      viewBox="0 0 600 340"
+      preserveAspectRatio="none"
+      style={StyleSheet.absoluteFill}
+    >
+      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+        <Rect
+          key={i}
+          x={i * 75}
+          y={0}
+          width={75}
+          height={340}
+          fill={i % 2 === 0 ? '#142636' : '#172C3E'}
+        />
+      ))}
+
+      <Rect
+        x="14"
+        y="14"
+        width="572"
+        height="312"
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.5"
+      />
+      <Line
+        x1="300"
+        y1="14"
+        x2="300"
+        y2="326"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.5"
+      />
+      <Circle
+        cx="300"
+        cy="170"
+        r="48"
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.5"
+      />
+      <Rect
+        x="14"
+        y="88"
+        width="82"
+        height="164"
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.5"
+      />
+      <Rect
+        x="504"
+        y="88"
+        width="82"
+        height="164"
+        fill="none"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.5"
+      />
+    </Svg>
+  );
+}
 
 interface TacticsViewProps {
   team: Team;
@@ -41,44 +109,7 @@ interface TacticsViewProps {
   onOpenScout?: () => void;
   onLineupChange?: (lineup: TeamLineupConfig) => void;
   onConfirmTeam?: (lineup: TeamLineupConfig) => void;
-}
-
-function computeSectorRatings(
-  players: Player[],
-  effectivePositions?: string[]
-): {
-  att: number;
-  mid: number;
-  def: number;
-} {
-  const att: number[] = [];
-  const mid: number[] = [];
-  const def: number[] = [];
-  for (let i = 0; i < players.length; i += 1) {
-    const p = players[i];
-    const pos = effectivePositions?.[i] ?? p.position;
-    const ovr = effectivePositions
-      ? getEffectiveOvrForPosition(p, pos).effectiveOvr
-      : p.ovr;
-    if (pos === 'ATA' || pos === 'PE' || pos === 'PD') {
-      att.push(ovr);
-    } else if (
-      pos === 'MEI' ||
-      pos === 'MC' ||
-      pos === 'VOL' ||
-      pos === 'ME' ||
-      pos === 'MD'
-    ) {
-      mid.push(ovr);
-    } else {
-      def.push(ovr);
-    }
-  }
-  const avg = (arr: number[]) =>
-    arr.length > 0
-      ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length)
-      : 75;
-  return { att: avg(att), mid: avg(mid), def: avg(def) };
+  isMatchDay?: boolean;
 }
 
 interface SelectedSlot {
@@ -98,6 +129,9 @@ interface DraggablePlayerMarkerProps {
   team: Team;
   slot: PitchSlot;
   currentPos: string;
+  unavailable?: string;
+  booked?: boolean;
+  compact?: boolean;
   condition: number;
   pitchSize: { width: number; height: number };
   isSelected: boolean;
@@ -105,66 +139,58 @@ interface DraggablePlayerMarkerProps {
   onMove: (nextSlot: PitchSlot) => void;
 }
 
-function DraggablePlayerMarker({
+export function DraggablePlayerMarker({
   player,
   team,
   slot,
   currentPos,
   condition,
+  unavailable,
+  booked,
+  compact,
   pitchSize,
   isSelected,
   onTap,
   onMove,
 }: DraggablePlayerMarkerProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const startSlotRef = useRef<PitchSlot>(slot);
-  const slotRef = useRef<PitchSlot>(slot);
-  const pitchSizeRef = useRef(pitchSize);
-  const onTapRef = useRef(onTap);
-  const onMoveRef = useRef(onMove);
-
-  slotRef.current = slot;
-  pitchSizeRef.current = pitchSize;
-  onTapRef.current = onTap;
-  onMoveRef.current = onMove;
-
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          startSlotRef.current = slotRef.current;
-          setIsDragging(true);
-        },
-        onPanResponderMove: (_, gestureState) => {
-          const { width, height } = pitchSizeRef.current;
-          if (width <= 0 || height <= 0) return;
-
-          const dxPct = (gestureState.dx / width) * 100;
-          const dyPct = (gestureState.dy / height) * 100;
-
-          onMoveRef.current({
-            x: clamp(startSlotRef.current.x + dxPct, 7, 93),
-            y: clamp(startSlotRef.current.y + dyPct, 11, 89),
-          });
-        },
-        onPanResponderRelease: (_, gestureState) => {
-          setIsDragging(false);
-          const moved = Math.hypot(gestureState.dx, gestureState.dy);
-          if (moved < 6) {
-            onTapRef.current();
-          }
-        },
-        onPanResponderTerminate: () => {
-          setIsDragging(false);
-        },
-      }),
-    []
-  );
+  // Mantém o mesmo gesto ativo durante os renders causados pelo arraste.
+  const [drag] = useState(() => {
+    let current = { slot, pitchSize, onTap, onMove };
+    let start = slot;
+    const responder = PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        start = current.slot;
+        setIsDragging(true);
+      },
+      onPanResponderMove: (_, gesture) => {
+        if (Math.hypot(gesture.dx, gesture.dy) < 6) return;
+        const { width, height } = current.pitchSize;
+        if (width <= 0 || height <= 0) return;
+        current.onMove({
+          x: clamp(start.x + gesture.dx * 100 / width, 7, 93),
+          y: clamp(start.y + gesture.dy * 100 / height, 11, 89),
+        });
+      },
+      onPanResponderRelease: (_, gesture) => {
+        setIsDragging(false);
+        if (Math.hypot(gesture.dx, gesture.dy) < 6) current.onTap();
+      },
+      onPanResponderTerminate: () => setIsDragging(false),
+    });
+    return {
+      responder,
+      update(next: typeof current) { current = next; },
+    };
+  });
+  React.useLayoutEffect(() => {
+    drag.update({ slot, pitchSize, onTap, onMove });
+  }, [drag, slot, pitchSize, onTap, onMove]);
 
   const left = (slot.x / 100) * pitchSize.width - CARD_WIDTH / 2;
-  const top = (slot.y / 100) * pitchSize.height - CARD_HEIGHT / 2;
+  const top = clamp((slot.y / 100) * pitchSize.height - CARD_HEIGHT / 2, 0, pitchSize.height - 60);
   const { effectiveOvr, delta, fit } = getEffectiveOvrForPosition(
     player,
     currentPos
@@ -175,10 +201,13 @@ function DraggablePlayerMarker({
 
   return (
     <View
-      {...panResponder.panHandlers}
+      accessible
+      accessibilityLabel={[player.name, currentPos, unavailable].filter(Boolean).join(', ')}
+      {...drag.responder.panHandlers}
       style={[
         styles.playerMarker,
         { left, top },
+        compact && { transform: [{ scale: 0.82 }] },
         isDragging && styles.playerMarkerDragging,
       ]}
     >
@@ -188,7 +217,16 @@ function DraggablePlayerMarker({
           number={player.number}
           isGoalkeeper={player.isGoalkeeper}
         />
-        {isOutOfPosition && (
+        {booked && <View style={{ position: 'absolute', left: -4, top: 0, width: 8, height: 12, backgroundColor: '#FFDA39' }} />}
+        {unavailable === 'SUSPENSO' ? (
+          <View style={styles.suspensionCard}>
+            <SuspensionIcon />
+          </View>
+        ) : unavailable ? (
+          <View style={styles.blocked}>
+            <Text style={styles.blockedText}>DM</Text>
+          </View>
+        ) : isOutOfPosition && (
           <View
             style={[
               styles.warnBadge,
@@ -254,6 +292,7 @@ function DraggablePlayerMarker({
   );
 }
 
+
 export function TacticsView({
   team,
   opponentTeam,
@@ -265,7 +304,9 @@ export function TacticsView({
   onOpenScout,
   onLineupChange,
   onConfirmTeam,
+  isMatchDay = true,
 }: TacticsViewProps) {
+  const [savedFeedback, setSavedFeedback] = useState(false);
   const [rightListTab, setRightListTab] = useState<'bench' | 'unlisted'>(
     'bench'
   );
@@ -279,6 +320,7 @@ export function TacticsView({
   const [starters, setStarters] = useState<Player[]>(
     () => initialLineup?.starters ?? initialSquad.starters
   );
+  const captain = startingCaptain(starters, setPieceTakers.captainId);
   const [bench, setBench] = useState<Player[]>(
     () => initialLineup?.bench ?? initialSquad.bench
   );
@@ -347,7 +389,7 @@ export function TacticsView({
   );
 
   const onLineupChangeRef = useRef(onLineupChange);
-  onLineupChangeRef.current = onLineupChange;
+  React.useLayoutEffect(() => { onLineupChangeRef.current = onLineupChange; }, [onLineupChange]);
   const isFirstMountRef = useRef(true);
 
   // Mantém a escalação sincronizada com a carreira sem causar loop de re-render
@@ -497,7 +539,7 @@ export function TacticsView({
   const handleConfirm = () => {
     const suspendedSet = new Set(suspendedIds);
     const suspendedStarters = starters.filter((s) => suspendedSet.has(s.id));
-    if (suspendedStarters.length > 0) {
+    if (isMatchDay && suspendedStarters.length > 0) {
       const names = suspendedStarters.map((s) => s.name).join(', ');
       Alert.alert(
         'Jogador suspenso escalado',
@@ -508,7 +550,7 @@ export function TacticsView({
 
     const injuredSet = new Set(injuredIds);
     const injuredStarters = starters.filter((s) => injuredSet.has(s.id));
-    if (injuredStarters.length > 0) {
+    if (isMatchDay && injuredStarters.length > 0) {
       const names = injuredStarters.map((s) => s.name).join(', ');
       Alert.alert(
         'Jogador lesionado no DM',
@@ -518,6 +560,10 @@ export function TacticsView({
     }
 
     onLineupChange?.(currentLineup);
+    if (!isMatchDay) {
+      setSavedFeedback(true);
+      setTimeout(() => setSavedFeedback(false), 1800);
+    }
     if (onConfirmTeam) {
       onConfirmTeam(currentLineup);
       return;
@@ -527,16 +573,6 @@ export function TacticsView({
       `${team.name} escalado no ${liveFormationLabel} (${tacticalStyle}).`
     );
   };
-
-  const myRatings = useMemo(
-    () => computeSectorRatings(starters, effectivePositions),
-    [starters, effectivePositions]
-  );
-  const oppRatings = useMemo(() => {
-    if (!opponentTeam) return null;
-    const oppSquad = getSquadForClub(opponentTeam.id);
-    return computeSectorRatings(oppSquad.starters);
-  }, [opponentTeam]);
 
   const handleAutoPickBest11 = () => {
     const blocked = new Set([...suspendedIds, ...injuredIds]);
@@ -633,68 +669,7 @@ export function TacticsView({
         <View style={styles.pitchColumn}>
           <View style={styles.pitchFrame} onLayout={handlePitchLayout}>
             {/* Gramado e marcações em SVG */}
-            <Svg
-              width="100%"
-              height="100%"
-              viewBox="0 0 600 340"
-              preserveAspectRatio="none"
-              style={StyleSheet.absoluteFill}
-            >
-              {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-                <Rect
-                  key={i}
-                  x={i * 75}
-                  y={0}
-                  width={75}
-                  height={340}
-                  fill={i % 2 === 0 ? '#142636' : '#172C3E'}
-                />
-              ))}
-
-              <Rect
-                x="14"
-                y="14"
-                width="572"
-                height="312"
-                fill="none"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth="1.5"
-              />
-              <Line
-                x1="300"
-                y1="14"
-                x2="300"
-                y2="326"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth="1.5"
-              />
-              <Circle
-                cx="300"
-                cy="170"
-                r="48"
-                fill="none"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth="1.5"
-              />
-              <Rect
-                x="14"
-                y="88"
-                width="82"
-                height="164"
-                fill="none"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth="1.5"
-              />
-              <Rect
-                x="504"
-                y="88"
-                width="82"
-                height="164"
-                fill="none"
-                stroke="rgba(255,255,255,0.16)"
-                strokeWidth="1.5"
-              />
-            </Svg>
+            <PitchMarkings />
 
             {/* 11 Titulares arrastáveis */}
             {pitchSize.width > 0 &&
@@ -705,6 +680,7 @@ export function TacticsView({
                   team={team}
                   slot={positions[index] ?? { x: 50, y: 50 }}
                   currentPos={effectivePositions[index] ?? player.position}
+                  unavailable={suspendedSet.has(player.id) ? 'SUSPENSO' : injuredSet.has(player.id) ? 'LESÃO' : undefined}
                   condition={playerCondition[player.id] ?? 100}
                   pitchSize={pitchSize}
                   isSelected={
@@ -879,7 +855,7 @@ export function TacticsView({
                         {player.name}
                       </Text>
                       {isDm && <Text style={styles.miniDmTag}>DM</Text>}
-                      {!isDm && isSusp && <Text style={styles.miniSuspTag}>SUSP</Text>}
+                      {!isDm && isSusp && <SuspensionIcon />}
                     </View>
                     <Text
                       style={[
@@ -904,8 +880,16 @@ export function TacticsView({
               pressed && styles.confirmButtonPressed,
             ]}
           >
-            <Text style={styles.confirmButtonText}>Confirmar equipe</Text>
-            <Text style={styles.confirmButtonArrow}>→</Text>
+            <Text style={styles.confirmButtonText}>
+              {isMatchDay
+                ? 'Confirmar e jogar'
+                : savedFeedback
+                ? 'Escalação salva'
+                : 'Salvar escalação'}
+            </Text>
+            <Text style={styles.confirmButtonArrow}>
+              {isMatchDay ? '→' : '✓'}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -931,7 +915,7 @@ export function TacticsView({
             <ScrollView showsVerticalScrollIndicator={false}>
               {(
                 [
-                  { key: 'captainId', label: 'CAPITÃO (+1% compostura)' },
+                  { key: 'captainId', label: 'CAPITÃO (+1% nos atributos técnicos)' },
                   { key: 'penaltyTakerId', label: 'BATEDOR DE PÊNALTIS' },
                   { key: 'freeKickTakerId', label: 'BATEDOR DE FALTAS & ESCANTEIOS' },
                 ] as { key: keyof SetPieceTakers; label: string }[]
@@ -943,9 +927,12 @@ export function TacticsView({
                 return (
                   <View key={key} style={styles.roleGroup}>
                     <Text style={styles.roleGroupLabel}>{label}</Text>
+                    {key === 'captainId' && captain !== setPieceTakers.captainId && (
+                      <Text style={styles.rolePickTxt}>Escolha automática · {starters.find(p => p.id === captain)?.name}</Text>
+                    )}
                     <View style={styles.rolePickGrid}>
                       {candidates.map((p) => {
-                        const active = setPieceTakers[key] === p.id;
+                        const active = (key === 'captainId' ? captain : setPieceTakers[key]) === p.id;
                         return (
                           <Pressable
                             key={p.id}
@@ -1047,6 +1034,14 @@ const styles = StyleSheet.create({
   jerseyWrap: {
     position: 'relative',
   },
+  suspensionCard: {
+    position: 'absolute', top: -2, right: -4, transform: [{ rotate: '10deg' }],
+  },
+  blocked: {
+    position: 'absolute', bottom: 0, right: -5, paddingHorizontal: 3, borderRadius: 3,
+    backgroundColor: '#A33D08', borderWidth: 1, borderColor: '#FFD9CF',
+  },
+  blockedText: { color: '#FFF', fontSize: 8, lineHeight: 10, fontWeight: '900', textAlign: 'center' },
   warnBadge: {
     position: 'absolute',
     top: -3,
@@ -1427,11 +1422,6 @@ const styles = StyleSheet.create({
   },
   miniDmTag: {
     color: '#FB923C',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8,
-  },
-  miniSuspTag: {
-    color: '#F87171',
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 8,
   },

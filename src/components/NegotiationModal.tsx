@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { Terms } from './ContractsView';
+import { salaryAsk, suggestedYears, reais } from '../engine/contracts';
+import React, { useState } from 'react';
 import {
   Alert,
   Modal,
@@ -19,6 +21,8 @@ import {
 } from '../engine/transferMarketEngine';
 
 export interface ClosedDealPayload {
+  years:number;
+  salary:number;
   player: RosterPlayer;
   fromClubId: string;
   fromClubName: string;
@@ -30,6 +34,7 @@ export interface ClosedDealPayload {
 }
 
 interface NegotiationModalProps {
+  buyerId: string;
   visible: boolean;
   player: RosterPlayer | null;
   fromClubId: string;
@@ -37,13 +42,14 @@ interface NegotiationModalProps {
   sellerRoster: RosterPlayer[];
   budget: number;
   windowOpen: boolean;
-  onDealClosed: (deal: ClosedDealPayload) => void;
+  onDealClosed: (deal: ClosedDealPayload) => boolean;
   onClose: () => void;
 }
 
 type DealMode = 'buy' | 'loan' | 'clause';
 
 export function NegotiationModal({
+  buyerId,
   visible,
   player,
   fromClubId,
@@ -54,32 +60,22 @@ export function NegotiationModal({
   onDealClosed,
   onClose,
 }: NegotiationModalProps) {
+  const [years,setYears]=useState(player?suggestedYears(player):3);
+  const [salary,setSalary]=useState(player?salaryAsk(player):0);
   const [mode, setMode] = useState<DealMode>('buy');
-  const [offerAmount, setOfferAmount] = useState<number>(0);
+  const [offerAmount, setOfferAmount] = useState(() => player ? computePlayerMarketValue(player) : 0);
   const [installments, setInstallments] = useState<1 | 2 | 3>(1);
   const [includeBuyOption, setIncludeBuyOption] = useState(true);
-  const [buyOptionFee, setBuyOptionFee] = useState<number>(0);
   const [feedback, setFeedback] = useState<{
     status: 'counter' | 'rejected';
     counterAmount?: number;
     message: string;
   } | null>(null);
 
-  useEffect(() => {
-    if (visible && player) {
-      const val = computePlayerMarketValue(player);
-      setMode('buy');
-      setOfferAmount(val);
-      setInstallments(1);
-      setIncludeBuyOption(true);
-      setBuyOptionFee(Math.round(val * 1.1 * 10) / 10);
-      setFeedback(null);
-    }
-  }, [visible, player]);
-
   if (!player) return null;
 
   const marketVal = computePlayerMarketValue(player);
+  const buyOptionFee = Math.round(marketVal * 11) / 10;
   const clauseVal = computeReleaseClause(player);
   const effectiveTotal =
     mode === 'clause' ? clauseVal : Math.max(0.5, offerAmount);
@@ -129,6 +125,8 @@ export function NegotiationModal({
     }
 
     const res = evaluateBuyProposal({
+      buyerId,
+      sellerId: fromClubId,
       player,
       sellerRoster,
       offerAmount: totalToSend,
@@ -140,7 +138,8 @@ export function NegotiationModal({
     });
 
     if (res.status === 'accepted') {
-      onDealClosed({
+      const closed = onDealClosed({
+        years, salary,
         player,
         fromClubId,
         fromClubName,
@@ -151,6 +150,7 @@ export function NegotiationModal({
         buyOptionFee:
           mode === 'loan' && includeBuyOption ? buyOptionFee : undefined,
       });
+      if (!closed) return;
       Alert.alert('Negócio fechado!', res.message);
       onClose();
       return;
@@ -217,6 +217,10 @@ export function NegotiationModal({
               ))}
             </View>
 
+            <View style={styles.box}>
+              {mode==='loan' ? <Text style={styles.presetTxt}>Salário integral · {reais(player.contract?.monthly??salaryAsk(player))}/mês</Text> :
+                <Terms {...{years,setYears,salary,setSalary}} minimum={salaryAsk(player)}/>}
+            </View>
             {/* Valor */}
             <View style={styles.box}>
               <View style={styles.rowBetween}>

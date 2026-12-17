@@ -1,4 +1,5 @@
-import { FORMATION_SLOTS, Player, TacticalStyle } from '../data/squadMock';
+import { getTacticalMatchupEdge, technicalMultiplier } from './matchBalance';
+import { FORMATION_SLOTS, getPositionForSlot, PitchSlot, POSITION_ZONE_OPTIONS, Player, TacticalStyle } from '../data/squadMock';
 import { getEffectiveOvrForPosition, getPositionFit, PositionFitLevel } from './positionFit';
 import {
   GoalType,
@@ -9,6 +10,8 @@ import {
   PitchPoint,
   TeamSide,
 } from '../types/match';
+
+export { getTacticalMatchupEdge };
 
 export type PlayMode =
   | 'kickoff'
@@ -35,6 +38,7 @@ export interface Agent2D {
   isNaturalGoalkeeper: boolean;
   fitLevel: PositionFitLevel;
   fitMultiplier: number;
+  teamMultiplier: number;
   baseOvr: number;
   baseFin: number;
   basePas: number;
@@ -136,19 +140,23 @@ export interface Sim2DWorld {
   away: MatchTeamInput;
   userSide: TeamSide;
   homeMentality: LiveMentality;
-  /** Estilo tático ativo em campo (a IA rival pode adaptar durante o 2º tempo!) */
+  /** Estilo tático ativo em campo. */
   liveStyle: {
     home: TacticalStyle;
     away: TacticalStyle;
   };
-  aiStyleAdapted: boolean;
+  nextReviewMinute: number;
+  initialCondition: Record<string, number>;
   aiLastSubMin: {
     home: number;
     away: number;
   };
   /** Quando true (Simular Fim / Calendário), o auxiliar também faz substituições de cansaço no time do usuário */
   autoSubUser: boolean;
+  /** O calendário delega a tática. Simular o restante preserva o comando manual. */
+  autoTactics: boolean;
   agents: Agent2D[];
+  substituted: Agent2D[];
   ball: Ball2D;
   playMode: PlayMode;
   setPieceSide: TeamSide;
@@ -180,7 +188,9 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function dist(ax: number, ay: number, bx: number, by: number): number {
-  return Math.hypot(ax - bx, ay - by);
+  const dx = ax - bx;
+  const dy = ay - by;
+  return Math.sqrt(dx * dx + dy * dy);
 }
 
 function pointToSegmentDist(
@@ -201,7 +211,7 @@ function pointToSegmentDist(
 
 function getStat(p: Player, key: 'fin' | 'pas' | 'dri' | 'fis' | 'def'): number {
   // Modelo OVR-only unificado: deriva atributos por OVR + posição mesmo em saves antigos com stats legados
-  const base = clamp(10 + (p.ovr - 65) * 0.28, 7.5, 16.5);
+  const base = clamp(12.8 + (p.ovr - 75) * 0.16, 7.5, 16.5);
   const pos = p.position;
   if (key === 'fin') {
     if (pos === 'ATA') return clamp(base + 2.2, 6, 19);
@@ -280,17 +290,18 @@ function applyPositionFitToAgent(agent: Agent2D): void {
     fit.level === 'natural'
       ? agent.baseOvr
       : Math.max(30, Math.min(agent.baseOvr - 1, Math.round(agent.baseOvr * fit.multiplier)));
-  agent.fin = agent.baseFin * fit.multiplier;
-  agent.pas = agent.basePas * fit.multiplier;
-  agent.dri = agent.baseDri * fit.multiplier;
+  agent.fin = agent.baseFin * fit.multiplier * agent.teamMultiplier;
+  agent.pas = agent.basePas * fit.multiplier * agent.teamMultiplier;
+  agent.dri = agent.baseDri * fit.multiplier * agent.teamMultiplier;
   agent.fis = agent.baseFis * fit.multiplier;
-  agent.def = agent.baseDef * fit.multiplier;
+  agent.def = agent.baseDef * fit.multiplier * agent.teamMultiplier;
 }
 
 function createAgentsForSide(
   input: MatchTeamInput,
   side: TeamSide,
-  initialStamina?: Record<string, number>
+  initialStamina: Record<string, number> | undefined,
+  teamMultiplier: number
 ): Agent2D[] {
   const slots = input.slots ?? FORMATION_SLOTS[input.formation];
   return input.starters.map((p, idx) => {
@@ -321,6 +332,7 @@ function createAgentsForSide(
       naturalPositions,
       isNaturalGoalkeeper: isNaturalGk,
       fitLevel: 'natural',
+      teamMultiplier,
       fitMultiplier: 1.0,
       baseOvr: p.ovr,
       baseFin,
@@ -358,44 +370,75 @@ function createAgentsForSide(
   });
 }
 
+
+export interface LiveSlot extends PitchSlot {
+  player: Player;
+  position: string;
+  stamina: number;
+}
+
+function activeUserAgents(world: Sim2DWorld) {
+  const injuredId = world.pendingInterruption?.type === 'injury'
+    ? world.pendingInterruption.playerId : undefined;
+  return world.agents.filter(a => a.side === world.userSide && !a.sentOff &&
+    (!a.injured || a.id === injuredId));
+}
+
+// O editor sempre ataca para a direita, mesmo como visitante.
+function orient(value: number, side: TeamSide) {
+  return side === 'home' ? value : 100 - value;
+}
+
+export function liveSlots(world: Sim2DWorld): LiveSlot[] {
+  return activeUserAgents(world).map(a => ({
+    player: {
+      id: a.id, name: a.name, number: a.number, ovr: a.baseOvr,
+      position: a.naturalPositions[0], positions: [...a.naturalPositions],
+      isGoalkeeper: a.isNaturalGoalkeeper,
+    },
+    stamina: a.stamina, position: a.position,
+    x: orient(a.baseX, a.side), y: orient(a.baseY, a.side),
+  }));
+}
+
+export function applyLiveSlots(world: Sim2DWorld, slots: LiveSlot[]) {
+  const active = activeUserAgents(world);
+  if (slots.length !== active.length || world.state.phase === 'full_time') return false;
+  if (slots.filter(s => s.position === 'GOL').length !== active.filter(a => a.isGoalkeeper).length) return false;
+  for (const [index, a] of active.entries()) {
+    const { player, x, y, position } = slots[index];
+    if (player.id !== a.id) return false;
+    // Também permite permutar funções personalizadas da escalação original.
+    if (active.some(p => x === orient(p.baseX, p.side) && y === orient(p.baseY, p.side) && position === p.position)) continue;
+    if (!(x >= 7 && x <= 93 && y >= 0 && y <= 100)) return false;
+    if (!POSITION_ZONE_OPTIONS[getPositionForSlot(x, y)]?.includes(position)) return false;
+  }
+  active.forEach((a, i) => {
+    const slot = slots[i];
+    a.baseX = orient(slot.x, a.side);
+    a.baseY = orient(slot.y, a.side);
+    if (slot.position !== a.position) {
+      a.position = slot.position;
+      a.isGoalkeeper = slot.position === 'GOL';
+      applyPositionFitToAgent(a);
+    }
+  });
+  return true;
+}
+
 export function createSim2DWorld(
   home: MatchTeamInput,
   away: MatchTeamInput,
   allInitialStamina?: Record<string, number>,
-  userMorale = 70,
+  userMorale?: number,
   userSide: TeamSide = 'home'
 ): Sim2DWorld {
-  const homeAgents = createAgentsForSide(home, 'home', allInitialStamina);
-  const awayAgents = createAgentsForSide(away, 'away', allInitialStamina);
-
-  // Fator casa realista (+2.6% no mandante — fortalece clubes menores jogando em casa!)
-  for (const a of homeAgents) {
-    a.fin *= 1.026;
-    a.pas *= 1.026;
-    a.dri *= 1.026;
-    a.def *= 1.026;
-  }
-  // Moral do elenco influencia levemente o rendimento em campo (+4% moral alta, -5% moral baixa)
-  // Capitão escalado entre os titulares adiciona +1% de compostura coletiva
+  // A vantagem de mando independe do clube controlado.
   const userInput = userSide === 'home' ? home : away;
-  const captainBonus =
-    userInput.setPieceTakers?.captainId &&
-    userInput.starters.some(
-      (p) => p.id === userInput.setPieceTakers?.captainId
-    )
-      ? 0.01
-      : 0;
-  const moraleMult =
-    (userMorale >= 80 ? 1.018 : userMorale <= 40 ? 0.98 : 1.0) + captainBonus;
-  if (moraleMult !== 1.0) {
-    const targetAgents = userSide === 'home' ? homeAgents : awayAgents;
-    for (const a of targetAgents) {
-      a.fin *= moraleMult;
-      a.pas *= moraleMult;
-      a.dri *= moraleMult;
-      a.def *= moraleMult;
-    }
-  }
+  const homeBoost = technicalMultiplier(home, userSide === 'home' ? userMorale : undefined);
+  const awayBoost = technicalMultiplier(away, userSide === 'away' ? userMorale : undefined);
+  const homeAgents = createAgentsForSide(home, 'home', allInitialStamina, 1.026 * homeBoost);
+  const awayAgents = createAgentsForSide(away, 'away', allInitialStamina, awayBoost);
 
   const agents = [...homeAgents, ...awayAgents];
 
@@ -433,6 +476,7 @@ export function createSim2DWorld(
     possessionSide: 'home',
     yellowCardsByPlayer: {},
     sentOffPlayerIds: [],
+    participants: { home: [...homeAgents], away: [...awayAgents] },
     events: [],
   };
 
@@ -445,12 +489,15 @@ export function createSim2DWorld(
       home: home.tacticalStyle,
       away: away.tacticalStyle,
     },
-    aiStyleAdapted: false,
+    nextReviewMinute: 54,
+    initialCondition: allInitialStamina ?? {},
     aiLastSubMin: {
       home: 50,
       away: 50,
     },
     autoSubUser: false,
+    autoTactics: false,
+    substituted: [],
     agents,
     ball: {
       x: 50,
@@ -549,23 +596,6 @@ function getLiveTeamStyle(world: Sim2DWorld, side: TeamSide): TacticalStyle {
  * - Pressão alta leva vantagem leve sobre Posse de bola (sufoca saída curta)
  * - Equilibrado é sempre neutro (0)
  */
-export function getTacticalMatchupEdge(
-  myStyle: TacticalStyle,
-  oppStyle: TacticalStyle
-): -1 | 0 | 1 {
-  if (myStyle === oppStyle || myStyle === 'Equilibrado' || oppStyle === 'Equilibrado') {
-    return 0;
-  }
-  if (
-    (myStyle === 'Contra-ataque' && oppStyle === 'Pressão alta') ||
-    (myStyle === 'Posse de bola' && oppStyle === 'Contra-ataque') ||
-    (myStyle === 'Pressão alta' && oppStyle === 'Posse de bola')
-  ) {
-    return 1;
-  }
-  return -1;
-}
-
 function getCounterStyleFor(oppStyle: TacticalStyle): TacticalStyle {
   if (oppStyle === 'Pressão alta') return 'Contra-ataque';
   if (oppStyle === 'Contra-ataque') return 'Posse de bola';
@@ -608,7 +638,7 @@ export interface TacticalProfile {
 }
 
 function getEffectiveMentality(world: Sim2DWorld, side: TeamSide): LiveMentality {
-  if (side === world.userSide) return world.homeMentality;
+  if (!world.autoTactics && side === world.userSide) return world.homeMentality;
   // IA adversária adapta postura conforme o placar (administra vantagem larga ou busca empate no fim!)
   const min = world.state.minute;
   const myScore = side === 'home' ? world.state.score.home : world.state.score.away;
@@ -625,7 +655,22 @@ function getEffectiveMentality(world: Sim2DWorld, side: TeamSide): LiveMentality
   return 'Equilibrado';
 }
 
-function getTacticalMods(
+// Os perfis dependem só do estilo e da mentalidade, nunca da partida.
+const profiles = new Map<TacticalStyle, Map<LiveMentality, TacticalProfile>>();
+function getTacticalMods(style: TacticalStyle, mentality: LiveMentality): TacticalProfile {
+  let variants = profiles.get(style);
+  if (!variants) {
+    variants = new Map();
+    profiles.set(style, variants);
+  }
+  const existing = variants.get(mentality);
+  if (existing) return existing;
+  const profile = buildTacticalMods(style, mentality);
+  variants.set(mentality, profile);
+  return profile;
+}
+
+function buildTacticalMods(
   style: TacticalStyle,
   mentality: LiveMentality = 'Equilibrado'
 ): TacticalProfile {
@@ -944,18 +989,19 @@ function computeOffsideLine(
   attackingSide: TeamSide,
   ballX: number
 ): number {
-  const opps = world.agents.filter((a) => a.side !== attackingSide && !a.sentOff);
-  if (opps.length < 2) return attackingSide === 'home' ? 95 : 5;
-
-  if (attackingSide === 'home') {
-    const sortedDesc = opps.map((o) => o.x).sort((a, b) => b - a);
-    const secondLastDef = sortedDesc[1];
-    return Math.max(50, secondLastDef, ballX);
-  } else {
-    const sortedAsc = opps.map((o) => o.x).sort((a, b) => a - b);
-    const secondLastDef = sortedAsc[1];
-    return Math.min(50, secondLastDef, ballX);
+  const sign = attackingSide === 'home' ? 1 : -1;
+  let first = -Infinity;
+  let second = -Infinity;
+  for (const a of world.agents) {
+    if (a.side === attackingSide || a.sentOff) continue;
+    const x = sign * a.x;
+    if (x > first) {
+      second = first;
+      first = x;
+    } else if (x > second) second = x;
   }
+  if (second === -Infinity) return sign === 1 ? 95 : 5;
+  return sign * Math.max(50 * sign, second, ballX * sign);
 }
 
 function isPlayerOffside(
@@ -1031,7 +1077,7 @@ function kickBallTo(
   const b = world.ball;
   const dx = targetX - b.x;
   const dy = targetY - b.y;
-  const d = Math.max(1, Math.hypot(dx, dy));
+  const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
   b.vx = (dx / d) * speed;
   b.vy = (dy / d) * speed;
   b.curveY = options?.curveY ?? 0;
@@ -1313,7 +1359,7 @@ function triggerFoul(
       pitchPosition: { x: victim.x, y: victim.y },
       isKeyEvent: true,
     });
-    if (defSide === world.userSide) {
+    if (!world.autoSubUser && defSide === world.userSide) {
       world.pendingInterruption = {
         type: 'red_card',
         side: defSide,
@@ -1338,7 +1384,7 @@ function triggerFoul(
         pitchPosition: { x: victim.x, y: victim.y },
         isKeyEvent: true,
       });
-      if (defSide === world.userSide) {
+      if (!world.autoSubUser && defSide === world.userSide) {
         world.pendingInterruption = {
           type: 'red_card',
           side: defSide,
@@ -1567,6 +1613,17 @@ function ownerMakeDecision(world: Sim2DWorld, owner: Agent2D): void {
       shootChance = clamp(baseShootChance * styleMods.shotEagerness, 0.14, 0.94);
     }
 
+    // Evita forçar um chute bloqueado se há um companheiro livre na área.
+    if (!isOneOnOne && blockers.length && distToGoal > 13) {
+      const line = computeOffsideLine(world, side, b.x);
+      const betterOption = teammates.some(m =>
+        !m.isGoalkeeper && !isPlayerOffside(m.x, side, line) &&
+        dist(m.x, m.y, goalX, 50) < Math.min(17, distToGoal - 3) &&
+        opponents.every(o => o.isGoalkeeper ||
+          pointToSegmentDist(o.x, o.y, owner.x, owner.y, m.x, m.y) > 3.2)
+      );
+      if (betterOption) shootChance *= 0.4;
+    }
     if (Math.random() < shootChance) {
       world.state.stats[side].shots += 1;
       // Qualidade real do chute (xG): distância + ângulo + pressão defensiva + cara a cara!
@@ -1579,7 +1636,7 @@ function ownerMakeDecision(world: Sim2DWorld, owner: Agent2D): void {
         distScore * 0.64 +
           angleScore * 0.36 +
           (isOneOnOne ? 0.14 : 0) +
-          matchupEdge * 0.045 -
+          matchupEdge * 0.05 -
           shotPressure,
         0.08,
         0.92
@@ -1602,7 +1659,7 @@ function ownerMakeDecision(world: Sim2DWorld, owner: Agent2D): void {
         22.5 +
           distSpread +
           pressureSpread -
-          duelEdge * 0.48 +
+          duelEdge * 0.29 +
           crowdingPenalty -
           oppExposureBonus -
           oneOnOneBonus -
@@ -1773,7 +1830,10 @@ function ownerMakeDecision(world: Sim2DWorld, owner: Agent2D): void {
         ? 11
         : 0;
 
+    const goalThreat = !mateIsOffside && minLaneClearance > 3.2 && minMateSpace > 4 &&
+      dist(leadX, leadY, goalX, 50) < 17 ? 14 : 0;
     const total =
+      goalThreat +
       forwardScore +
       throughBonus +
       spaceScore +
@@ -1989,7 +2049,7 @@ function getSetPieceTarget(
     ) {
       const dx = goalX - spot.x;
       const dy = 50 - spot.y;
-      const d = Math.max(1, Math.hypot(dx, dy));
+      const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
       const wallX = spot.x + (dx / d) * 9.5;
       const wallY =
         spot.y +
@@ -2096,7 +2156,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
     if (world.stuckTimer > 2.4) {
       clearOrSwitchPlay(world, owner);
     } else {
-      const speedMag = Math.hypot(owner.vx, owner.vy);
+      const speedMag = Math.sqrt(owner.vx * owner.vx + owner.vy * owner.vy);
       const dirX = speedMag > 1 ? owner.vx / speedMag : owner.side === 'home' ? 1 : -1;
       const dirY = speedMag > 1 ? owner.vy / speedMag : 0;
 
@@ -2140,10 +2200,10 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
               oppStyleNow,
               getEffectiveMentality(world, opp.side)
             );
-            // Pedra-Papel-Tesoura sutil (~4.5%): dá chance real de surpreender sem inverter a hierarquia de OVR
+            // Vantagem tática de 5% no duelo: dá chance real de surpreender sem inverter a hierarquia de OVR
             const oppMatchupEdge = getTacticalMatchupEdge(oppStyleNow, ownerStyleNow);
-            const oppTacticalMult = 1 + oppMatchupEdge * 0.045;
-            const ownerTacticalMult = 1 - oppMatchupEdge * 0.045;
+            const oppTacticalMult = 1 + oppMatchupEdge * 0.05;
+            const ownerTacticalMult = 1 - oppMatchupEdge * 0.05;
             // Cada disputa física desgasta ambos os jogadores (fundamental para cansar zagueiros e volantes!)
             opp.stamina = clamp(opp.stamina - 0.75, 12, 100);
             owner.stamina = clamp(owner.stamina - 0.55, 12, 100);
@@ -2189,7 +2249,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
                 // Empurrão suave afastando os dois para limpar espaço visual
                 const dx = opp.x - owner.x;
                 const dy = opp.y - owner.y;
-                const d = Math.max(0.5, Math.hypot(dx, dy));
+                const d = Math.max(0.5, Math.sqrt(dx * dx + dy * dy));
                 opp.x = clamp(opp.x + (dx / d) * 1.1, 4, 96);
                 opp.y = clamp(opp.y + (dy / d) * 1.1, 5, 95);
               }
@@ -2217,7 +2277,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
     b.vy *= friction;
 
     // BUG FIX #3: se um chute perder força antes do gol, vira bola viva (rebote disputável!)
-    const ballSpeed = Math.hypot(b.vx, b.vy);
+    const ballSpeed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
     if (b.isShot && ballSpeed < 14) {
       b.isShot = false;
       b.curveY = 0;
@@ -2228,8 +2288,12 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
     if ((b.x >= 99.5 || b.x <= 0.5) && inGoalMouth) {
       const scoringSide: TeamSide = b.x >= 99.5 ? 'home' : 'away';
       const scoringTeam = getTeamInput(world, scoringSide).team;
-      const scorer = getAgentById(world, b.lastTouchId);
+      const lastTouch = getAgentById(world, b.lastTouchId);
+      // Um gol contra não deve atribuir o defensor ao clube adversário nas estatísticas.
+      const ownGoal = lastTouch && lastTouch.side !== scoringSide;
+      const scorer = ownGoal ? undefined : lastTouch;
       const isValidAssist =
+        !ownGoal &&
         b.shotGoalType === 'open_play' &&
         b.prevTouchId &&
         b.prevTouchId !== b.lastTouchId &&
@@ -2259,7 +2323,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
         playerName: scorer?.name ?? scoringTeam.shortName,
         assistPlayerId: assister?.id,
         assistPlayerName: assister?.name,
-        text: `${labelPrefix} ${scorer?.name ?? scoringTeam.name} marca para o ${scoringTeam.name}${
+        text: ownGoal ? 'GOL CONTRA de ' + lastTouch.name + '! Gol do ' + scoringTeam.name + '!' : `${labelPrefix} ${scorer?.name ?? scoringTeam.name} marca para o ${scoringTeam.name}${
           assister ? ` (assistência de ${assister.name})` : ''
         }!`,
         pitchPosition: { x: clamp(b.x, 2, 98), y: 50 },
@@ -2315,7 +2379,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
               )
             : clamp(
                 baseSaveFromXg +
-                  gkVsShooter * 0.01 -
+                  gkVsShooter * 0.006 -
                   reachPenalty * 0.6 -
                   gkImprovisedPenalty -
                   exposedDefensePenalty,
@@ -2479,7 +2543,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
         // Pontuação justa: distância real + antecipação suave por OVR (zero viés de ordem!)
         const score =
           d -
-          a.ovr * 0.035 -
+          a.ovr * 0.025 -
           (a.id === b.passTargetId ? 0.25 : 0) +
           (Math.random() - 0.5) * 0.45;
         if (score < bestRecvScore) {
@@ -2553,35 +2617,44 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
   const homeShape = getFormationShapeMetrics(world, 'home');
   const awayShape = getFormationShapeMetrics(world, 'away');
 
-  const getPressers = (
-    side: TeamSide
-  ): { first: string | null; second: string | null; third: string | null } => {
-    const candidates = world.agents
-      .filter((a) => a.side === side && !a.sentOff && !a.isGoalkeeper && a.stumbleTimer <= 0)
-      .sort((a, c) => dist(a.x, a.y, b.x, b.y) - dist(c.x, c.y, b.x, b.y));
-    return {
-      first: candidates[0]?.id ?? null,
-      second: candidates[1]?.id ?? null,
-      third: candidates[2]?.id ?? null,
-    };
-  };
+  // A mesma passagem encontra a última linha e os três marcadores mais próximos.
+  function scanSide(side: TeamSide) {
+    let first: string | null = null, second: string | null = null, third: string | null = null;
+    let d1 = Infinity, d2 = Infinity, d3 = Infinity;
+    let last = side === 'home' ? Infinity : -Infinity;
+    for (const a of world.agents) {
+      if (a.side !== side || a.sentOff || a.isGoalkeeper) continue;
+      last = side === 'home' ? Math.min(last, a.x) : Math.max(last, a.x);
+      if (a.stumbleTimer > 0) continue;
+      const dx = a.x - b.x, dy = a.y - b.y;
+      const d = dx * dx + dy * dy;
+      if (d >= d3) continue;
+      if (d < d2) {
+        third = second;
+        d3 = d2;
+        if (d < d1) {
+          second = first;
+          d2 = d1;
+          first = a.id;
+          d1 = d;
+        } else {
+          second = a.id;
+          d2 = d;
+        }
+      } else {
+        third = a.id;
+        d3 = d;
+      }
+    }
+    return { first, second, third, last: Number.isFinite(last) ? last : side === 'home' ? 22 : 78 };
+  }
 
-  const looseBallChaserHome =
-    !b.ownerId && world.playMode === 'open_play' ? getPressers('home').first : null;
-  const looseBallChaserAway =
-    !b.ownerId && world.playMode === 'open_play' ? getPressers('away').first : null;
-
-  const defSideNow: TeamSide = b.lastTeam === 'home' ? 'away' : 'home';
-  const defPressers = getPressers(defSideNow);
-
-  const getLastDefenderX = (side: TeamSide): number => {
-    const defs = world.agents.filter(
-      (a) => a.side === side && !a.sentOff && !a.isGoalkeeper
-    );
-    if (defs.length === 0) return side === 'home' ? 22 : 78;
-    const xs = defs.map((d) => d.x).sort((x1, x2) => x1 - x2);
-    return side === 'home' ? xs[0] : xs[xs.length - 1];
-  };
+  const homeScan = scanSide('home');
+  const awayScan = scanSide('away');
+  const loose = !b.ownerId && world.playMode === 'open_play';
+  const looseBallChaserHome = loose ? homeScan.first : null;
+  const looseBallChaserAway = loose ? awayScan.first : null;
+  const defPressers = b.lastTeam === 'home' ? awayScan : homeScan;
 
   // Linha coordenada de zagueiros — responde VISIVELMENTE à altura da linha (Retranca vs Pressão Alta!)
   const getBacklineX = (side: TeamSide): number => {
@@ -2600,8 +2673,8 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
     }
   };
 
-  const homeLastDefX = getLastDefenderX('home');
-  const awayLastDefX = getLastDefenderX('away');
+  const homeLastDefX = homeScan.last;
+  const awayLastDefX = awayScan.last;
   const homeBacklineX = getBacklineX('home');
   const awayBacklineX = getBacklineX('away');
 
@@ -2802,7 +2875,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
           } else {
             const goalDx = ownGoalX - b.x;
             const goalDy = 50 - b.y;
-            const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+            const gd = Math.max(1, Math.sqrt(goalDx * goalDx + goalDy * goalDy));
             tx = clamp(b.x + (goalDx / gd) * 1.1, 6, 94);
             ty = clamp(b.y + (goalDy / gd) * 1.1, 6, 94);
             maxSpeed = 16.8 * mods.pressIntensity * (inGegenpress ? 1.1 : 1.0);
@@ -2810,7 +2883,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
         } else if (isSecondPresser && inPressZone && mods.numPressers >= 2) {
           const goalDx = ownGoalX - b.x;
           const goalDy = 50 - b.y;
-          const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+          const gd = Math.max(1, Math.sqrt(goalDx * goalDx + goalDy * goalDy));
           const pressOffset = mods.numPressers === 3 ? 5.5 : 8.5;
           tx = clamp(b.x + (goalDx / gd) * pressOffset, 8, 92);
           ty = clamp(b.y + (goalDy / gd) * pressOffset + (a.baseY < 50 ? -4 : 4), 8, 92);
@@ -2819,27 +2892,28 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
           // 3º marcador fecha linha de passe próxima na Pressão Alta / Tudo ou Nada!
           const goalDx = ownGoalX - b.x;
           const goalDy = 50 - b.y;
-          const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+          const gd = Math.max(1, Math.sqrt(goalDx * goalDx + goalDy * goalDy));
           tx = clamp(b.x + (goalDx / gd) * 11, 8, 92);
           ty = clamp(b.y + (a.baseY < 50 ? -9 : 9), 8, 92);
           maxSpeed = 15.8;
         } else if (isDefenderRole(a.position) && ballProg < 48) {
           // Marcação ativa na área / último terço
-          const oppAttackers = world.agents.filter(
-            (o) =>
-              o.side !== a.side &&
-              !o.sentOff &&
-              !o.isGoalkeeper &&
-              (a.side === 'home' ? o.x < 48 : o.x > 52)
-          );
-          const closestAtt = [...oppAttackers].sort(
-            (o1, o2) => dist(a.x, a.y, o1.x, o1.y) - dist(a.x, a.y, o2.x, o2.y)
-          )[0];
-
-          if (closestAtt && dist(a.x, a.y, closestAtt.x, closestAtt.y) < 20) {
+          let closestAtt: Agent2D | undefined;
+          let closestSquared = 20 * 20;
+          for (const o of world.agents) {
+            if (o.side === a.side || o.sentOff || o.isGoalkeeper) continue;
+            if (a.side === 'home' ? o.x >= 48 : o.x <= 52) continue;
+            const dx = o.x - a.x, dy = o.y - a.y;
+            const squared = dx * dx + dy * dy;
+            if (squared < closestSquared) {
+              closestAtt = o;
+              closestSquared = squared;
+            }
+          }
+          if (closestAtt) {
             const goalDx = ownGoalX - closestAtt.x;
             const goalDy = 50 - closestAtt.y;
-            const gd = Math.max(1, Math.hypot(goalDx, goalDy));
+            const gd = Math.max(1, Math.sqrt(goalDx * goalDx + goalDy * goalDy));
             tx = clamp(closestAtt.x + (goalDx / gd) * 2.6, 8, 92);
             ty = clamp(closestAtt.y + (goalDy / gd) * 2.6, 8, 92);
             maxSpeed = 15.8;
@@ -2887,7 +2961,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
     // Dreno de stamina realista: inclui esforço basal de jogo (marcação, cobertura, deslocamento)
     // + sprints, atributo FIS, posição e intensidade do estilo + mentalidade ao vivo!
     if (world.playMode === 'open_play') {
-      const currentSpeed = Math.hypot(a.vx, a.vy);
+      const currentSpeed = Math.sqrt(a.vx * a.vx + a.vy * a.vy);
       const speedRatio = clamp(currentSpeed / 16.5, 0, 1.2);
       const baseExertion = a.isGoalkeeper ? 0.08 : 0.44;
       const moveEffort =
@@ -2902,7 +2976,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
       // Diferença realista por papel tático (zagueiros agora cansam de verdade ao longo dos 90'!)
       let roleFactor = 1.0;
       if (a.isGoalkeeper) {
-        roleFactor = 0.2;
+        roleFactor = 0.65;
       } else if (isCenterBackRole(a.position)) {
         roleFactor = 0.86;
       } else if (a.position === 'ATA') {
@@ -2946,7 +3020,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
 
     const dx = tx - a.x;
     const dy = ty - a.y;
-    const d = Math.hypot(dx, dy);
+    const d = Math.sqrt(dx * dx + dy * dy);
 
     if (d > 0.35) {
       const speed = Math.min(maxSpeed, d * 2.8);
@@ -2972,9 +3046,10 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
       if (c.sentOff) continue;
       const dx = a.x - c.x;
       const dy = a.y - c.y;
-      const d = Math.hypot(dx, dy);
       const minSep = a.side === c.side ? 4.5 : 2.2;
-      if (d > 0.01 && d < minSep) {
+      const squared = dx * dx + dy * dy;
+      if (squared > 0.0001 && squared < minSep * minSep) {
+        const d = Math.sqrt(squared);
         const push = (minSep - d) * 0.26;
         const nx = dx / d;
         const ny = dy / d;
@@ -2988,14 +3063,11 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
 
   st.ballPosition = { x: b.x, y: b.y };
 
-  // Adaptação tática da IA rival + Substituições inteligentes no 2º tempo!
+  // No calendário os dois clubes delegam os ajustes do segundo tempo.
   if (world.playMode === 'open_play' && st.phase === 'second_half') {
     maybeAdaptAiStyle(world);
-    const aiSide: TeamSide = world.userSide === 'home' ? 'away' : 'home';
-    maybeRunAutoSubs(world, aiSide);
-    if (world.autoSubUser) {
-      maybeRunAutoSubs(world, world.userSide);
-    }
+    if (world.autoSubUser || world.userSide !== 'home') maybeRunAutoSubs(world, 'home');
+    if (world.autoSubUser || world.userSide !== 'away') maybeRunAutoSubs(world, 'away');
   }
 
   // Chance muito rara de lesão muscular em corrida no jogo aberto (~0.2 por partida)
@@ -3035,7 +3107,8 @@ export function applySubstitutions2D(
   world: Sim2DWorld,
   side: TeamSide,
   changes: { outPlayerId: string; inPlayerId: string }[],
-  swaps?: { idA: string; idB: string }[]
+  swaps?: { idA: string; idB: string }[],
+  slots?: LiveSlot[]
 ): { ok: boolean; error?: string } {
   const tracker = world.subs[side];
   const isFreeWindow =
@@ -3050,6 +3123,17 @@ export function applySubstitutions2D(
     }
   }
 
+  // Valida o plano inteiro antes de alterar posições ou consumir uma parada.
+  if (slots) {
+    if (side !== world.userSide ||
+        new Set(changes.map(c => c.outPlayerId)).size !== changes.length ||
+        new Set(changes.map(c => c.inPlayerId)).size !== changes.length ||
+        changes.some(c => !slots.some(s => s.player.id === c.outPlayerId) ||
+          !tracker.bench.some(p => p.id === c.inPlayerId)) ||
+        !applyLiveSlots(world, slots)) {
+      return { ok: false, error: 'Confira a escalação e as trocas selecionadas.' };
+    }
+  }
   const teamShort = getTeamInput(world, side).team.shortName;
 
   for (const ch of changes) {
@@ -3087,6 +3171,7 @@ export function applySubstitutions2D(
       isNaturalGoalkeeper: isNaturalGk,
       fitLevel: 'natural',
       fitMultiplier: 1.0,
+      teamMultiplier: outAgent.teamMultiplier,
       baseOvr: inPlayer.ovr,
       baseFin,
       basePas,
@@ -3107,7 +3192,7 @@ export function applySubstitutions2D(
       baseY: outAgent.baseY,
       sentOff: false,
       injured: false,
-      stamina: 100,
+      stamina: clamp(world.initialCondition[inPlayer.id] ?? 100, 35, 100),
       yellowCards: 0,
       decisionTimer: 0.35,
       touchCooldown: 0,
@@ -3120,6 +3205,14 @@ export function applySubstitutions2D(
     };
     applyPositionFitToAgent(newAgent);
 
+    const played = world.state.participants?.[side];
+    if (world.state.phase === 'pre_match' && played) {
+      const index = played.findIndex(p => p.id === outAgent.id);
+      if (index >= 0) played[index] = newAgent;
+    } else {
+      world.substituted.push(outAgent);
+      played?.push(newAgent);
+    }
     world.agents[outIdx] = newAgent;
     if (world.ball.ownerId === outAgent.id) {
       world.ball.ownerId = newAgent.id;
@@ -3167,7 +3260,12 @@ export function applySubstitutions2D(
     }
   }
 
-  world.pendingInterruption = null;
+  const interruption = world.pendingInterruption;
+  if (interruption?.type === 'injury' && interruption.side === side) {
+    dismissInjuryWithoutSub(world, side, interruption.playerId);
+  } else if (interruption?.side === side) {
+    world.pendingInterruption = null;
+  }
   return { ok: true };
 }
 
@@ -3203,7 +3301,7 @@ function triggerInjury(world: Sim2DWorld, victim: Agent2D): void {
     isKeyEvent: true,
   });
 
-  if (side === world.userSide) {
+  if (!world.autoSubUser && side === world.userSide) {
     world.pendingInterruption = {
       type: 'injury',
       side,
@@ -3219,13 +3317,13 @@ function triggerInjury(world: Sim2DWorld, victim: Agent2D): void {
         bench.find((p) => !p.isGoalkeeper) ??
         bench[0];
       if (bestSub) {
-        applySubstitutions2D(world, 'away', [
+        applySubstitutions2D(world, side, [
           { outPlayerId: victim.id, inPlayerId: bestSub.id },
         ]);
         return;
       }
     }
-    dismissInjuryWithoutSub(world, 'away', victim.id);
+    dismissInjuryWithoutSub(world, side, victim.id);
   }
 }
 
@@ -3250,7 +3348,7 @@ export function computeMatchRatings(world: Sim2DWorld): {
   motm: PlayerMatchRating | null;
 } {
   const { events, score } = world.state;
-  const ratings: PlayerMatchRating[] = world.agents.map((a) => {
+  const ratings: PlayerMatchRating[] = [...world.agents, ...world.substituted].map((a) => {
     let rating = 6.2 + (a.ovr - 78) * 0.025;
     let goals = 0;
     let assists = 0;
@@ -3313,53 +3411,51 @@ export function extractHomeFinalStamina(
   world: Sim2DWorld
 ): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const a of world.agents) {
+  for (const a of [...world.agents, ...world.substituted]) {
     out[a.id] = Math.round(a.stamina);
   }
   return out;
 }
 
-/**
- * Adaptação tática inteligente da IA adversária entre os 54' e 74':
- * se estiver perdendo ou sendo neutralizada pelo estilo do usuário, muda o estilo em campo!
- */
+// Reavalia a cada 12 minutos, sem alternar a cada lance.
 function maybeAdaptAiStyle(world: Sim2DWorld): void {
-  if (world.aiStyleAdapted) return;
   const min = world.state.minute;
-  if (min < 54 || min > 74) return;
+  if (min < world.nextReviewMinute) return;
+  world.nextReviewMinute = min + 12;
+  // As duas decisões usam os estilos do início da revisão.
+  const { home, away } = world.liveStyle;
+  if (world.autoTactics || world.userSide !== 'home') adaptStyle(world, 'home', away);
+  if (world.autoTactics || world.userSide !== 'away') adaptStyle(world, 'away', home);
+}
 
-  const aiSide: TeamSide = world.userSide === 'home' ? 'away' : 'home';
-  const userStyle = getLiveTeamStyle(world, world.userSide);
+function adaptStyle(world: Sim2DWorld, aiSide: TeamSide, rivalStyle: TacticalStyle) {
+  const min = world.state.minute;
+  const opponent = aiSide === 'home' ? 'away' : 'home';
   const aiStyle = getLiveTeamStyle(world, aiSide);
-  const aiScore = aiSide === 'home' ? world.state.score.home : world.state.score.away;
-  const userScore = aiSide === 'home' ? world.state.score.away : world.state.score.home;
-  const matchup = getTacticalMatchupEdge(aiStyle, userStyle);
-
-  const shouldConsider = aiScore < userScore || (matchup === -1 && min >= 58);
-  if (!shouldConsider) return;
-
-  // Avalia a adaptação apenas uma vez para não ficar trocando estilo toda hora
-  world.aiStyleAdapted = true;
-  if (Math.random() > 0.68) return;
-
-  let nextStyle: TacticalStyle = aiStyle;
-  if (matchup === -1) {
-    // Reage neutralizando ou contra-atacando o estilo do usuário
-    nextStyle = Math.random() < 0.62 ? getCounterStyleFor(userStyle) : 'Equilibrado';
-  } else if (aiScore < userScore) {
-    nextStyle =
-      aiStyle === 'Contra-ataque'
-        ? 'Posse de bola'
-        : aiStyle === 'Equilibrado'
-        ? 'Pressão alta'
-        : getCounterStyleFor(userStyle);
+  const margin = world.state.score[aiSide] - world.state.score[opponent];
+  const stats = world.state.stats[aiSide];
+  const rival = world.state.stats[opponent];
+  const tired = world.agents.filter(a =>
+    a.side === aiSide && !a.sentOff && !a.isGoalkeeper && a.stamina < 55
+  ).length;
+  const shortHanded = stats.redCards > rival.redCards;
+  const losingMidfield = stats.possessionPct < 43 && stats.shotsOnTarget < rival.shotsOnTarget;
+  let nextStyle = aiStyle;
+  if ((shortHanded && margin >= 0) || (margin > 0 && min >= 78)) {
+    nextStyle = losingMidfield || shortHanded ? 'Contra-ataque' : 'Posse de bola';
+  } else if (margin < 0 && min >= 66) {
+    nextStyle = tired >= 4 || shortHanded ? 'Contra-ataque' : 'Pressão alta';
+  } else if (tired >= 4 && aiStyle === 'Pressão alta') {
+    nextStyle = 'Posse de bola';
+  } else if (margin <= 0 && (losingMidfield || getTacticalMatchupEdge(aiStyle, rivalStyle) < 0)) {
+    nextStyle = getCounterStyleFor(rivalStyle);
   }
 
   if (nextStyle === aiStyle) return;
   world.liveStyle[aiSide] = nextStyle;
   const aiTeam = getTeamInput(world, aiSide).team;
   pushEvent(world, {
-    type: 'foul',
+    type: 'tactical_change',
     side: aiSide,
     text: `Ajuste tático (${aiTeam.shortName}): treinador altera o estilo para ${nextStyle}.`,
     pitchPosition: { x: 50, y: 50 },
@@ -3413,7 +3509,9 @@ function maybeRunAutoSubs(world: Sim2DWorld, side: TeamSide): void {
       if (usedBenchIds.has(bp.id) || bp.isGoalkeeper) continue;
       const eff = getEffectiveOvrForPosition(bp, agent.position);
       if (eff.fit.level === 'critical') continue;
-      let sc = eff.effectiveOvr;
+      const freshness = world.initialCondition[bp.id] ?? 100;
+      if (freshness < agent.stamina + 5 && agent.yellowCards === 0) continue;
+      let sc = eff.effectiveOvr - (100 - freshness) * 0.25;
       if (eff.fit.level === 'natural') sc += 5;
       if (isLosing && (bp.position === 'ATA' || bp.position === 'PE' || bp.position === 'PD' || bp.position === 'MEI')) {
         sc += 3;
@@ -3439,6 +3537,8 @@ function maybeRunAutoSubs(world: Sim2DWorld, side: TeamSide): void {
 }
 
 export function fastForwardSim2D(world: Sim2DWorld): void {
+  world.autoTactics = world.state.phase === 'pre_match' &&
+    world.homeMentality === getInitialMentalityForStyle(getTeamInput(world, world.userSide).tacticalStyle);
   world.autoSubUser = true;
   let guard = 0;
   while (world.state.phase !== 'full_time' && guard < 15000) {

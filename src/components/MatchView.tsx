@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { buildBestSquadFromRoster } from '../data/squadMock';
+import { computeFormationLabel, buildBestSquadFromRoster } from '../data/squadMock';
 import { RosterPlayer } from '../engine/marketEngine';
 import { createMatchTeamInput } from '../engine/matchEngine';
 import {
@@ -24,7 +24,6 @@ import {
   LIVE_MENTALITIES,
   LiveMentality,
   setHomeMentality2D,
-  Sim2DWorld,
   startSecondHalf2D,
   stepSim2D,
 } from '../engine/matchSim2D';
@@ -32,11 +31,7 @@ import { Team } from '../types/game';
 import { GoalType, MatchEvent, MatchState, TeamLineupConfig } from '../types/match';
 import { TeamCrest } from './TeamCrest';
 import { MatchPitch2D, MatchPitch2DHandle } from './MatchPitch2D';
-import {
-  MatchSubModal,
-  PendingPosSwap,
-  PendingSubChange,
-} from './MatchSubModal';
+import { MatchSubModal } from './MatchSubModal';
 import { MatchPostGameModal } from './MatchPostGameModal';
 import { PenaltyShootoutModal } from './PenaltyShootoutModal';
 import { BallIcon } from './Icons';
@@ -48,10 +43,14 @@ interface MatchViewProps {
   stadium?: string;
   round?: number;
   homeLineup?: TeamLineupConfig;
+  opponentStyle?: TeamLineupConfig['tacticalStyle'];
   opponentRoster?: RosterPlayer[];
   initialStamina?: Record<string, number>;
   homeMorale?: number;
+  opponentMorale?: number;
   isKnockout?: boolean;
+  firstLeg?: boolean;
+  carry?: {home:number;away:number};
   knockoutStageLabel?: string;
   onExitMatch?: () => void;
   onMatchFinished?: (
@@ -114,6 +113,8 @@ function getEventBadge(event: MatchEvent): {
       return { label: 'IMPED.', bg: 'rgba(251, 146, 60, 0.2)', color: '#FB923C' };
     case 'shot_off_target':
       return { label: 'CHUTE', bg: 'rgba(148, 163, 184, 0.12)', color: '#94A3B8' };
+    case 'tactical_change':
+      return { label: 'TÁTICA', bg: 'rgba(56, 189, 248, 0.16)', color: '#38BDF8' };
     case 'foul':
       return { label: 'FALTA', bg: 'rgba(148, 163, 184, 0.12)', color: '#94A3B8' };
     case 'kickoff':
@@ -256,9 +257,12 @@ export function MatchView({
   round = 1,
   homeLineup,
   opponentRoster,
+  opponentStyle,
   initialStamina,
   homeMorale = 70,
+  opponentMorale = 70,
   isKnockout = false,
+  firstLeg = false, carry,
   knockoutStageLabel = 'Mata-Mata',
   onExitMatch,
   onMatchFinished,
@@ -269,10 +273,12 @@ export function MatchView({
 
   const oppDynamicSquad = useMemo(
     () =>
-      opponentRoster && opponentRoster.length >= 11
-        ? buildBestSquadFromRoster(opponentRoster, initialStamina)
-        : undefined,
-    [opponentRoster, initialStamina]
+      ({
+        ...(opponentRoster ? buildBestSquadFromRoster(opponentRoster, initialStamina) : {}),
+        tacticalStyle: opponentStyle,
+        morale: opponentMorale,
+      }),
+    [opponentRoster, initialStamina, opponentStyle, opponentMorale]
   );
 
   const homeInput = useMemo(
@@ -307,7 +313,7 @@ export function MatchView({
     [awayTeam, homeLineup, userSide, oppDynamicSquad]
   );
 
-  const worldRef = useRef<Sim2DWorld>(
+  const [world, setWorld] = useState(() =>
     createSim2DWorld(homeInput, awayInput, initialStamina, homeMorale, userSide)
   );
   const pitchRef = useRef<MatchPitch2DHandle | null>(null);
@@ -330,31 +336,13 @@ export function MatchView({
   const [postGameOpen, setPostGameOpen] = useState(false);
   const [resumeAfterSub, setResumeAfterSub] = useState(false);
 
-  const speedRef = useRef<SimSpeed>(speed);
-  speedRef.current = speed;
-  const hapticsRef = useRef<boolean>(hapticsEnabled);
-  hapticsRef.current = hapticsEnabled;
-  const isKnockoutRef = useRef<boolean>(isKnockout);
-  isKnockoutRef.current = isKnockout;
-  const shootoutResultRef = useRef(shootoutResult);
-  shootoutResultRef.current = shootoutResult;
-
-  useEffect(() => {
-    setIsPlaying(false);
-    setSubModalOpen(false);
-    setShootoutOpen(false);
-    setShootoutResult(null);
-    setPostGameOpen(false);
-    setMentality(initialMentality);
-    worldRef.current = createSim2DWorld(
-      homeInput,
-      awayInput,
-      initialStamina,
-      homeMorale,
-      userSide
-    );
-    setFrameTick((t) => t + 1);
-  }, [homeInput, awayInput, initialStamina, homeMorale, userSide, initialMentality]);
+  // A simulação é criada uma vez por partida. Só os controles mudam durante o loop.
+  const needsPenalties = React.useCallback((score: MatchState['score']) => isKnockout && !firstLeg &&
+    score.home + (carry?.home ?? 0) === score.away + (carry?.away ?? 0), [isKnockout,firstLeg,carry]);
+  const controls = useRef({ speed, hapticsEnabled, needsPenalties, shootoutResult });
+  React.useLayoutEffect(() => {
+    controls.current = { speed, hapticsEnabled, needsPenalties, shootoutResult };
+  }, [speed, hapticsEnabled, needsPenalties, shootoutResult]);
 
   // Loop contínuo ~60fps: move os 22 botões e a bola via Animated.Value (ZERO re-render do React!)
   // e só re-renderiza a UI quando muda minuto, evento, modo, portador da bola ou a cada 350ms.
@@ -365,7 +353,7 @@ export function MatchView({
     let lastTime = Date.now();
     let lastUiSync = lastTime;
 
-    const w0 = worldRef.current;
+    const w0 = world;
     let lastClock = w0.state.clockLabel;
     let lastEventsLen = w0.state.events.length;
     let lastPlayMode = w0.playMode;
@@ -376,8 +364,7 @@ export function MatchView({
       const rawDt = Math.min(0.035, Math.max(0.004, (now - lastTime) / 1000));
       lastTime = now;
 
-      const world = worldRef.current;
-      const steps = speedRef.current;
+      const steps = controls.current.speed;
       let shouldStop = false;
 
       for (let i = 0; i < steps; i += 1) {
@@ -399,9 +386,8 @@ export function MatchView({
           setIsPlaying(false);
           if (world.state.phase === 'full_time') {
             if (
-              isKnockoutRef.current &&
-              world.state.score.home === world.state.score.away &&
-              !shootoutResultRef.current
+              controls.current.needsPenalties(world.state.score) &&
+              !controls.current.shootoutResult
             ) {
               setShootoutOpen(true);
             } else {
@@ -418,15 +404,15 @@ export function MatchView({
       // Só re-renderiza o React quando realmente mudou alguma informação de UI
       const uiChanged =
         shouldStop ||
-        world.state.clockLabel !== lastClock ||
         world.state.events.length !== lastEventsLen ||
         world.playMode !== lastPlayMode ||
-        world.ball.ownerId !== lastOwnerId ||
+        (now - lastUiSync >= 85 &&
+          (world.state.clockLabel !== lastClock || world.ball.ownerId !== lastOwnerId)) ||
         now - lastUiSync >= 350;
 
       if (uiChanged) {
         // Vibração tátil (dispara Vibration + expo-haptics juntos para garantir funcionamento no Android/iOS)
-        if (hapticsRef.current && world.state.events.length > lastEventsLen) {
+        if (controls.current.hapticsEnabled && world.state.events.length > lastEventsLen) {
           const newEvs = world.state.events.slice(lastEventsLen);
           for (const ev of newEvs) {
             if (ev.type === 'goal') {
@@ -469,44 +455,42 @@ export function MatchView({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying]);
+  }, [isPlaying, world]);
 
-  const world = worldRef.current;
   const matchState = world.state;
   const userSubTracker = world.subs[userSide];
   const subsLeft = Math.max(0, userSubTracker.max - userSubTracker.used);
-  const isFreeSubWindow =
-    matchState.phase === 'half_time' || matchState.phase === 'pre_match';
 
   const latestEvent =
     matchState.events.length > 0
       ? matchState.events[matchState.events.length - 1]
       : undefined;
 
+  const liveFormation = computeFormationLabel(world.agents
+    .filter(a => a.side === userSide && !a.sentOff && !a.injured)
+    .map(a => a.position));
   const homeAgents = world.agents.filter((a) => a.side === 'home');
   const awayAgents = world.agents.filter((a) => a.side === 'away');
 
-  const goalsByPlayer: Record<string, number> = {};
-  for (const e of matchState.events) {
-    if (e.type === 'goal' && e.playerId) {
-      goalsByPlayer[e.playerId] = (goalsByPlayer[e.playerId] ?? 0) + 1;
+  const eventCount = matchState.events.length;
+  const { goalsByPlayer, homeGoals, awayGoals } = useMemo(() => {
+    const byPlayer: Record<string, number> = {};
+    const goals = { home: [] as MatchEvent[], away: [] as MatchEvent[] };
+    for (let i = 0; i < eventCount; i++) {
+      const event = matchState.events[i];
+      if (event.type !== 'goal') continue;
+      if (event.playerId) byPlayer[event.playerId] = (byPlayer[event.playerId] ?? 0) + 1;
+      if (event.side) goals[event.side].push(event);
     }
-  }
-
-  const homeGoals = matchState.events.filter(
-    (e) => e.type === 'goal' && e.side === 'home'
-  );
-  const awayGoals = matchState.events.filter(
-    (e) => e.type === 'goal' && e.side === 'away'
-  );
+    return { goalsByPlayer: byPlayer, homeGoals: goals.home, awayGoals: goals.away };
+  }, [matchState.events, eventCount]);
 
   const handleTogglePlay = () => {
-    const w = worldRef.current;
+    const w = world;
     if (w.state.phase === 'full_time') {
       if (onMatchFinished) {
         if (
-          isKnockout &&
-          w.state.score.home === w.state.score.away &&
+          needsPenalties(w.state.score) &&
           !shootoutResult
         ) {
           setShootoutOpen(true);
@@ -516,13 +500,7 @@ export function MatchView({
       } else {
         setShootoutResult(null);
         setMentality(initialMentality);
-        worldRef.current = createSim2DWorld(
-          homeInput,
-          awayInput,
-          initialStamina,
-          homeMorale,
-          userSide
-        );
+        setWorld(createSim2DWorld(homeInput, awayInput, initialStamina, homeMorale, userSide));
         setFrameTick((t) => t + 1);
         setIsPlaying(true);
       }
@@ -541,7 +519,7 @@ export function MatchView({
     const idx = LIVE_MENTALITIES.indexOf(mentality);
     const next = LIVE_MENTALITIES[(idx + 1) % LIVE_MENTALITIES.length];
     setMentality(next);
-    setHomeMentality2D(worldRef.current, next);
+    setHomeMentality2D(world, next);
   };
 
   const handleOpenSubs = () => {
@@ -551,58 +529,32 @@ export function MatchView({
     setSubModalOpen(true);
   };
 
-  const handleConfirmSubs = (
-    changes: PendingSubChange[],
-    swaps: PendingPosSwap[]
-  ) => {
-    const w = worldRef.current;
-    applySubstitutions2D(
-      w,
-      userSide,
-      changes.map((c) => ({
-        outPlayerId: c.outPlayerId,
-        inPlayerId: c.inPlayerId,
-      })),
-      swaps
-    );
+  const closePlan = () => {
     setSubModalOpen(false);
-    setFrameTick((t) => t + 1);
-    if (
-      resumeAfterSub &&
-      w.state.phase !== 'half_time' &&
-      w.state.phase !== 'full_time'
-    ) {
+    if (resumeAfterSub && !world.pendingInterruption &&
+        world.state.phase !== 'half_time' && world.state.phase !== 'full_time') {
       setIsPlaying(true);
     }
   };
 
   const handleDismissSubModal = () => {
-    const w = worldRef.current;
+    const w = world;
     if (w.pendingInterruption?.type === 'injury') {
       dismissInjuryWithoutSub(w, userSide, w.pendingInterruption.playerId);
-    } else {
-      w.pendingInterruption = null;
+    } else if (w.pendingInterruption) {
+      applySubstitutions2D(w, userSide, []);
     }
-    setSubModalOpen(false);
-    setFrameTick((t) => t + 1);
-    if (
-      resumeAfterSub &&
-      w.state.phase !== 'half_time' &&
-      w.state.phase !== 'full_time'
-    ) {
-      setIsPlaying(true);
-    }
+    closePlan();
   };
 
   const handleSimulateEnd = () => {
     setIsPlaying(false);
     setSubModalOpen(false);
-    fastForwardSim2D(worldRef.current);
+    fastForwardSim2D(world);
     setFrameTick((t) => t + 1);
-    const w = worldRef.current;
+    const w = world;
     if (
-      isKnockout &&
-      w.state.score.home === w.state.score.away &&
+      needsPenalties(w.state.score) &&
       !shootoutResult
     ) {
       setShootoutOpen(true);
@@ -618,13 +570,7 @@ export function MatchView({
     setShootoutResult(null);
     setPostGameOpen(false);
     setMentality(initialMentality);
-    worldRef.current = createSim2DWorld(
-      homeInput,
-      awayInput,
-      initialStamina,
-      homeMorale,
-      userSide
-    );
+    setWorld(createSim2DWorld(homeInput, awayInput, initialStamina, homeMorale, userSide));
     setFrameTick((t) => t + 1);
   };
 
@@ -758,7 +704,7 @@ export function MatchView({
             <View style={styles.centerBox}>
               {isKnockout && (
                 <Text style={styles.cupBadgeTop}>
-                  COPA DO BRASIL · {knockoutStageLabel.toUpperCase()}
+                  {knockoutStageLabel.toUpperCase()}{carry ? ' · Agregado ' + (carry.home + matchState.score.home) + '–' + (carry.away + matchState.score.away) : ''}
                 </Text>
               )}
               <View style={styles.scoreBox}>
@@ -811,7 +757,7 @@ export function MatchView({
         <LineupPanel
           team={homeTeam}
           accentColor={homeBarColor}
-          formation={homeInput.formation}
+          formation={userSide === 'home' ? liveFormation : homeInput.formation}
           agents={homeAgents}
           ballOwnerId={world.ball.ownerId}
           goalsByPlayer={goalsByPlayer}
@@ -910,7 +856,7 @@ export function MatchView({
         <LineupPanel
           team={awayTeam}
           accentColor={awayBarColor}
-          formation={awayInput.formation}
+          formation={userSide === 'away' ? liveFormation : awayInput.formation}
           agents={awayAgents}
           ballOwnerId={world.ball.ownerId}
           goalsByPlayer={goalsByPlayer}
@@ -958,7 +904,7 @@ export function MatchView({
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.subBtnText}>Subs ({subsLeft})</Text>
+            <Text style={styles.subBtnText}>Tática e subs ({subsLeft})</Text>
           </Pressable>
 
           <Pressable
@@ -1088,22 +1034,13 @@ export function MatchView({
         </View>
       </View>
 
-      {/* Modal de Substituições / Expulsão / Lesão */}
-      <MatchSubModal
-        visible={subModalOpen}
-        team={userTeam}
-        side={userSide}
-        agents={world.agents}
-        subTracker={userSubTracker}
-        isFreeWindow={isFreeSubWindow}
-        clockLabel={matchState.clockLabel}
-        interruption={world.pendingInterruption}
-        onConfirm={handleConfirmSubs}
-        onDismissWithoutSub={handleDismissSubModal}
-      />
+      {subModalOpen && (
+        <MatchSubModal world={world} team={userTeam}
+          onConfirm={closePlan} onDismiss={handleDismissSubModal} />
+      )}
 
       {/* Modal de Disputa de Pênaltis (Copa do Brasil em caso de empate) */}
-      <PenaltyShootoutModal
+      {shootoutOpen && <PenaltyShootoutModal
         visible={shootoutOpen}
         homeTeam={homeTeam}
         awayTeam={awayTeam}
@@ -1115,7 +1052,7 @@ export function MatchView({
           setShootoutOpen(false);
           setPostGameOpen(true);
         }}
-      />
+      />}
 
       {/* Modal Pós-Jogo (Notas 0-10 + Craque da Partida + Avançar Rodada) */}
       {postGameOpen && (() => {
@@ -1132,7 +1069,7 @@ export function MatchView({
             competitionLabel={
               isKnockout
                 ? `COPA DO BRASIL · ${knockoutStageLabel.toUpperCase()}`
-                : undefined
+                : round > 38 ? 'PLAYOFF DE ACESSO · ' + (round === 39 ? 'IDA' : 'VOLTA') : undefined
             }
             onCloseInspect={() => setPostGameOpen(false)}
             onFinishRound={() => {

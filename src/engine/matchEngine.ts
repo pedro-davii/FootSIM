@@ -1,3 +1,4 @@
+import { getTacticalMatchupEdge, startingCaptain, technicalMultiplier } from './matchBalance';
 import {
   FORMATION_SLOTS,
   FormationKey,
@@ -143,6 +144,7 @@ export function getTeamKit(team: Team): TeamKit {
 export function createMatchTeamInput(
   team: Team,
   options?: {
+    morale?: number;
     formation?: FormationKey;
     tacticalStyle?: TacticalStyle;
     starters?: Player[];
@@ -168,7 +170,11 @@ export function createMatchTeamInput(
     slots: options?.slots ?? FORMATION_SLOTS[formation],
     effectivePositions: options?.effectivePositions,
     tacticalStyle: options?.tacticalStyle ?? 'Equilibrado',
-    setPieceTakers: options?.setPieceTakers,
+    morale: options?.morale,
+    setPieceTakers: {
+      ...options?.setPieceTakers,
+      captainId: startingCaptain(squad.starters, options?.setPieceTakers?.captainId),
+    },
   };
 }
 
@@ -294,6 +300,7 @@ function computeTeamRatings(
 
   const redCardPenalty = Math.max(0, input.starters.length - active.length);
 
+  const technical = technicalMultiplier(input);
   const avgOvr =
     outfield.reduce((sum, p) => sum + p.ovr, 0) / Math.max(1, outfield.length);
   const avgFin =
@@ -332,9 +339,9 @@ function computeTeamRatings(
   }
 
   return {
-    attack: avgOvr * 0.65 + avgFin * 1.15 - redCardPenalty * 3.0,
-    midfield: avgOvr * 0.6 + avgPas * 1.2 - redCardPenalty * 3.8,
-    defense: avgOvr * 0.65 + avgDef * 1.15 - redCardPenalty * 3.4,
+    attack: avgOvr * 0.65 + avgFin * 1.15 * technical - redCardPenalty * 3.0,
+    midfield: avgOvr * 0.6 + avgPas * 1.2 * technical - redCardPenalty * 3.8,
+    defense: avgOvr * 0.65 + avgDef * 1.15 * technical - redCardPenalty * 3.4,
     goalkeeper: gk ? gk.ovr : 73,
     foulTendency: foulTendency + redCardPenalty * 0.08,
     possessionBonus: possessionBonus - redCardPenalty * 3.0,
@@ -542,23 +549,6 @@ function makeEventId(minute: number, addedTime: number): string {
   return `evt-${minute}-${addedTime}-${eventSeq}`;
 }
 
-function getStyleMatchupEdge(
-  myStyle: TacticalStyle,
-  oppStyle: TacticalStyle
-): -1 | 0 | 1 {
-  if (myStyle === oppStyle || myStyle === 'Equilibrado' || oppStyle === 'Equilibrado') {
-    return 0;
-  }
-  if (
-    (myStyle === 'Contra-ataque' && oppStyle === 'Pressão alta') ||
-    (myStyle === 'Posse de bola' && oppStyle === 'Contra-ataque') ||
-    (myStyle === 'Pressão alta' && oppStyle === 'Posse de bola')
-  ) {
-    return 1;
-  }
-  return -1;
-}
-
 function simulateMinuteEvents(
   nextState: MatchState,
   home: MatchTeamInput,
@@ -576,12 +566,12 @@ function simulateMinuteEvents(
   const awayRatings = computeTeamRatings(away, sentOffSet);
 
   // 1. Posse de bola no minuto atual (fator casa realista + meio-campo + estilo tático + matchup sutil)
-  const homeMatchup = getStyleMatchupEdge(home.tacticalStyle, away.tacticalStyle);
+  const homeMatchup = getTacticalMatchupEdge(home.tacticalStyle, away.tacticalStyle);
   const homePossWeight = clamp(
     50 +
       (homeRatings.midfield - awayRatings.midfield) * 0.45 +
       (homeRatings.possessionBonus - awayRatings.possessionBonus) * 0.6 +
-      homeMatchup * 2.2 +
+      homeMatchup * 2.6 +
       4.8,
     34,
     66
@@ -694,7 +684,6 @@ function simulateMinuteEvents(
     // 2a. Cobrança de pênalti
     if (isPenaltyFoul) {
       const taker = pickPenaltyTaker(attOutfield);
-      const fin = getPlayerStat(taker, 'fin');
       nextState.stats[attackingSide].shots += 1;
 
       // Duelo direto: batedor vs goleiro (sem referência fixa de OVR!)
@@ -748,8 +737,6 @@ function simulateMinuteEvents(
     // 2b. Cobrança direta de falta perigosa
     if (isDangerousFreeKick) {
       const taker = pickFreeKickTaker(attOutfield);
-      const fin = getPlayerStat(taker, 'fin');
-      const pas = getPlayerStat(taker, 'pas');
       nextState.stats[attackingSide].shots += 1;
 
       // Duelo direto: cobrador vs goleiro (sem referência fixa de OVR!)
@@ -809,7 +796,7 @@ function simulateMinuteEvents(
   const lead = attScoreNow - defScoreNow;
   const leadDamp =
     lead >= 4 ? 0.34 : lead === 3 ? 0.58 : lead === 2 ? 0.82 : 1.0;
-  const attMatchup = getStyleMatchupEdge(
+  const attMatchup = getTacticalMatchupEdge(
     attInput.tacticalStyle,
     defInput.tacticalStyle
   );
@@ -820,7 +807,7 @@ function simulateMinuteEvents(
       0.245 +
         (attRatings.attack - defRatings.defense) * 0.002 +
         attRatings.chanceBonus +
-        attMatchup * 0.008 +
+        attMatchup * 0.01 +
         homeBoost,
       0.18,
       0.305
@@ -924,7 +911,6 @@ function simulateMinuteEvents(
 
   // 3b. Finalização com bola rolando
   const shooter = pickShooter(attOutfield);
-  const fin = getPlayerStat(shooter, 'fin');
   nextState.stats[attackingSide].shots += 1;
 
   const shotPoint = getBoxPoint(attackingSide);
@@ -1169,6 +1155,10 @@ export function simulateFullMatch(
   fromState?: MatchState
 ): MatchState {
   let current = fromState ?? createInitialMatchState();
+  current = {
+    ...current,
+    participants: current.participants ?? { home: home.starters, away: away.starters },
+  };
   let safetyGuard = 0;
   while (current.phase !== 'full_time' && safetyGuard < 140) {
     current = simulateNextMinute(current, home, away);

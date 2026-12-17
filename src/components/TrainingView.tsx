@@ -85,7 +85,7 @@ const INTENSITY_META: Record<
   { desc: string; badge: string; color: string }
 > = {
   Leve: {
-    desc: 'Prioriza recuperação física (+7% cond.), evolução mais lenta.',
+    desc: 'Prioriza recuperação física (+2 por dia), evolução mais lenta.',
     badge: '+7% Recup.',
     color: '#5CE1B8',
   },
@@ -95,7 +95,7 @@ const INTENSITY_META: Record<
     color: '#38BDF8',
   },
   Intenso: {
-    desc: 'Jovens evoluem bem mais rápido, mas recupera -6% condição.',
+    desc: 'Jovens evoluem bem mais rápido, com 1 ponto a menos de recuperação diária.',
     badge: '+58% Evol.',
     color: '#FB923C',
   },

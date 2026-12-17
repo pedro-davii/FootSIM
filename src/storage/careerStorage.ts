@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import store from './careerStore';
 import { CareerSave } from '../types/game';
 import { TeamLineupConfig } from '../types/match';
 import { createSeason, SeasonState } from '../engine/seasonEngine';
@@ -19,44 +19,98 @@ function formatNowLabel(): string {
   return `Hoje, ${hh}:${mm}`;
 }
 
-export async function loadAllCareers(): Promise<StoredCareer[]> {
+const PREFIX = '@footsim/careers/v2/';
+const BACKUP = '@footsim/backups/v2/';
+let queue = Promise.resolve();
+
+function serial<T>(operation: () => Promise<T>): Promise<T> {
+  const result = queue.then(operation);
+  queue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+function validate(value: StoredCareer, id?: string) {
+  if (!value?.save?.id || (id && value.save.id !== id) ||
+      !value.season?.userTeamId || value.season.userTeamId !== value.save.teamId ||
+      !Array.isArray(value.season.fixtures) || !Array.isArray(value.season.standings) ||
+      typeof value.updatedAt !== 'string') {
+    throw new Error('Carreira inválida');
+  }
+  return value;
+}
+
+// Só remove a lista antiga depois de copiar todas as carreiras. Pode retomar após falha.
+async function migrate() {
+  const raw = await store.getItem(STORAGE_KEY);
+  if (raw === null) return;
+  const list = JSON.parse(raw);
+  if (!Array.isArray(list)) throw new Error('Lista de carreiras inválida');
+  for (const item of list) {
+    const id = validate(item).save.id;
+    if (await store.getItem(PREFIX + id) === null) {
+      const data = JSON.stringify(item);
+      await store.setItem(BACKUP + id, data);
+      await store.setItem(PREFIX + id, data);
+    }
+  }
+  await store.removeItem(STORAGE_KEY);
+}
+
+async function validatedCopy(id: string, raw: string) {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as StoredCareer[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    validate(JSON.parse(raw), id);
+    return raw;
   } catch {
-    return [];
+    const backup = await store.getItem(BACKUP + id);
+    if (!backup) throw new Error('Carreira sem cópia válida');
+    validate(JSON.parse(backup), id);
+    return backup;
   }
 }
 
-export async function saveCareer(career: StoredCareer): Promise<StoredCareer[]> {
-  const existing = await loadAllCareers();
-  const updated: StoredCareer = {
-    ...career,
-    save: {
-      ...career.save,
-      lastPlayed: formatNowLabel(),
-    },
-    updatedAt: new Date().toISOString(),
-  };
-
-  const idx = existing.findIndex((c) => c.save.id === updated.save.id);
-  const next =
-    idx >= 0
-      ? existing.map((c, i) => (i === idx ? updated : c))
-      : [updated, ...existing];
-
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  return next;
+async function listCareers() {
+  const keys = (await store.getAllKeys()).filter(k => k.startsWith(PREFIX));
+  const careers: StoredCareer[] = [];
+  for (const key of keys) {
+    const raw = await store.getItem(key);
+    if (raw === null) throw new Error('Carreira ausente');
+    careers.push(JSON.parse(await validatedCopy(key.slice(PREFIX.length), raw)));
+  }
+  return careers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function deleteCareer(saveId: string): Promise<StoredCareer[]> {
-  const existing = await loadAllCareers();
-  const next = existing.filter((c) => c.save.id !== saveId);
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  return next;
+export function loadAllCareers() {
+  return serial(async () => {
+    await migrate();
+    return listCareers();
+  });
+}
+
+export function saveCareer(career: StoredCareer) {
+  return serial(async () => {
+    await migrate();
+    const id = validate(career).save.id;
+    const updated = {
+      ...career,
+      save: { ...career.save, lastPlayed: formatNowLabel() },
+      updatedAt: new Date().toISOString(),
+    };
+    const data = JSON.stringify(updated);
+    const previous = await store.getItem(PREFIX + id);
+    const backup = previous === null ? data : await validatedCopy(id, previous);
+    await store.setItem(BACKUP + id, backup);
+    await store.setItem(PREFIX + id, data);
+    return updated;
+  });
+}
+
+export function deleteCareer(saveId: string) {
+  return serial(async () => {
+    await migrate();
+    await store.removeItem(BACKUP + saveId);
+    await store.removeItem(PREFIX + saveId);
+    return listCareers();
+  });
 }
 
 export function createNewStoredCareer(
@@ -69,7 +123,7 @@ export function createNewStoredCareer(
     save: {
       id,
       teamId,
-      leagueName: 'Série A',
+      leagueName: season.leagueName,
       seasonYear: year,
       lastPlayed: formatNowLabel(),
     },

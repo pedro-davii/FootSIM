@@ -1,0 +1,37 @@
+ID,Clube,Nome,Apelido,Nacionalidade,Nascimento,Numero,Posicao,OVR,Potencial
+1092,Ferroviária,Dênis Júnior,Dênis Júnior,Brasil,10/08/1998,41,Goleiro,66,66
+1093,Ferroviária,Fábio Rampi,Fábio,Brasil,23/01/1989,1,Goleiro,62,62
+1094,Ferroviária,Gustavo Jundi,Gustavo Jundi,Brasil,05/04/2004,34,Goleiro,59,64
+1095,Ferroviária,Zé Vítor,Zé Vítor,Brasil,10/06/2002,14,Zagueiro,66,70
+1096,Ferroviária,Gustavo Medina,Gustavo Medina,Brasil,09/07/2001,13,Zagueiro,66,68
+1097,Ferroviária,Erik do Nascimento,Erik Nascimento,Brasil,18/04/2005,83,Zagueiro,59,64
+1098,Ferroviária,Carlão,Carlão,Brasil,24/07/2000,4,Zagueiro,65,65
+1099,Ferroviária,Guilherme Ferreira,Guilherme,Brasil,13/03/2000,19,Zagueiro,64,64
+1100,Ferroviária,Gadu,Gadu,Brasil,06/01/2005,26,Zagueiro,59,64
+1101,Ferroviária,Felipe Rodrigues,Felipe Rodrigues,Brasil,31/10/1995,12,Lateral Direito,66,66
+1102,Ferroviária,Lucas Rodrigues,Lucas Rodrigues,Brasil,04/07/1999,2,Lateral Direito,65,65
+1103,Ferroviária,Edson Lucas,Edson Lucas,Brasil,30/07/2000,96,Lateral Esquerdo,66,66
+1104,Ferroviária,Rhuan,Rhuan,Brasil,18/09/2000,33,Lateral Esquerdo,62,62
+1105,Ferroviária,Vinicius Kauê,Vinicius Kauê,Brasil,01/03/2003,27,Lateral Esquerdo,60,64
+1106,Ferroviária,Eduardo Oliveira,Eduardo,Brasil,01/04/2007,18,Lateral Esquerdo,63,72
+1107,Ferroviária,Rafael Carrilho,Rafael Carrilho,Brasil,08/01/1995,6,Volante,64,64
+1108,Ferroviária,Igor Henrique,Igor Henrique,Brasil,20/12/1991,15,Meio Campo,64,64
+1109,Ferroviária,Ricardinho,Ricardinho,Brasil,27/03/1989,5,Meio Campo,65,65
+1110,Ferroviária,Alencar,Alencar,Brasil,07/08/2002,8,Meio Campo,64,68
+1111,Ferroviária,Raoni,Raoni,Brasil,03/06/2005,88,Meio Campo,61,67
+1112,Ferroviária,Juninho,Juninho,Brasil,03/09/1995,77,Meia Ofensivo,64,64
+1113,Ferroviária,Albano,Albano,Brasil,09/06/1997,20,Meia Ofensivo,68,68
+1114,Ferroviária,Antonio David Souza,David,Brasil,08/02/2004,53,Meia Ofensivo,61,66
+1115,Ferroviária,Alan Stence,Alan Stence,Brasil,03/07/2002,24,Meia Ofensivo,62,65
+1116,Ferroviária,Jhonatan Garcia da Silva,Jhonatan Garcia,Brasil,14/02/2004,10,Meia Ofensivo,60,65
+1117,Ferroviária,Douglas Skilo,Douglas Skilo,Brasil,13/11/1994,7,Ponta Direita,64,64
+1118,Ferroviária,Denilson,Denilson,Brasil,26/07/2003,21,Ponta Esquerda,66,71
+1119,Ferroviária,Vitor Barreto,Vitor Barreto,Brasil,01/04/2000,11,Ponta Esquerda,66,66
+1120,Ferroviária,Fábio Soares,Fábio Fau,Brasil,03/12/2004,80,Ponta Esquerda,64,70
+1121,Ferroviária,Luis Henrique,Luis Henrique,Brasil,18/10/1998,28,Ponta Esquerda,61,61
+1122,Ferroviária,Mateus Cantarelli Gall,Mateus Cantarelli,Brasil,21/06/2005,29,Atacante,60,65
+1123,Ferroviária,Vinni Faria,Vinni Faria,Brasil,15/11/1999,30,Atacante,63,63
+1124,Ferroviária,Maranhão,Maranhão,Brasil,01/04/1996,9,Atacante,65,65
+1125,Ferroviária,Pedro Lucas,Pedrinho,Brasil,19/11/2005,31,Atacante,59,64
+1126,Ferroviária,Pedro Estevam,Pedro Estevam,Brasil,02/01/2005,35,Atacante,60,65
+1127,Ferroviária,Thiago Montelo,Thiago Montelo,Brasil,29/01/2005,23,Atacante,62,68

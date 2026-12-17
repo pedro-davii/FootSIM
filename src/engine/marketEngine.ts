@@ -2,6 +2,7 @@ import databaseJson from '../data/database.json';
 import { PlayerStats } from '../data/squadMock';
 
 export interface RosterPlayer {
+  contract?: import('./contracts').Contract;
   id: string;
   name: string;
   fullName?: string;
@@ -44,6 +45,10 @@ export const TRAINING_INTENSITIES: TrainingIntensity[] = [
 ];
 
 export interface TransferRecord {
+  playerId?: string;
+  buyerId?: string;
+  sellerId?: string;
+  standout?: boolean;
   id: string;
   round: number;
   type: 'buy' | 'sell';
@@ -113,16 +118,16 @@ export const ACADEMY_LEVEL_INFO: Record<
     desc: string;
   }
 > = {
-  1: { name: 'Amadora', ovrMin: 55, ovrMax: 61, potMin: 63, potMax: 72, desc: 'Captação mínima · jovens muito crus.' },
-  2: { name: 'Precária', ovrMin: 57, ovrMax: 64, potMin: 66, potMax: 75, desc: 'Poucos olheiros · teto limitado.' },
-  3: { name: 'Local', ovrMin: 59, ovrMax: 66, potMin: 69, potMax: 78, desc: 'Captação local · peças de reposição.' },
-  4: { name: 'Regional', ovrMin: 61, ovrMax: 68, potMin: 72, potMax: 81, desc: 'Base regional · atletas úteis.' },
-  5: { name: 'Estadual', ovrMin: 63, ovrMax: 70, potMin: 74, potMax: 84, desc: 'Boa presença estadual · promessas regulares.' },
-  6: { name: 'Nacional', ovrMin: 65, ovrMax: 72, potMin: 77, potMax: 87, desc: 'Rede nacional · titulares em potencial.' },
-  7: { name: 'Forte', ovrMin: 67, ovrMax: 74, potMin: 79, potMax: 90, desc: 'Formação sólida · boas joias todo ano.' },
-  8: { name: 'Referência', ovrMin: 69, ovrMax: 76, potMin: 82, potMax: 93, desc: 'Base de ponta · alta chance de craques.' },
-  9: { name: 'Elite', ovrMin: 71, ovrMax: 78, potMin: 84, potMax: 95, desc: 'Celeiro de estrelas · joias quase prontas.' },
-  10: { name: 'Padrão Ouro', ovrMin: 73, ovrMax: 80, potMin: 86, potMax: 97, desc: 'Fábrica mundial · talentos geracionais.' },
+  1: { name: 'Amadora', ovrMin: 55, ovrMax: 61, potMin: 64, potMax: 73, desc: 'Captação mínima · jovens muito crus.' },
+  2: { name: 'Precária', ovrMin: 56, ovrMax: 63, potMin: 65, potMax: 76, desc: 'Poucos olheiros · teto limitado.' },
+  3: { name: 'Local', ovrMin: 57, ovrMax: 65, potMin: 66, potMax: 79, desc: 'Captação local · peças de reposição.' },
+  4: { name: 'Regional', ovrMin: 58, ovrMax: 67, potMin: 67, potMax: 82, desc: 'Base regional · atletas úteis.' },
+  5: { name: 'Estadual', ovrMin: 59, ovrMax: 69, potMin: 68, potMax: 84, desc: 'Boa presença estadual · promessas regulares.' },
+  6: { name: 'Nacional', ovrMin: 60, ovrMax: 70, potMin: 69, potMax: 86, desc: 'Rede nacional · titulares em potencial.' },
+  7: { name: 'Forte', ovrMin: 61, ovrMax: 71, potMin: 70, potMax: 88, desc: 'Formação sólida · maior alcance nacional.' },
+  8: { name: 'Referência', ovrMin: 62, ovrMax: 72, potMin: 71, potMax: 90, desc: 'Base de ponta · talentos internacionais.' },
+  9: { name: 'Elite', ovrMin: 63, ovrMax: 73, potMin: 72, potMax: 92, desc: 'Celeiro de estrelas · formação de alto nível.' },
+  10: { name: 'Padrão Ouro', ovrMin: 64, ovrMax: 74, potMin: 73, potMax: 94, desc: 'Fábrica mundial · talentos geracionais.' },
 };
 
 /** Calcula níveis iniciais realistas (1..10) de CT e Academia conforme a força do clube */
@@ -234,7 +239,7 @@ const YOUTH_LAST_NAMES = [
   'Ribeiro', 'Alves', 'Monteiro', 'Mendes', 'Barros', 'Freitas', 'Cardoso', 'Teixeira',
 ];
 
-/** Gera promessas brasileiras da Categoria de Base (Sub-20) conforme o nível da Academia (1..5) */
+/** Gera promessas brasileiras da Categoria de Base (Sub-20) conforme o nível da Academia (1..10) */
 export function generateYouthProspects(
   clubId: string,
   year: number,
@@ -260,16 +265,28 @@ export function generateYouthProspects(
     const last = YOUTH_LAST_NAMES[(seed >> 4) % YOUTH_LAST_NAMES.length];
     const tpl = templates[(seed >> 2) % templates.length];
     const age = 17 + (seed % 3); // 17..19 anos
+    const birthMonth = 1 + ((seed >> 6) % 12);
+    const birthDay = 1 + ((seed >> 10) % 28);
+    const birthDate = `${String(birthDay).padStart(2, '0')}/${String(birthMonth).padStart(2, '0')}/${year - age}`;
     const ovrSpan = Math.max(1, info.ovrMax - info.ovrMin + 1);
     const potSpan = Math.max(1, info.potMax - info.potMin + 1);
     const ovr = info.ovrMin + (seed % ovrSpan);
-    const rawPot = info.potMin + ((seed >> 5) % potSpan);
-    const potential = clamp(Math.max(ovr + 5, rawPot), 64, 95);
+    // Duas amostras independentes concentram o potencial no meio da faixa.
+    const roll = (salt: number) => {
+      let x = Math.imul(seed ^ salt, 0x7feb352d);
+      x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+      return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+    };
+    // O teto da faixa é excepcional, mesmo em categorias de base fortes.
+    const talent = (roll(173) + roll(937)) / 2;
+    const rawPot = info.potMin + Math.floor(potSpan * talent ** 1.45);
+    const potential = Math.max(ovr + 3, rawPot);
 
     prospects.push({
       id: `youth-${clubId}-${year}-${i}`,
       name: `${first} ${last}`,
       age,
+      birthDate,
       nationality: 'Brasil',
       position: tpl.pos,
       positions: tpl.positions,
@@ -281,6 +298,40 @@ export function generateYouthProspects(
   }
 
   return prospects;
+}
+
+// Dois por posição, quatro zagueiros e opções extras pelo centro.
+export const POSITION_DEPTH: Record<string, number> = {
+  GOL: 2, ZAG: 4, LE: 2, LD: 2, VOL: 3, MC: 3, MEI: 2, PE: 2, PD: 2, ATA: 2,
+};
+
+export function academyReplacements(
+  clubId: string, year: number, roster: RosterPlayer[], level: number, userClub: boolean
+): RosterPlayer[] {
+  const depth = { ...POSITION_DEPTH };
+  for (const p of roster) depth[p.position] = (depth[p.position] ?? 0) - 1;
+  const positions: string[] = [];
+  if (userClub) {
+    // O treinador escolhe as promoções normais. Só corrige elencos inviáveis.
+    if (!roster.some(p => p.isGoalkeeper)) positions.push('GOL');
+  } else {
+    for (const [pos, count] of Object.entries(depth)) {
+      if (count === POSITION_DEPTH[pos]) positions.push(pos);
+    }
+    if (depth.GOL >= 1) positions.push('GOL');
+  }
+  for (const pos of positions) depth[pos]--;
+  const target = userClub ? 18 : 24;
+  while (roster.length + positions.length < target) {
+    const need = Object.keys(POSITION_DEPTH).sort((a, b) => depth[b] - depth[a])[0];
+    positions.push(need);
+    depth[need]--;
+  }
+  return generateYouthProspects(clubId + '-reposicao', year, positions.length, level)
+    .map((p, i) => {
+      const position = positions[i];
+      return { ...p, position, positions: [position], isGoalkeeper: position === 'GOL' };
+    });
 }
 
 /** Calcula orçamento inicial realista em R$ milhões conforme força do elenco */
@@ -331,7 +382,6 @@ export function applyRoundTraining(
   const logs: TrainingLogEntry[] = [];
   const nextRoster = roster.map((p) => ({
     ...p,
-    stats: p.stats ? { ...p.stats } : undefined,
     potential: p.potential ?? computeInitialPotential(p),
   }));
 
@@ -344,9 +394,14 @@ export function applyRoundTraining(
     const headroom = pot - p.ovr;
     // Evolução respeita o potencial oculto e escala diretamente com o nível do CT (1..10)!
     const ageEligible = p.age <= 25;
+    // Ganhos rápidos são mais comuns no início da formação. O potencial é um teto.
+    const growth = p.ovrDelta ?? 0;
     const playerProb =
       baseProb *
       ctInfo.mult *
+      (p.ovr >= 82 ? 0.55 : p.ovr >= 78 ? 0.8 : 1) *
+      (growth >= 3 ? 0.15 : growth >= 2 ? 0.45 : 1) *
+      (p.age <= 20 ? 0.85 : p.age <= 22 ? 0.6 : 0.32) *
       (headroom >= 8 ? 1.25 : headroom >= 4 ? 1.0 : 0.65);
 
     if (ageEligible && headroom > 0 && p.ovr < 96 && Math.random() < playerProb) {
