@@ -1,4 +1,5 @@
-import { CLUBS, promoted } from '../engine/divisions';
+import { leagues, rounds, calendarRound } from '../data/world';
+import { WORLD as CLUBS, leagueData, promoted } from '../engine/divisions';
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
@@ -28,13 +29,10 @@ export function LeagueView({
   userTeamId,
   onGoToCupMatch,
 }: LeagueViewProps) {
-  const [other, showOther] = useState(false);
-  const season = useMemo(() => other ? {
-    ...career, standings:career.otherStandings,fixtures:career.otherFixtures,
-    leagueName:career.leagueName === 'Série A' ? 'Série B' : 'Série A',
-  } : career, [other, career]);
+  const [selectedLeague,choose] = useState(career.leagueName);
+  const season = useMemo(()=>({...career,leagueName:selectedLeague,...leagueData(career,selectedLeague)}),[career,selectedLeague]);
   const second = season.leagueName === 'Série B';
-  const maxRound = season.fixtures.some(f => f.round === 40) ? 40 : 38;
+  const maxRound = season.fixtures.some(f => f.round === 40) ? 40 : rounds(selectedLeague);
   const access = second && maxRound === 40 ? promoted(season.standings,season.fixtures) : [];
   const [clubId, setClubId] = useState<string | null>(null);
   const [tab, setTab] = useState<LeagueTab>('tabela');
@@ -74,11 +72,11 @@ export function LeagueView({
       )}
       <View style={styles.header}>
         <View style={styles.tabSwitch}>
-          {['Série A','Série B'].map(label => (
+          {leagues.map(label => (
             <Pressable key={label} style={[styles.tabBtn,season.leagueName===label && styles.tabBtnActive]}
               onPress={() => {
-                showOther(label !== career.leagueName);
-                setSelectedRound(Math.min(38,career.currentRound));
+                choose(label);
+                setSelectedRound(Math.min(rounds(label),(leagueData(career,label).standings[0]?.played??0)+1));
                 if (tab === 'copa') setTab('tabela');
                 setStatsComp('league');
               }}>
@@ -139,7 +137,7 @@ export function LeagueView({
               const pos = idx + 1;
               const isUser = row.clubId === userTeamId;
               const isG4 = pos <= (second ? 2 : 4);
-              const isZ4 = !second && pos >= 17;
+              const isZ4 = selectedLeague==='Série A' && pos >= 17;
               const teamObj = getTeamById(row.clubId);
 
               return (
@@ -199,7 +197,7 @@ export function LeagueView({
               <Text style={styles.navBtnTxt}>← Anterior</Text>
             </Pressable>
             <Text style={styles.roundTitle}>
-              {selectedRound > 38 ? 'PLAYOFF · ' + (selectedRound === 39 ? 'IDA' : 'VOLTA') : 'RODADA ' + selectedRound} · {getRoundShortDate(selectedRound, season.year)}
+              {selectedRound > 38 ? 'PLAYOFF · ' + (selectedRound === 39 ? 'IDA' : 'VOLTA') : 'RODADA ' + selectedRound} · {getRoundShortDate(calendarRound(selectedRound,selectedLeague), season.year)}
             </Text>
             <Pressable
               onPress={() => setSelectedRound((r) => Math.min(maxRound, r + 1))}
@@ -293,7 +291,7 @@ export function LeagueView({
                       statsComp === 'league' && styles.compFilterTxtActive,
                     ]}
                   >
-                    Brasileirão
+                    {selectedLeague}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -347,7 +345,7 @@ export function LeagueView({
             <View style={styles.card}>
               <Text style={styles.statColTitle}>
                 {colTitle} ·{' '}
-                {statsComp === 'cup' ? 'COPA DO BRASIL' : 'BRASILEIRÃO'}
+                {statsComp === 'cup' ? 'COPA DO BRASIL' : selectedLeague.toUpperCase()}
               </Text>
               <ScrollView showsVerticalScrollIndicator={false}>
                 {activeList.length === 0 ? (
@@ -409,47 +407,25 @@ export function LeagueView({
           return undefined;
         };
 
-        type ChampYearRow = {
-          year: number;
-          serieA?: { id?: string; name: string };
-          serieB?: { id?: string; name: string };
-          cup?: { id?: string; name: string };
-        };
-
-        const rows: ChampYearRow[] = [];
-        const hasCurrentLeague = career.isFinished;
-        const hasCurrentCup = Boolean(career.cup.championId);
-        if (hasCurrentLeague || hasCurrentCup) {
-          const isA = career.leagueName === 'Série A';
-          const aRow = isA ? career.standings[0] : career.otherStandings[0];
-          const bRow = isA ? career.otherStandings[0] : career.standings[0];
-          rows.push({
-            year: career.year,
-            serieA: hasCurrentLeague && aRow ? { id: aRow.clubId, name: aRow.clubName } : undefined,
-            serieB: hasCurrentLeague && bRow ? { id: bRow.clubId, name: bRow.clubName } : undefined,
-            cup: hasCurrentCup && career.cup.championId
-              ? { id: career.cup.championId, name: getTeamById(career.cup.championId).name }
-              : undefined,
-          });
+        const europe=leagues.slice(2).includes(selectedLeague);
+        const labels=europe?leagues.slice(2):['Série A','Série B','Copa do Brasil'];
+        const rows:{year:number;winners:({id?:string;name:string}|undefined)[]}[]=[];
+        if(career.isFinished||(!europe&&career.cup.championId)){
+          rows.push({year:career.year,winners:labels.map(label=>{
+            const id=label==='Copa do Brasil'?career.cup.championId:career.isFinished?leagueData(career,label).standings[0]?.clubId:undefined;
+            return id?getTeamById(id):undefined;
+          })});
         }
-
-        for (const h of career.careerHistory) {
-          if (rows.some((r) => r.year === h.year)) continue;
-          const wasA = (h.leagueName ?? 'Série A') === 'Série A';
-          const mainEntry = h.leagueChampion
-            ? { id: h.leagueChampionId, name: h.leagueChampion }
-            : undefined;
-          const otherEntry = h.otherLeagueChampion
-            ? { id: h.otherLeagueChampionId, name: h.otherLeagueChampion }
-            : undefined;
-          rows.push({
-            year: h.year,
-            serieA: wasA ? mainEntry : otherEntry,
-            serieB: wasA ? otherEntry : mainEntry,
-            cup: h.cupChampion ? { id: h.cupChampionId, name: h.cupChampion } : undefined,
-          });
+        for(const h of career.careerHistory){
+          if(rows.some(r=>r.year===h.year))continue;
+          rows.push({year:h.year,winners:labels.map(label=>{
+            const id=h.champions?.[label];
+            if(id)return getTeamById(id);
+            if(label==='Copa do Brasil')return h.cupChampion?{id:h.cupChampionId,name:h.cupChampion}:undefined;
+            if(label===(h.leagueName??'Série A')&&h.leagueChampion)return {id:h.leagueChampionId,name:h.leagueChampion};
+            if(label===h.otherLeagueName&&h.otherLeagueChampion)return {id:h.otherLeagueChampionId,name:h.otherLeagueChampion};
+          })});
         }
-
         const renderCell = (entry?: { id?: string; name: string }) => {
           if (!entry) return <Text style={styles.tdMuted}>—</Text>;
           const club = resolveClub(entry.id, entry.name);
@@ -471,22 +447,22 @@ export function LeagueView({
           <View style={styles.card}>
             <View style={styles.tableHead}>
               <Text style={[styles.th, styles.champYearCol]}>ANO</Text>
-              <Text style={[styles.th, styles.champCompCol]}>SÉRIE A</Text>
-              <Text style={[styles.th, styles.champCompCol]}>SÉRIE B</Text>
-              <Text style={[styles.th, styles.champCompCol]}>COPA DO BRASIL</Text>
+              <Text style={[styles.th, styles.champCompCol]}>{labels[0].toUpperCase()}</Text>
+              <Text style={[styles.th, styles.champCompCol]}>{labels[1].toUpperCase()}</Text>
+              <Text style={[styles.th, styles.champCompCol]}>{labels[2].toUpperCase()}</Text>
             </View>
             {rows.length === 0 ? (
               <Text style={[styles.tdMuted, { padding: 16, textAlign: 'center' }]}>
-                Nenhum campeão definido ainda. Os vencedores da Série A, Série B e Copa do Brasil de cada temporada aparecerão aqui.
+                Nenhum campeão definido ainda. Os vencedores de cada temporada aparecerão aqui.
               </Text>
             ) : (
               <ScrollView showsVerticalScrollIndicator={false}>
                 {rows.map((r) => (
                   <View key={r.year} style={styles.champTableRow}>
                     <Text style={[styles.champYearTxt, styles.champYearCol]}>{r.year}</Text>
-                    <View style={styles.champCompCol}>{renderCell(r.serieA)}</View>
-                    <View style={styles.champCompCol}>{renderCell(r.serieB)}</View>
-                    <View style={styles.champCompCol}>{renderCell(r.cup)}</View>
+                    <View style={styles.champCompCol}>{renderCell(r.winners[0])}</View>
+                    <View style={styles.champCompCol}>{renderCell(r.winners[1])}</View>
+                    <View style={styles.champCompCol}>{renderCell(r.winners[2])}</View>
                   </View>
                 ))}
               </ScrollView>
@@ -564,12 +540,7 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 0,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
+  header: {gap:3},
   title: {
     color: '#F8FAFC',
     fontFamily: 'Outfit_800ExtraBold',
@@ -589,7 +560,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   tabBtn: {
-    paddingHorizontal: 11,
+    flex:1,alignItems:'center',paddingHorizontal: 2,
     paddingVertical: 5,
     borderRadius: 5,
   },

@@ -1,8 +1,8 @@
 import React, {useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Alert,Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Path} from 'react-native-svg';
 import {reais, settlementTerms, SettlementShare} from '../engine/contracts';
-import {RosterPlayer} from '../engine/marketEngine';
+import {RosterPlayer,formatMoneyBRL,computePlayerMarketValue} from '../engine/marketEngine';
 
 type Props = {
   player: RosterPlayer;
@@ -11,6 +11,7 @@ type Props = {
   sale: boolean;
   loan: boolean;
   onRenew: () => void;
+  onSalePolicy:(id:string,mode:'list'|'block'|'normal',price?:number)=>void;
   onListing: (id:string,loan:boolean) => void;
   onRelease: (id:string,share:SettlementShare) => void;
 };
@@ -48,14 +49,37 @@ function Action({label,onPress,danger=false,disabled=false}:{
   </Pressable>;
 }
 
-export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onRelease}:Props) {
+export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onRelease,onSalePolicy}:Props) {
   const [rescind,setRescind] = useState(false);
   const [offer,setOffer] = useState<SettlementShare|null>(null);
+  const [market,setMarket]=useState(false);
+  const value=computePlayerMarketValue(player);
+  const [price,setPrice]=useState(player.contract?.askingPrice??value);
+  const blocked=player.contract?.blocked;
+  const step=Math.max(.1,Math.round(value*.5)/10);
+  const save=(mode:'block'|'list'|'normal')=>{
+    onSalePolicy(player.id,mode,mode==='list'?price:undefined);setMarket(false);
+  };
+  if(market)return <View style={styles.panel}>
+    <View style={styles.row}>
+      <Text style={styles.text}>Preço pedido</Text>
+      <Action label="−" onPress={()=>setPrice(Math.max(.1,Math.round((price-step)*10)/10))}/>
+      <Text style={styles.text}>{formatMoneyBRL(price)}</Text>
+      <Action label="+" onPress={()=>setPrice(Math.round((price+step)*10)/10)}/>
+      <Action label="Valor de mercado" onPress={()=>setPrice(value)}/>
+    </View>
+    <View style={styles.row}>
+      <Action label={sale?'Salvar preço':'Listar para venda'} onPress={()=>save('list')}/>
+      {(sale||blocked)&&<Action label={sale?'Retirar da venda':'Desbloquear'} onPress={()=>save('normal')}/>}
+      {!blocked&&<Action danger label="Bloquear propostas" onPress={()=>Alert.alert('Bloquear propostas?', 'As propostas em aberto serão recusadas. A multa ainda pode ser acionada.',[{text:'Voltar',style:'cancel'},{text:'Bloquear',onPress:()=>save('block')}])}/>}
+      <Action label="Voltar" onPress={()=>setMarket(false)}/>
+    </View>
+  </View>;
   if (!rescind) return (
     <View style={styles.toolbar}>
       <Tool kind="renew" label="Renovar" onPress={onRenew}/>
       <Tool kind="loan" listed={loan} label={loan?'Retirar de empréstimo':'Listar para empréstimo'} onPress={()=>onListing(player.id,true)}/>
-      <Tool kind="sale" listed={sale} label={sale?'Retirar da venda':'Listar para venda'} onPress={()=>onListing(player.id,false)}/>
+      <Tool kind="sale" listed={sale} label={blocked?'Desbloquear':sale?'Editar venda':'Venda / Bloqueio'} onPress={()=>setMarket(true)}/>
       <View style={styles.divider}/>
       <Tool kind="release" label="Rescindir" onPress={()=>setRescind(true)}/>
     </View>

@@ -1,8 +1,10 @@
-import { payroll, salaryAsk, sign } from './contracts';
+import { getDerbyName } from './news';
+import { payroll, salaryAsk, sign, signPart } from './contracts';
 import { Team } from '../types/game';
 import {
   createInitialClubRosters,
   computeInitialBudget,
+  getPotentialRange,
   POSITION_DEPTH,
   computeInitialPotential,
   computePlayerMarketValue,
@@ -18,10 +20,8 @@ export interface Scout {
   level: number;
   /** Quantos jogadores pode investigar simultaneamente */
   maxConcurrent: number;
-  /** Rodadas que leva para concluir uma investigação */
-  roundsToScout: number;
-  /** Largura da faixa de potencial estimada */
-  potentialSpread: number;
+  /** Dias que leva para concluir uma investigação */
+  daysToScout: number;
   /** Quantos jogadores entrega em um pedido de relatório */
   assignmentYield: number;
   /** Custo de contratação em R$ milhões */
@@ -29,13 +29,16 @@ export interface Scout {
 }
 
 export interface ScoutReport {
+  completedOn?:string;
+  expiresOn?:string;
   playerId: string;
   scoutId: string;
   scoutName: string;
   scoutLevel: number;
-  roundsLeft: number;
+  daysLeft: number;
+  roundsLeft?: number; // saves anteriores ao calendário diário
   completed: boolean;
-  /** Faixa de potencial vista por este olheiro (mais precisa quanto maior o nível!) */
+  /** Faixa de potencial vista por este olheiro (sempre contém o potencial real) */
   estPotMin: number;
   estPotMax: number;
   /** OVR revelado ao concluir */
@@ -44,6 +47,7 @@ export interface ScoutReport {
 }
 
 export interface ScoutAssignment {
+  expiresOn?:string;
   id: string;
   scoutId: string;
   scoutName: string;
@@ -54,7 +58,8 @@ export interface ScoutAssignment {
     minOvr?: number;
     minPotential?: number;
   };
-  roundsLeft: number;
+  daysLeft: number;
+  roundsLeft?: number; // saves anteriores ao calendário diário
   completed: boolean;
   /** Jogadores encontrados pelo olheiro (IDs + clube) */
   foundPlayers: {
@@ -66,6 +71,8 @@ export interface ScoutAssignment {
 }
 
 export interface IncomingOffer {
+  exchanges?:import('./exchanges').Exchange[];
+ loanTerms?:LoanTerms;
   id: string;
   round: number;
   playerId: string;
@@ -79,9 +86,28 @@ export interface IncomingOffer {
   isLoan?: boolean;
   buyOptionFee?: number;
   countered?: boolean;
+  sellOn?:number;
+  ceiling?:number;
+  patience?:number;
+  answer?:string;
+  clause?:boolean;
+  expiresOn?:string;
+  decisionOn?:string;
+  terms?:import('./negotiations').PersonalTerms;
+  approach?:'urgente'|'econômico'|'investidor'|'regular';
+  alternatives?:number;
 }
 
+export interface LoanTerms{
+ end:string; fee:number; share:number; role:import('./contracts').Contract['role'];
+ kind:'simple'|'option'|'mandatory'; price:number; preventParent?:boolean;
+}
 export interface LoanRecord {
+ terms?:LoanTerms; personal?:import('./negotiations').PersonalTerms;
+ start?:string; startOvr?:number; startAge?:number; monthly?:number; paidByBorrower?:number;
+ games?:number; available?:number; minutes?:number; goals?:number; assists?:number; ratingSum?:number; ratingCount?:number;
+ warned?:boolean; recall?:boolean; optionAlert?:boolean;
+
   id: string;
   playerId: string;
   playerName: string;
@@ -203,40 +229,26 @@ export function isPlayerScouted(
   return Boolean(scoutReports[player.id]?.completed);
 }
 
-/** Calcula a faixa de potencial que um olheiro de nível `scoutLevel` (1..10) enxerga */
-export function computeScoutedPotentialRange(
-  player: RosterPlayer,
-  scoutLevel: number
-): { min: number; max: number } {
-  const realPot = player.potential ?? computeInitialPotential(player);
-  const lvl = Math.max(1, Math.min(10, Math.round(scoutLevel)));
-  // Olheiro 0.5★ (lvl 1) -> faixa larga de 11 pts; 5.0★ (lvl 10) -> faixa justa de 2 pts!
-  const spread = Math.max(2, 12 - lvl);
-  const bias = hashStr(`${player.id}-sc-${lvl}`) % (spread + 1);
-  let min = Math.max(player.ovr, realPot - bias);
-  let max = Math.min(99, min + spread);
-  if (max < realPot) {
-    max = Math.min(99, realPot + 1);
-    min = Math.max(player.ovr, max - spread);
-  }
-  return { min, max };
+/** A faixa depende da idade, como na ficha. O filtro sempre usa o potencial real. */
+export function computeScoutedPotentialRange(player:RosterPlayer) {
+  const {min,max}=getPotentialRange(player);
+  return {min,max:Math.max(max,player.potential??computeInitialPotential(player))};
 }
 
-function buildScout(id: string, name: string, level: number): Scout {
+export const scoutDuration=(level:number)=>17-Math.max(1,Math.min(10,Math.round(level)));
+
+export function buildScout(id: string, name: string, level: number): Scout {
   const lvl = Math.max(1, Math.min(10, Math.round(level)));
-  const maxConcurrent =
-    lvl <= 2 ? 1 : lvl <= 4 ? 2 : lvl <= 6 ? 3 : lvl <= 8 ? 4 : 5;
-  const roundsToScout = lvl <= 3 ? 3 : lvl <= 7 ? 2 : 1;
-  const potentialSpread = Math.max(2, 12 - lvl);
-  const assignmentYield = lvl <= 2 ? 2 : lvl <= 5 ? 3 : lvl <= 8 ? 5 : 6;
+  const maxConcurrent = 6 + 2 * lvl;
+  const daysToScout = scoutDuration(lvl);
+  const assignmentYield = 6 + 2 * lvl;
   const hireCost = Math.round((1.5 + lvl * lvl * 0.28) * 10) / 10;
   return {
     id,
     name,
     level: lvl,
     maxConcurrent,
-    roundsToScout,
-    potentialSpread,
+    daysToScout,
     assignmentYield,
     hireCost,
   };
@@ -259,6 +271,7 @@ export function createInitialScouts(): {
     buildScout('scout-m-7', 'Sérgio Bittencourt', 9),  // 4.5★
     buildScout('scout-m-8', 'Henrique Zanetti', 10),   // 5.0★
   ];
+  availableScouts.push(buildScout('scout-m-9','Luís Rocha',3));
   return { hiredScouts, availableScouts };
 }
 
@@ -333,17 +346,12 @@ export function matchesSectorFilter(
   return pos === 'ATA' || pos === 'PE' || pos === 'PD';
 }
 
-/**
- * Executa um pedido de relatório (ScoutAssignment):
- * - Olheiros <= 1.5★ (level <= 3): entregam jogadores cuja FAIXA SUPERIOR (estPotMax)
- *   atinja o potencial pedido, MESMO que o potencial real seja menor!
- * - Olheiros >= 2.0★ (level >= 4): usam avaliação muito mais fiel ao potencial real.
- */
 export function resolveScoutAssignment(
   assignment: ScoutAssignment,
   clubRosters: Record<string, RosterPlayer[]>,
   freeAgents: RosterPlayer[],
-  userTeamId: string
+  userTeamId: string,
+  reports:Record<string,ScoutReport>={}
 ): ScoutAssignment {
   const candidates: {
     player: RosterPlayer;
@@ -352,8 +360,6 @@ export function resolveScoutAssignment(
     estMax: number;
     score: number;
   }[] = [];
-
-  const isLowLevelScout = assignment.scoutLevel <= 3; // <= 1.5★
 
   const consider = (p: RosterPlayer, clubId: string) => {
     if (!matchesSectorFilter(p.position, assignment.criteria.sector)) return;
@@ -370,45 +376,27 @@ export function resolveScoutAssignment(
       return;
     }
 
-    const range = computeScoutedPotentialRange(p, assignment.scoutLevel);
     const realPot = p.potential ?? computeInitialPotential(p);
 
-    if (typeof assignment.criteria.minPotential === 'number') {
-      const reqPot = assignment.criteria.minPotential;
-      if (isLowLevelScout) {
-        // Regra especial: olheiro <= 1.5★ entrega se o teto da faixa estimada bater reqPot,
-        // mesmo que o potencial real do jogador seja menor!
-        if (range.max < reqPot) return;
-      } else {
-        // Olheiro >= 2.0★ só entrega quem realmente chega perto ou bate o pedido
-        const tolerance = assignment.scoutLevel >= 7 ? 0 : 2;
-        if (realPot < reqPot - tolerance) return;
-      }
-    }
+    if (realPot < (assignment.criteria.minPotential ?? 0)) return;
 
+    const range = computeScoutedPotentialRange(p);
     candidates.push({
       player: p,
       clubId,
-      estMin: range.min,
+      estMin: Math.max(range.min, assignment.criteria.minPotential ?? 0),
       estMax: range.max,
-      score: p.ovr + range.max * 0.6 + Math.random() * 8,
+      score: p.ovr + realPot * 0.6 + Math.random() * 8 - (reports[p.id]?12:0),
     });
   };
 
   for (const [cid, players] of Object.entries(clubRosters)) {
     if (cid === userTeamId) continue;
-    for (const p of players) consider(p, cid);
+    for (const p of players) if (!p.contract || p.contract.clubId===cid) consider(p, cid);
   }
   for (const fa of freeAgents) consider(fa, 'free-agent');
 
-  const yieldCount =
-    assignment.scoutLevel <= 2
-      ? 2
-      : assignment.scoutLevel <= 5
-      ? 3
-      : assignment.scoutLevel <= 8
-      ? 5
-      : 6;
+  const yieldCount = buildScout(assignment.scoutId,assignment.scoutName,assignment.scoutLevel).assignmentYield;
 
   const picked = candidates
     .sort((a, b) => b.score - a.score)
@@ -422,7 +410,7 @@ export function resolveScoutAssignment(
 
   return {
     ...assignment,
-    roundsLeft: 0,
+    daysLeft: 0,
     completed: true,
     foundPlayers: picked,
   };
@@ -432,7 +420,7 @@ export function resolveScoutAssignment(
  * Avalia proposta do usuário por um jogador de outro clube.
  * Considera valor de mercado, idade, potencial, importância no clube, parcelamento e empréstimo!
  */
-export function evaluateBuyProposal(params: {
+export interface ClubProposal {
   player: RosterPlayer;
   sellerRoster: RosterPlayer[];
   buyerId?: string;
@@ -442,7 +430,54 @@ export function evaluateBuyProposal(params: {
   isLoan: boolean;
   buyOptionFee?: number;
   payReleaseClause?: boolean;
-}): {
+  sellOn?:number;
+  date?:string;
+  competingFee?:number;
+  sellerBudget?:number;
+  listed?:boolean;
+}
+
+export function clubPrice(params:ClubProposal) {
+  const {player,sellerRoster,installments}=params;
+  const marketVal=computePlayerMarketValue(player);
+  const clause=computeReleaseClause(player);
+  const depth=depthAt(sellerRoster,player.position);
+  const isKeyPlayer=[...sellerRoster].sort((a,b)=>b.ovr-a.ovr).slice(0,5).some(p=>p.id===player.id);
+  const isHighPotYouth=player.age<=22 && (player.potential ?? computeInitialPotential(player))>=84;
+  // Valor mínimo aceito pelo clube vendedor
+  let askingMult = 1.04;
+  if (depth < 0) askingMult += 0.24;
+  if (depth > 0 && !isKeyPlayer) askingMult -= 0.10;
+  if (player.age >= 32 && depth > 0) askingMult -= 0.08;
+  if (isKeyPlayer) askingMult += 0.18;
+  // Um salto de patamar facilita o acordo, mas a revelação ainda rende um prêmio.
+  if (params.buyerId && params.sellerId && stepUp(params.buyerId, params.sellerId)) {
+    askingMult -= isKeyPlayer ? 0.12 : 0.05;
+  }
+  if (isHighPotYouth) askingMult += 0.14;
+  if (installments === 2) askingMult += 0.06;
+  if (installments === 3) askingMult += 0.12;
+
+  if (params.date) {
+    const c=player.contract;
+    const days=c?(Date.parse(c.expires)-Date.parse(params.date))/86400000:999;
+    askingMult -= days<=180 ? .36 : days<=365 ? .16 : 0;
+    if (c && c.happiness<55) askingMult-=.15;
+    if (c?.role==='Essencial') askingMult+=.1;
+    if (params.listed) askingMult-=.22;
+    if ((params.sellerBudget ?? Infinity)<marketVal*.3) askingMult-=.09;
+    if (params.buyerId && params.sellerId && getDerbyName(params.buyerId,params.sellerId)) askingMult+=.28;
+  }
+  askingMult -= Math.min(30,Math.max(0,params.sellOn??0)) * (player.age<=23?.008:player.age<=29?.005:.001);
+  askingMult = Math.max(.42,askingMult);
+  return Math.min(
+    clause,
+    Math.round(marketVal * askingMult * 10) / 10
+  );
+
+}
+
+export function evaluateBuyProposal(params: ClubProposal): {
   status: 'accepted' | 'counter' | 'rejected';
   counterAmount?: number;
   message: string;
@@ -461,7 +496,7 @@ export function evaluateBuyProposal(params: {
   const clause = computeReleaseClause(player);
 
   const depth = depthAt(sellerRoster, player.position);
-  if (sellerRoster.length <= 18 || (player.isGoalkeeper && depth <= -1)) {
+  if (sellerRoster.length <= 18 || (player.isGoalkeeper && !sellerRoster.some(p=>p.isGoalkeeper && p.id!==player.id))) {
     return { status: 'rejected', message: 'O clube precisa manter 18 atletas e um goleiro.' };
   }
   if (payReleaseClause && offerAmount >= clause) {
@@ -475,8 +510,7 @@ export function evaluateBuyProposal(params: {
   const sorted = [...sellerRoster].sort((a, b) => b.ovr - a.ovr);
   const rank = sorted.findIndex((p) => p.id === player.id);
   const isKeyPlayer = rank >= 0 && rank < 5;
-  const pot = player.potential ?? computeInitialPotential(player);
-  const isHighPotYouth = player.age <= 22 && pot >= 84;
+
 
   if (isLoan) {
     if (depth <= 0) {
@@ -512,29 +546,12 @@ export function evaluateBuyProposal(params: {
     };
   }
 
-  // Valor mínimo aceito pelo clube vendedor
-  let askingMult = 1.04;
-  if (depth < 0) askingMult += 0.24;
-  if (depth > 0 && !isKeyPlayer) askingMult -= 0.10;
-  if (player.age >= 32 && depth > 0) askingMult -= 0.08;
-  if (isKeyPlayer) askingMult += 0.18;
-  // Um salto de patamar facilita o acordo, mas a revelação ainda rende um prêmio.
-  if (params.buyerId && params.sellerId && stepUp(params.buyerId, params.sellerId)) {
-    askingMult -= isKeyPlayer ? 0.12 : 0.05;
-  }
-  if (isHighPotYouth) askingMult += 0.14;
-  if (installments === 2) askingMult += 0.06;
-  if (installments === 3) askingMult += 0.12;
-
-  const askingPrice = Math.min(
-    clause,
-    Math.round(marketVal * askingMult * 10) / 10
-  );
+  const askingPrice = Math.max(clubPrice(params), Math.min(clause,params.competingFee??0));
 
   if (offerAmount >= askingPrice * 0.96) {
     return {
       status: 'accepted',
-      message: `Proposta aceita! ${player.name} assina por ${formatMoneyBRL(
+      message: `O clube aceita liberar ${player.name} por ${formatMoneyBRL(
         offerAmount
       )}${installments > 1 ? ` em ${installments}× parcelas` : ' à vista'}.`,
     };
@@ -597,7 +614,7 @@ export function performanceScores(stats: SeasonNumbers) {
   return scores;
 }
 
-function profile(roster: RosterPlayer[]) {
+export function profile(roster: RosterPlayer[]) {
   const sorted = [...roster].sort((a,b) => b.ovr - a.ovr);
   const positions: Record<string, RosterPlayer[]> = {};
   for (const p of sorted) (positions[p.position] ??= []).push(p);
@@ -610,7 +627,7 @@ function depthAt(roster: RosterPlayer[], position: string) {
 }
 
 // Um reforço precisa cobrir uma carência, melhorar o time ou oferecer sucessão.
-function recruitment(team: ReturnType<typeof profile>, player: RosterPlayer, risingStar = false) {
+export function recruitment(team: ReturnType<typeof profile>, player: RosterPlayer, risingStar = false) {
   const options = team.positions[player.position] ?? [];
   const depth = options.length - (POSITION_DEPTH[player.position] ?? 2);
   const best = options[0];
@@ -635,6 +652,10 @@ export function acceptsCounter(roster: RosterPlayer[], player: RosterPlayer, amo
 
 /** Gera 0..1 proposta da IA por um jogador do usuário durante a janela aberta */
 export function maybeGenerateIncomingOffer(params: {
+  exchange?:import('./aiExchanges').ExchangePlanner;
+  date?:string;
+  rivalFor?:string;
+  assess?:(target:RosterPlayer,buyer:string)=>number;
   wageLimits?: Record<string, number>;
   round: number;
   userTeamId: string;
@@ -656,21 +677,24 @@ export function maybeGenerateIncomingOffer(params: {
     existingOffers,
   } = params;
 
-  if (userRoster.length <= 18 || existingOffers.length >= 4) return null;
+  if (userRoster.length <= 18 || existingOffers.length >= 7) return null;
 
   const listedSet = new Set(transferListedIds);
   const loans = new Set(params.loanListedIds);
-  const hasListed = listedSet.size + loans.size > 0;
+  const hasListed = listedSet.size + loans.size > 0 || userRoster.some(p=>p.contract?.requestedMove);
   const prob = hasListed ? 0.82 : 0.52;
   if (Math.random() > prob) return null;
 
-  const existingPids = new Set(existingOffers.map((o) => o.playerId));
+  const counts=(id:string)=>existingOffers.filter(o=>o.playerId===id).length;
+  const date=params.date;
+  const urgent=date && ['03','08'].includes(date.slice(5,7)) && +date.slice(8)>=10;
   const seller = profile(userRoster);
-  const pool = userRoster.filter(p => !existingPids.has(p.id) &&
+  const pool = userRoster.filter(p => (!params.rivalFor||params.rivalFor===p.id)&&counts(p.id)<(loans.has(p.id)?1:3) &&
+    (!p.contract || p.contract.clubId===userTeamId) &&
     (!p.isGoalkeeper || seller.positions.GOL.length > 1));
   if (pool.length === 0) return null;
 
-  let choice: { buyer: Team; target: RosterPlayer; amount: number; score: number } | undefined;
+  let choice: { buyer: Team; target: RosterPlayer; amount: number; score: number; ceiling:number; approach:IncomingOffer["approach"]; clause:boolean } | undefined;
   for (const buyer of allTeams) {
     if (buyer.id === userTeamId || existingOffers.some(o => o.fromClubId === buyer.id)) continue;
     const roster = params.clubRosters[buyer.id];
@@ -684,23 +708,43 @@ export function maybeGenerateIncomingOffer(params: {
       const standout = target.ovr >= Math.max(75, seller.starOvr) && stepUp(buyer.id, userTeamId);
       const interest = recruitment(buying, target, standout);
       if (interest <= 0) continue;
-      const listed = isLoan || listedSet.has(target.id);
+      const c=target.contract;
+      const listed = isLoan || listedSet.has(target.id)||!!c?.requestedMove;
       const value = computePlayerMarketValue(target);
-      const amount = isLoan ? Math.max(0.1, Math.round(value * 1.4) / 10)
-        : Math.round(value * ((listed ? 0.88 : standout ? 1.04 : 0.97) + Math.min(0.14, interest / 160)) * 10) / 10;
-      if (amount > params.budgets[buyer.id]) continue;
-      const score = interest + (listed ? 18 : 0) + (standout ? 10 : 0)
-        + (params.form?.[target.id] ?? 0) + Math.random() * 10;
-      if (!choice || score > choice.score) choice = { buyer, target, amount, score };
+      const budget=params.budgets[buyer.id]??0;
+      const rivalry=!!getDerbyName(buyer.id,userTeamId);
+      const desperate=urgent||interest>=24;
+      const wealthy=budget>=3*value;
+      const approach:IncomingOffer['approach']=desperate?'urgente':!wealthy?'econômico':target.age<24?'investidor':'regular';
+      const form=params.form?.[target.id]??0;
+      const short=c&&date&&Date.parse(c.expires)-Date.parse(date)<180*86400000;
+      const leverage=(short?.16:0)+(c&&c.happiness<50?.06:0)+(listed?.09:0);
+      const premium=(desperate?.13:0)+(wealthy?.06:0)+(rivalry?.09:0)+Math.min(.12,form*.012);
+      const ceiling=Math.min(budget,Math.round(value*(1.04+Math.min(.25,interest*.012)+premium-leverage)*10)/10);
+      if(!isLoan&&c?.askingPrice&&c.askingPrice>ceiling*1.12)continue;
+      const initial=value*((standout?1.04:.94)+Math.min(.12,interest/160)+premium*.55-leverage);
+      const proposed=Math.min(ceiling,Math.round(Math.max(initial,(c?.askingPrice??0)*.85)*10)/10);
+      const clause=!!(!isLoan&&c&&ceiling>=c.clause&&(c.blocked||desperate||c.clause<=value*1.05||proposed>=c.clause));
+      if(c?.blocked&&!clause)continue;
+      const amount=isLoan?Math.max(.1,Math.round(value*1.4)/10):clause?c!.clause:proposed;
+      if(amount<=0||amount>budget||(!isLoan&&!clause&&amount<value*.56))continue;
+      const willing=isLoan?50:params.assess?.(target,buyer.id)??50;
+      if(willing<25)continue;
+      const score=interest+(willing-50)*.32+(listed?18:0)+(standout?10:0)+form+Math.random()*12-counts(target.id)*6;
+      if(!choice||score>choice.score)choice={buyer,target,amount,score,ceiling,approach,clause};
     }
   }
   if (!choice) return null;
-  const { buyer, target, amount } = choice;
+  const { buyer, target } = choice;
+  let amount=choice.amount;
+  const exchanges=params.exchange&&!choice.clause&&!loans.has(target.id)&&Math.random()<(choice.approach==='econômico'?.55:.35)
+    ?params.exchange({buyer:buyer.id,seller:userTeamId,target,price:amount,rosters:params.clubRosters,pending:existingOffers})?.items:undefined;
+  if(exchanges)amount=Math.round((amount-exchanges.reduce((sum,x)=>sum+x.credit,0))*10)/10;
   const installments: 1 | 2 | 3 =
     Math.random() < 0.55 ? 1 : Math.random() < 0.7 ? 2 : 3;
 
   return {
-    id: `inc-${round}-${target.id}-${Date.now()}`,
+    id: `inc-${round}-${buyer.id}-${target.id}-${Date.now()}`,
     round,
     playerId: target.id,
     playerName: target.name,
@@ -708,17 +752,22 @@ export function maybeGenerateIncomingOffer(params: {
     playerOvr: target.ovr,
     fromClubId: buyer.id,
     fromClubName: buyer.name,
-    amount,
+    amount,exchanges,
     isLoan: loans.has(target.id),
-    installments: loans.has(target.id) ? 1 : installments,
+    clause:choice.clause,ceiling:choice.ceiling,approach:choice.approach,patience:100,
+    sellOn:!choice.clause&&!loans.has(target.id)&&target.age<=23&&Math.random()<.3?5:0,
+    installments: loans.has(target.id)||choice.clause ? 1 : choice.approach==='econômico'?3:installments,
   };
 }
 
 /** Rodada de mercado entre os clubes da IA. Compras e vendas acumulam nas duas janelas. */
 export function simulateAiToAiTransfers(params: {
+  exchange?:import('./aiExchanges').ExchangePlanner;
+  matches?:(playerId:string)=>number;
   date?: string;
   wageLimits?: Record<string,number>;
   budgets: Record<string, number>;
+  protectedIds?:Set<string>;
   pendingOffers: IncomingOffer[];
   history?: TransferRecord[];
   previousSeller?: Record<string, string>;
@@ -738,12 +787,13 @@ export function simulateAiToAiTransfers(params: {
   const newTransfers: TransferRecord[] = [];
   const aiClubs = allTeams.filter(t => t.id !== userTeamId);
   const profiles = new Map(aiClubs.map(t => [t.id, profile(nextRosters[t.id])]));
-  const moved = new Set<string>();
+  const moved = new Set<string>(params.protectedIds);
+  for(const o of params.pendingOffers)for(const x of o.exchanges??[])moved.add(x.id);
   const purchases: Record<string, number> = {};
   const sales: Record<string, number> = {};
   const starsSold = new Set<string>();
   const reserved: Record<string, number> = {};
-  for (const o of params.pendingOffers) reserved[o.fromClubId] = (reserved[o.fromClubId] ?? 0) + o.amount;
+  for (const o of params.pendingOffers) reserved[o.fromClubId] = (reserved[o.fromClubId] ?? 0) + o.amount+(o.terms?.bonus??0)/1e6;
   function register(tr: TransferRecord) {
     if (tr.playerId) moved.add(tr.playerId);
     if (tr.buyerId) purchases[tr.buyerId] = (purchases[tr.buyerId] ?? 0) + 1;
@@ -759,7 +809,10 @@ export function simulateAiToAiTransfers(params: {
   const attempts = 5 + Math.floor(Math.random() * 4);
   for (let i = 0; i < attempts && buyers.length; i++) {
     const [buyer] = buyers.splice(Math.floor(Math.random() * buyers.length), 1);
-    const wageRoom = (params.wageLimits?.[buyer.id] ?? Infinity) - payroll(nextRosters[buyer.id]);
+    if((purchases[buyer.id]??0)>=5)continue;
+    const pending=params.pendingOffers.find(o=>o.fromClubId===buyer.id&&o.decisionOn);
+    if(pending&&nextRosters[buyer.id].length>=35)continue;
+    const wageRoom = (params.wageLimits?.[buyer.id] ?? Infinity) - payroll(nextRosters[buyer.id])-(pending?.terms?.salary??0);
     const funds = budgets[buyer.id] - (reserved[buyer.id] ?? 0);
     const buying = profiles.get(buyer.id)!;
     // Reserva para salários e reposições: uma venda excepcional não banca sozinha um contrato caro.
@@ -802,11 +855,36 @@ export function simulateAiToAiTransfers(params: {
       }
     }
     if (!best) continue;
-    const { seller, player, fee, standout } = best;
-    budgets[buyer.id] = Math.round((budgets[buyer.id] - fee) * 10) / 10;
-    budgets[seller.id] = Math.round((budgets[seller.id] + fee) * 10) / 10;
+    const { seller, player, standout } = best;
+    let fee=best.fee;
+    const date=params.date??'2027-01-06';
+    const sellerRoom=(params.wageLimits?.[seller.id]??Infinity)-payroll(nextRosters[seller.id])-params.pendingOffers.filter(o=>o.fromClubId===seller.id).reduce((v,o)=>v+(o.terms?.salary??0),0);
+    const plan=params.exchange&&Math.random()<.35&&fee<computeReleaseClause(player)
+      ?params.exchange({buyer:buyer.id,seller:seller.id,target:player,price:fee,rosters:nextRosters,pending:params.pendingOffers,unavailable:moved,sellerRoom,maxPlayers:Math.min(2,5-(sales[buyer.id]??0),5-(purchases[seller.id]??0))}):undefined;
+    const cash=plan?Math.round((fee-plan.items.reduce((v,x)=>v+x.credit,0))*10)/10:fee;
+    const signing=plan?.items.reduce((v,x)=>v+x.terms.bonus,0)??0;
+    const released=plan?.items.reduce((v,x)=>v+(nextRosters[buyer.id].find(q=>q.id===x.id)?.contract?.monthly??0),0)??0;
+    const swap=plan?.main&&plan.main.salary<=wageRoom+released&&cash+plan.main.bonus/1e6<=funds&&
+       budgets[seller.id]-(reserved[seller.id]??0)+cash*(1-(player.sellOn?.percent??0)/100)>=signing/1e6?plan:undefined;
+    if(swap){
+      fee=cash;
+      budgets[buyer.id]-=swap.main!.bonus/1e6;
+      budgets[seller.id]-=signing/1e6;
+      for(const x of swap.items){
+        const q=nextRosters[buyer.id].find(r=>r.id===x.id)!;
+        nextRosters[buyer.id]=nextRosters[buyer.id].filter(r=>r.id!==q.id);
+        const received=signPart(q,seller.id,nextRosters[seller.id],date,round,x.terms,params.matches?.(q.id)??0);
+        nextRosters[seller.id]=[...nextRosters[seller.id],received].sort((a,b)=>b.ovr-a.ovr);
+        const reverse:TransferRecord={id:'ai-swap-'+date+'-'+q.id,round,type:'buy',playerId:q.id,playerName:q.name,position:q.position,ovr:q.ovr,buyerId:seller.id,sellerId:buyer.id,otherClubName:buyer.name,fee:0,exchangeFor:player.name};
+        newTransfers.push(reverse);register(reverse);
+      }
+    }
+    budgets[buyer.id] = Math.round((budgets[buyer.id] - fee) * 1e6) / 1e6;
+    const share=Math.round(fee*(player.sellOn?.percent??0)*10000)/1e6;
+    budgets[seller.id] = Math.round((budgets[seller.id] + fee-share) * 1e6) / 1e6;
+    if(player.sellOn&&player.sellOn.clubId!==userTeamId)budgets[player.sellOn.clubId]=(budgets[player.sellOn.clubId]??0)+share;
     nextRosters[seller.id] = nextRosters[seller.id].filter(p => p.id !== player.id);
-    const signed = sign(player,buyer.id,nextRosters[buyer.id],params.date ?? '2027-01-06');
+    const signed = swap?signPart(player,buyer.id,nextRosters[buyer.id],date,round,swap.main!,params.matches?.(player.id)??0):sign({...player,sellOn:undefined},buyer.id,nextRosters[buyer.id],params.date ?? '2027-01-06');
     nextRosters[buyer.id] = [...nextRosters[buyer.id], signed].sort((a,b) => b.ovr - a.ovr);
     profiles.set(buyer.id, profile(nextRosters[buyer.id]));
     profiles.set(seller.id, profile(nextRosters[seller.id]));
@@ -816,7 +894,7 @@ export function simulateAiToAiTransfers(params: {
       round,
       type: 'buy',
       playerName: player.name,
-      playerId: player.id, buyerId: buyer.id, sellerId: seller.id, standout,
+      exchangeNames:swap?.items.map(x=>x.name),playerId: player.id, buyerId: buyer.id, sellerId: seller.id, standout, resaleIncome:player.sellOn?.clubId===userTeamId?share:undefined,
       position: player.position,
       ovr: player.ovr,
       otherClubName: seller.name,

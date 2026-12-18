@@ -1,6 +1,8 @@
+import {loanAdjustment,wageAdjustment} from './loanLedger';
+import { inExchange,commitments } from './marketLedger';
 import dates from '../data/contractDates.json';
 import { academyReplacements, computePlayerMarketValue, RosterPlayer } from './marketEngine';
-import { buildContractStory } from './news';
+import { buildContractStory, limitNews } from './news';
 import type { SeasonState } from './seasonEngine';
 
 type Role = 'Essencial' | 'Titular' | 'Rotação' | 'Promessa' | 'Reserva';
@@ -16,7 +18,16 @@ interface RenewalTalk {
 }
 
 export interface Contract {
+  blocked?:boolean;
+  askingPrice?:number;
+  requestedMove?:boolean;
+  upsetUntil?:string;
   talk?: RenewalTalk;
+  bonus?:number;
+  joinedYear?:number;
+  joinedRound?:number;
+  matchesBeforeSigning?:number;
+  missedRounds?:number;
   clubId: string;
   expires: string;
   source: 'Publicado' | 'Estimado' | 'Carreira';
@@ -48,7 +59,7 @@ export function salaryAsk(p:RosterPlayer) {
   const base = 85000 * Math.pow(1.19,p.ovr-70) * age * (1+premium);
   return Math.max(5000, Math.round(Math.max(base,p.contract?.monthly ?? 0)/1000)*1000);
 }
-function roleFor(p:RosterPlayer, roster:RosterPlayer[]):Role {
+export function roleFor(p:RosterPlayer, roster:RosterPlayer[]):Role {
   const better = roster.filter(q=>q.id!==p.id && q.ovr>p.ovr);
   if (better.length<4) return 'Essencial';
   if (better.length<11 || !better.some(q=>q.position===p.position)) return 'Titular';
@@ -76,7 +87,7 @@ function expiry(rosters:Rosters) {
 
 export function setupContracts(input:Rosters,date:string,initial:boolean,previous?:Payroll,
   loans:SeasonState['activeLoans']=[]) {
-  const owners = new Map(loans.map(loan=>[loan.playerId,loan.fromClubId]));
+  const owners = new Map([...loans].reverse().map(loan=>[loan.playerId,loan.fromClubId]));
   const clubRosters:Rosters = {};
   const limits:Record<string,number> = {};
   const paid:Record<string,number> = {};
@@ -93,7 +104,7 @@ export function setupContracts(input:Rosters,date:string,initial:boolean,previou
       return {...signed,contract:{...signed.contract!,expires:published?end:estimated,
         source:published?'Publicado' as const:'Estimado' as const}};
     });
-    const cost=payroll(clubRosters[id]);
+    const cost=payroll(clubRosters[id])+loanAdjustment(loans,id,true);
     limits[id]=previous?.limits[id] ? Math.max(cost, Math.round(previous.limits[id]*1.04))
       : Math.round(cost*1.18)+50000;
     paid[id]=0;
@@ -104,7 +115,7 @@ export function setupContracts(input:Rosters,date:string,initial:boolean,previou
 }
 
 export function fitsPayroll(s:SeasonState,club:string,p:RosterPlayer) {
-  return payroll(s.clubRosters[club].filter(q=>q.id!==p.id))+(p.contract?.monthly ?? salaryAsk(p))<=s.wages.limits[club];
+  return payroll(s.clubRosters[club].filter(q=>q.id!==p.id))+(p.contract?.monthly ?? salaryAsk(p))<=s.wages.limits[club]-wageAdjustment(s,club)-(club===s.userTeamId?commitments(s,p.id).wages:0);
 }
 
 const DAY = 86400000;
@@ -133,10 +144,10 @@ export function renewalOutlook(p:RosterPlayer, date:string) {
 export function renew(s:SeasonState,id:string,years:number,salary:number):SeasonState {
   const club=s.userTeamId, roster=s.clubRosters[club], p=roster.find(q=>q.id===id);
   const date=s.currentDateIso;
-  if (!p?.contract || p.contract.clubId!==club || p.contract.expires<date ||
+  if (s.incomingOffers.some(o=>o.playerId===id && o.decisionOn) || !p?.contract || p.contract.clubId!==club || p.contract.expires<date ||
       !Number.isSafeInteger(salary) || salary<=0 || !Number.isInteger(years) || years<1 || years>5 ||
       renewalExpiry(date,years)<=p.contract.expires ||
-      payroll(roster)-p.contract.monthly+salary>s.wages.limits[club]) return s;
+      payroll(roster)-p.contract.monthly+salary>s.wages.limits[club]-wageAdjustment(s,club)-commitments(s).wages) return s;
   const {irritation,active,willingness,expected,minimum}=renewalOutlook(p,date);
   if (active?.response==='refused') return s;
 
@@ -170,12 +181,14 @@ export function renew(s:SeasonState,id:string,years:number,salary:number):Season
         years,
       })};
     return {...s,clubRosters:{...s.clubRosters,[club]:roster.map(q=>q.id===id?updated:q)},
-      newsFeed:[notice,...s.newsFeed.filter(n=>n.id!==noticeId)].slice(0,30)};
+      newsFeed:limitNews([notice,...s.newsFeed.filter(n=>n.id!==noticeId)],s.incomingOffers)};
   }
   const signed=sign(p,club,roster,date,years,salary);
   signed.contract!.monthly=salary;
+  signed.contract!.blocked=p.contract.blocked;
+  signed.contract!.askingPrice=p.contract.askingPrice;
   return {...s,clubRosters:{...s.clubRosters,[club]:roster.map(q=>q.id===id?signed:q)},
-    newsFeed:[{id:'renew-'+id+'-'+signed.contract!.expires,round:s.currentRound,date:s.currentDateIso,
+    newsFeed:limitNews([{id:'renew-'+id+'-'+signed.contract!.expires,round:s.currentRound,date:s.currentDateIso,
       category:'contracts' as const,
       ...buildContractStory({
         kind: 'renewed',
@@ -184,7 +197,7 @@ export function renew(s:SeasonState,id:string,years:number,salary:number):Season
         salary,
         expiresFormatted: contractDate(signed.contract!.expires),
         clubId: club,
-      })},...s.newsFeed.filter(n=>n.id!=='talk-'+id+'-'+date)].slice(0,30)};
+      })},...s.newsFeed.filter(n=>n.id!=='talk-'+id+'-'+date)],s.incomingOffers)};
 
 }
 
@@ -212,13 +225,14 @@ export function settlementTerms(p:RosterPlayer,date:string,offer:SettlementShare
 
 export function releasePlayer(s:SeasonState,id:string,share:SettlementShare):SeasonState {
   const club = s.userTeamId;
+  if(inExchange(s,id))return s;
   const player = s.clubRosters[club].find(p=>p.id===id);
   if (!player?.contract || player.contract.clubId!==club || ![0,.5,1].includes(share) ||
       s.activeLoans.some(l=>l.playerId===id)) return s;
   const terms = settlementTerms(player,s.currentDateIso,share);
   const remaining = s.clubRosters[club].filter(p=>p.id!==id);
   const owned = remaining.filter(p=>!s.activeLoans.some(l=>l.playerId===p.id));
-  if (terms.share!==share || terms.cost>s.budget*1e6 || owned.length<18 ||
+  if (s.incomingOffers.some(o=>o.playerId===id && o.decisionOn) || terms.share!==share || terms.cost>commitments(s).available*1e6 || owned.length<18 ||
       !owned.some(p=>p.isGoalkeeper)) return s;
   const clubRosters = {...s.clubRosters,[club]:remaining};
   const userInjuries = {...s.userInjuries};
@@ -229,11 +243,11 @@ export function releasePlayer(s:SeasonState,id:string,share:SettlementShare):Sea
     userSuspendedIds:s.userSuspendedIds.filter(pid=>pid!==id),
     budget:(Math.round(s.budget*1e6)-terms.cost)/1e6,
     wages:{...s.wages,nextExpiry:expiry(clubRosters)},
-    freeAgents:[{...player,contract:undefined},...s.freeAgents.filter(p=>p.id!==id)],
+    freeAgents:[{...player,contract:undefined,sellOn:undefined},...s.freeAgents.filter(p=>p.id!==id)],
     transferListedIds:s.transferListedIds.filter(pid=>pid!==id),
     loanListedIds:s.loanListedIds?.filter(pid=>pid!==id),
     incomingOffers:s.incomingOffers.filter(o=>o.playerId!==id),
-    newsFeed:[{id:'release-'+id+'-'+s.currentDateIso,date:s.currentDateIso,round:s.currentRound,
+    newsFeed:limitNews([{id:'release-'+id+'-'+s.currentDateIso,date:s.currentDateIso,round:s.currentRound,
       category:'contracts' as const,
       ...buildContractStory({
         kind: 'released',
@@ -241,13 +255,14 @@ export function releasePlayer(s:SeasonState,id:string,share:SettlementShare):Sea
         cost: terms.cost,
         clubId: club,
       })},
-      ...s.newsFeed].slice(0,30)};
+      ...s.newsFeed],s.incomingOffers)};
 }
 
 export function toggleListing(s:SeasonState,id:string,loan:boolean):SeasonState {
   const player = s.clubRosters[s.userTeamId].find(p => p.id===id);
-  if (!player?.contract || player.contract.clubId!==s.userTeamId ||
+  if (inExchange(s,id)||!player?.contract || player.contract.clubId!==s.userTeamId ||
       s.activeLoans.some(l=>l.playerId===id)) return s;
+  if(s.incomingOffers.some(o=>o.playerId===id && (o.decisionOn||loan&&!o.isLoan)))return s;
   const loans = s.loanListedIds ?? [];
   const remove = (loan ? loans : s.transferListedIds).includes(id);
   // O vínculo deve continuar válido na devolução, na virada da temporada.
@@ -255,8 +270,9 @@ export function toggleListing(s:SeasonState,id:string,loan:boolean):SeasonState 
   const sales = s.transferListedIds.filter(pid=>pid!==id);
   const rentals = loans.filter(pid=>pid!==id);
   if (!remove) (loan ? rentals : sales).push(id);
-  return {...s,transferListedIds:sales,loanListedIds:rentals,
-    incomingOffers:s.incomingOffers.filter(o=>o.playerId!==id || (!remove && Boolean(o.isLoan)===loan))};
+  const roster=s.clubRosters[s.userTeamId].map(q=>q.id!==id?q:{...q,contract:{...player.contract!,blocked:false,askingPrice:undefined}});
+  return {...s,clubRosters:{...s.clubRosters,[s.userTeamId]:roster},transferListedIds:sales,loanListedIds:rentals,
+    incomingOffers:s.incomingOffers.filter(o=>o.playerId!==id || (!o.isLoan&&!loan) || (!remove && Boolean(o.isLoan)===loan))};
 }
 
 export function acceptOutgoingLoan(s:SeasonState,offerId:string,clubName:string):SeasonState {
@@ -292,7 +308,7 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
   const released:RosterPlayer[]=[];
   for (const [id,roster] of Object.entries(s.clubRosters)) {
     const user=id===s.userTeamId;
-    const cost=payroll(roster);
+    const cost=payroll(roster)+loanAdjustment(s.activeLoans,id);
     if (due>0) paid[id]+=cost*due;
     let room=Math.max(0,w.limits[id]-cost);
     const next:RosterPlayer[]=[];
@@ -301,7 +317,7 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
       if (!c) {next.push(sign(p,id,roster,through));continue;}
       if (c.expires<through) {
         if (user && c.clubId===id) {
-          released.push({...p,contract:undefined});
+          released.push({...p,contract:undefined,sellOn:undefined});
           continue;
         }
         const monthly=Math.min(c.monthly+room,salaryAsk(p));
@@ -310,14 +326,16 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
         next.push({...signed,contract:{...signed.contract!,monthly}});
       } else if (due>0) {
         const stat=s.playerStats[p.id];
-        const games=Math.max(1,Math.min(38,s.currentRound-1));
-        const usage=stat?.clubId===id ? (stat.matches??0)/games : 0;
+        const newSigning=c.joinedYear===s.year;
+        const games=Math.min(38,s.currentRound-1)-(newSigning?(c.joinedRound??1)-1:0)-(c.missedRounds??0);
+        const appearances=(stat?.matches??0)-(newSigning?c.matchesBeforeSigning??0:0);
+        const usage=stat?.clubId===id ? Math.min(1,Math.max(0,appearances)/Math.max(1,games)) : 0;
         const listed=user && s.transferListedIds.includes(p.id);
         const fair=Math.min(1.25,c.monthly/salaryAsk(p));
-        const playingTime = user && s.userInjuries[p.id] ? 0 : (usage-targetUsage[c.role])*48;
-        const target=clamp(78+playingTime-(1-fair)*30-(listed?20:0));
+        const playingTime = games<=0 || user && (s.userInjuries[p.id] || s.userSuspendedIds.includes(p.id)) ? 0 : (usage-targetUsage[c.role])*48;
+        const target=clamp(78-(c.requestedMove?24:c.upsetUntil&&c.upsetUntil>=through?12:0)+playingTime-(1-fair)*30-(listed?20:0));
         const happiness=clamp(c.happiness*.65+target*.35);
-        const interest=clamp(happiness*.7+fair*25-(listed?15:0));
+        const interest=clamp(happiness*.7+fair*25-(listed?15:0)-(c.requestedMove?28:0));
         next.push({...p,contract:{...c,happiness,interest}});
       } else next.push(p);
     }
@@ -330,8 +348,8 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
   const lost=new Set(released.map(p=>p.id));
   const notices:SeasonState['newsFeed']=[];
   if (due>0) {
-    const cost=payroll(s.clubRosters[s.userTeamId]);
-    const left=w.limits[s.userTeamId]-payroll(clubRosters[s.userTeamId]);
+    const cost=payroll(s.clubRosters[s.userTeamId])+loanAdjustment(s.activeLoans,s.userTeamId);
+    const left=w.limits[s.userTeamId]-wageAdjustment(s)-payroll(clubRosters[s.userTeamId]);
     notices.push({id:'wages-'+through,date:through,round:s.currentRound,category:'contracts',
       ...buildContractStory({kind:'wages',totalPaid:cost*due,roomLeft:left,clubId:s.userTeamId})});
     const soon=clubRosters[s.userTeamId].filter(p=>p.contract?.clubId===s.userTeamId &&
@@ -350,5 +368,11 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
     incomingOffers:s.incomingOffers.filter(o=>!lost.has(o.playerId)),
     transferListedIds:s.transferListedIds.filter(id=>!lost.has(id)),
     loanListedIds:s.loanListedIds?.filter(id=>!lost.has(id)),
-    newsFeed:notices.length?[...notices,...s.newsFeed].slice(0,30):s.newsFeed};
+    newsFeed:notices.length?limitNews([...notices,...s.newsFeed],s.incomingOffers):s.newsFeed};
+}
+
+export function signPart(p:RosterPlayer,club:string,team:RosterPlayer[],date:string,round:number,t:import('./negotiations').PersonalTerms,matches:number){
+ const signed=sign({...p,sellOn:undefined},club,team,date,t.years,t.salary);
+ signed.contract={...signed.contract!,monthly:t.salary,role:t.role,clause:t.clause,bonus:t.bonus,joinedYear:+date.slice(0,4),joinedRound:round,matchesBeforeSigning:matches};
+ return signed;
 }

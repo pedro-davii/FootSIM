@@ -58,13 +58,11 @@ async function migrate() {
 
 async function validatedCopy(id: string, raw: string) {
   try {
-    validate(JSON.parse(raw), id);
-    return raw;
+    return {raw,career:validate(JSON.parse(raw), id)};
   } catch {
     const backup = await store.getItem(BACKUP + id);
     if (!backup) throw new Error('Carreira sem cópia válida');
-    validate(JSON.parse(backup), id);
-    return backup;
+    return {raw:backup,career:validate(JSON.parse(backup), id)};
   }
 }
 
@@ -74,7 +72,7 @@ async function listCareers() {
   for (const key of keys) {
     const raw = await store.getItem(key);
     if (raw === null) throw new Error('Carreira ausente');
-    careers.push(JSON.parse(await validatedCopy(key.slice(PREFIX.length), raw)));
+    careers.push((await validatedCopy(key.slice(PREFIX.length), raw)).career);
   }
   return careers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -85,6 +83,9 @@ export function loadAllCareers() {
     return listCareers();
   });
 }
+
+// Só reutiliza a validação se a leitura coincidir com a última gravação confirmada.
+let lastWrite: {id:string;data:string} | undefined;
 
 export function saveCareer(career: StoredCareer) {
   return serial(async () => {
@@ -97,9 +98,11 @@ export function saveCareer(career: StoredCareer) {
     };
     const data = JSON.stringify(updated);
     const previous = await store.getItem(PREFIX + id);
-    const backup = previous === null ? data : await validatedCopy(id, previous);
+    const backup = previous === null ? data :
+      lastWrite?.id===id && previous===lastWrite.data ? previous : (await validatedCopy(id,previous)).raw;
     await store.setItem(BACKUP + id, backup);
     await store.setItem(PREFIX + id, data);
+    lastWrite={id,data};
     return updated;
   });
 }
@@ -107,6 +110,7 @@ export function saveCareer(career: StoredCareer) {
 export function deleteCareer(saveId: string) {
   return serial(async () => {
     await migrate();
+    if (lastWrite?.id===saveId) lastWrite=undefined;
     await store.removeItem(BACKUP + saveId);
     await store.removeItem(PREFIX + saveId);
     return listCareers();

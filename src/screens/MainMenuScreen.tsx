@@ -1,3 +1,4 @@
+import { leagues, europeLeague } from '../data/world';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -10,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CLUBS as TEAMS, SERIE_A_TEAMS, SERIE_B_TEAMS } from '../engine/divisions';
+import { WORLD as TEAMS, SERIE_A_TEAMS, SERIE_B_TEAMS } from '../engine/divisions';
 import { Team } from '../types/game';
 import { TeamCrest } from '../components/TeamCrest';
 import { BackgroundTexture } from '../components/BackgroundTexture';
@@ -65,7 +66,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
     [careers, activeSaveId]
   );
 
-  const [secondTier, setSecondTier] = useState(false);
+  const [division, setDivision] = useState(leagues[0]);
   const activeTeam = useMemo<Team | null>(
     () =>
       activeCareer
@@ -180,7 +181,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
             </View>
           ) : (
             <View style={styles.heroSection}>
-              <Text style={styles.kicker}>BRASILEIRÃO · SÉRIES A E B · 2027</Text>
+              <Text style={styles.kicker}>5 LIGAS · 98 CLUBES · 2027</Text>
               <Text
                 style={[styles.teamName, isCompact && styles.teamNameCompact]}
                 numberOfLines={1}
@@ -347,15 +348,15 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
             </View>
 
             <View style={{flexDirection:'row',gap:8,marginBottom:8}}>
-              {['Série A','Série B'].map((label,i) => (
-                <Pressable key={label} onPress={() => setSecondTier(i===1)}
-                  style={{flex:1,padding:9,borderRadius:8,alignItems:'center',backgroundColor:secondTier===(i===1)?'#08725F':'#20384B'}}>
-                  <Text style={styles.saveTeamName}>{label}</Text>
+              {leagues.map((label) => (
+                <Pressable key={label} onPress={() => setDivision(label)}
+                  style={{flex:1,paddingVertical:9,paddingHorizontal:3,borderRadius:8,alignItems:'center',backgroundColor:division===label?'#08725F':'#20384B'}}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.saveTeamName,{fontSize:12}]}>{label}</Text>
                 </Pressable>
               ))}
             </View>
-            <ScrollView key={String(secondTier)} style={styles.modalList}>
-              {(secondTier ? SERIE_B_TEAMS : SERIE_A_TEAMS).map((team) => (
+            <ScrollView key={division} style={styles.modalList}>
+              {(division==='Série A'?SERIE_A_TEAMS:division==='Série B'?SERIE_B_TEAMS:TEAMS.filter(t=>europeLeague(t.id)===division)).map((team) => (
                 <Pressable
                   key={team.id}
                   onPress={() => handleStartNewCareer(team)}
@@ -368,7 +369,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
                   <View style={styles.saveInfo}>
                     <Text style={styles.saveTeamName}>{team.name}</Text>
                     <Text style={styles.saveMeta}>
-                      {team.shortName} · {team.stadium ?? 'Série B'}
+                      {team.shortName} · {team.stadium ?? division}
                     </Text>
                   </View>
                   <Text style={styles.selectArrow}>→</Text>

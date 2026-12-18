@@ -1,4 +1,4 @@
-import databaseJson from './database.json';
+import {database as databaseJson} from './world';
 
 export type FormationKey =
   | '4-3-3'
@@ -385,7 +385,10 @@ export function buildBestSquadFromRoster(
     return p.ovr + (cond - 80) * 0.28;
   };
 
-  const pool = [...roster].sort((a, b) => effectiveScore(b) - effectiveScore(a));
+  // Calcula uma vez por atleta, antes de ordenar e testar as onze posições.
+  const ranked = roster.map(player=>({player,score:effectiveScore(player)}))
+    .sort((a,b)=>b.score-a.score);
+  const pool = ranked.map(entry=>entry.player);
   const usedIds = new Set<string>();
   const starters: Player[] = [];
 
@@ -394,9 +397,9 @@ export function buildBestSquadFromRoster(
     let best: (typeof pool)[number] | undefined;
     let bestVal = -9999;
 
-    for (const p of pool) {
+    for (const {player:p,score} of ranked) {
       if (usedIds.has(p.id)) continue;
-      let sc = effectiveScore(p);
+      let sc = score;
       if (p.position === wantedPositions[0]) sc += 14;
       else if (wantedPositions.some((wp) => p.positions.includes(wp))) sc += 10;
       if ((isGkSlot && !p.isGoalkeeper) || (!isGkSlot && p.isGoalkeeper)) {

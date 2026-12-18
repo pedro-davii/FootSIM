@@ -6,12 +6,12 @@ import type { SeasonState } from './seasonEngine';
 export function resolveLineup(
   season: SeasonState,
   saved?: TeamLineupConfig,
-  forMatch = true
+  forMatch = true, opponent?:string
 ): TeamLineupConfig {
   const blocked = new Set(forMatch
     ? [...season.userSuspendedIds, ...Object.keys(season.userInjuries)]
     : []);
-  const roster = season.clubRosters[season.userTeamId].filter(p => !blocked.has(p.id));
+  const roster = season.clubRosters[season.userTeamId].filter(p => !blocked.has(p.id)&&!(forMatch&&opponent&&p.restrictedClubs?.includes(opponent)));
   const base = saved ?? {
     ...getSquadForClub(season.userTeamId),
     formation: '4-3-3' as const,

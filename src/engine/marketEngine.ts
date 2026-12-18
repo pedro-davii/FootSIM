@@ -1,7 +1,10 @@
-import databaseJson from '../data/database.json';
+import {database as databaseJson,europeLeague} from '../data/world';
 import { PlayerStats } from '../data/squadMock';
 
 export interface RosterPlayer {
+  loanTraining?:number;
+  restrictedClubs?:string[];
+  sellOn?: { clubId:string; percent:number };
   contract?: import('./contracts').Contract;
   id: string;
   name: string;
@@ -45,6 +48,8 @@ export const TRAINING_INTENSITIES: TrainingIntensity[] = [
 ];
 
 export interface TransferRecord {
+  exchangeFor?:string;exchangeNames?:string[];
+  resaleIncome?:number;
   playerId?: string;
   buyerId?: string;
   sellerId?: string;
@@ -258,11 +263,16 @@ export function generateYouthProspects(
     { pos: 'GOL', positions: ['GOL'], isGk: true },
   ];
 
+  const league=europeLeague(clubId.replace(/-reposicao$/,''));
+  const [country,firstNames,lastNames]=league==='La Liga'?['Espanha',['Pablo','Álvaro','Andrés','Hugo','Marcos','Jorge','Daniel','Sergio','Adrián','Carlos','Iván','Luis'],['Ruiz','García','Martín','Gómez','González','Vega','Pérez','León','Navarro','Alonso','Moreno','Castro','Ríos']]:
+  league==='Premier League'?['Inglaterra',['Jack','George','Theo','Oscar','James','Ethan','Charlie','Harry','Oliver','Thomas','Lewis','Aaron'],['Green','Taylor','Hall','Scott','Wood','Clark','Wilson','Jones','Allen','Evans','Adams','Shaw','Lewis']]:
+  league==='Bundesliga'?['Alemanha',['Paul','Leo','Jonas','Felix','Lukas','Max','Anton','Nico','Jakob','Tim','Jan','Lennart'],['Müller','Schmidt','Weber','Meyer','Hoffmann','Koch','Klein','Wolf','Fischer','Weiss','Schneider','Bauer','Roth']]:
+  ['Brasil',YOUTH_FIRST_NAMES,YOUTH_LAST_NAMES];
   const prospects: RosterPlayer[] = [];
   for (let i = 0; i < count; i += 1) {
     const seed = hashStr(`${clubId}-${year}-youth-${i}`);
-    const first = YOUTH_FIRST_NAMES[seed % YOUTH_FIRST_NAMES.length];
-    const last = YOUTH_LAST_NAMES[(seed >> 4) % YOUTH_LAST_NAMES.length];
+    const first = firstNames[seed % firstNames.length];
+    const last = lastNames[(seed >> 4) % lastNames.length];
     const tpl = templates[(seed >> 2) % templates.length];
     const age = 17 + (seed % 3); // 17..19 anos
     const birthMonth = 1 + ((seed >> 6) % 12);
@@ -287,7 +297,7 @@ export function generateYouthProspects(
       name: `${first} ${last}`,
       age,
       birthDate,
-      nationality: 'Brasil',
+      nationality: country,
       position: tpl.pos,
       positions: tpl.positions,
       isGoalkeeper: tpl.isGk,
@@ -397,7 +407,7 @@ export function applyRoundTraining(
     // Ganhos rápidos são mais comuns no início da formação. O potencial é um teto.
     const growth = p.ovrDelta ?? 0;
     const playerProb =
-      baseProb *
+      baseProb * (p.loanTraining??1) *
       ctInfo.mult *
       (p.ovr >= 82 ? 0.55 : p.ovr >= 78 ? 0.8 : 1) *
       (growth >= 3 ? 0.15 : growth >= 2 ? 0.45 : 1) *

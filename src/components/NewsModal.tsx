@@ -13,7 +13,7 @@ interface Props {
   onSelect: (id:string)=>void;
   onReadAll: ()=>void;
   onGo: (tab:NewsDestination,playerId?:string)=>void;
-  pending: {id:string}[];
+  pending: {id:string;decisionOn?:string}[];
 }
 
 function stamp(item:NewsItem) {
@@ -47,7 +47,7 @@ export function NewsView({news,selectedId,onSelect,onReadAll,onGo,pending}:Props
   const topic = current && newsTopic(current);
   const link = current && newsAction(current);
   const offer = current?.offerId;
-  const live = offer && pending.some(o=>o.id===offer);
+  const live = offer && pending.find(o=>o.id===offer);
   const articleTeams = current ? resolveTeams(current.clubIds) : [];
   const outlet = current ? newsOutlet(current) : undefined;
   const paragraphs = current ? current.body.split(/\n\n+/).filter(Boolean) : [];
@@ -85,7 +85,7 @@ export function NewsView({news,selectedId,onSelect,onReadAll,onGo,pending}:Props
           renderItem={({item})=>{
             const meta=newsTopic(item);
             const selected=item.id===current.id;
-            const priority=item.category==='scouting'&&!item.read ||
+            const priority=(item.category==='scouting'||!!item.negotiationId||!!item.watchId)&&!item.read ||
               !!item.offerId && pending.some(o=>o.id===item.offerId);
             const rowOutlet=newsOutlet(item);
             return <Pressable accessibilityRole="button" accessibilityState={{selected}}
@@ -165,13 +165,13 @@ export function NewsView({news,selectedId,onSelect,onReadAll,onGo,pending}:Props
               <View style={[s.offerStatus, live ? s.offerLive : s.offerClosed]}>
                 <View style={[s.statusDot,{backgroundColor:live ? '#5CE1B8' : '#64748B'}]}/>
                 <Text style={[s.statusText, live && s.statusTextLive]}>
-                  {live ? 'Proposta ativa · Aguardando sua resposta' : 'Proposta encerrada'}
+                  {live ? live.decisionOn?'Aguardando acordo contratual':'Proposta ativa · Aguardando sua resposta' : 'Proposta encerrada'}
                 </Text>
               </View>
             )}
           </ScrollView>
           <View style={s.footer}>
-            <Pressable accessibilityRole="button" onPress={()=>onGo(link.tab,current.scoutPlayerId)}
+            <Pressable accessibilityRole="button" onPress={()=>onGo(link.tab,(live?live.id:undefined)??current.negotiationId??current.scoutPlayerId??(current.marketTab==='buscar'?current.watchId:undefined))}
               style={({pressed})=>[s.button,pressed && s.pressed]}>
               <Text style={s.buttonText}>{link.action}  →</Text>
             </Pressable>

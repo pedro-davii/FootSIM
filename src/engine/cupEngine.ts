@@ -1,3 +1,4 @@
+import {eligible} from './loanLedger';
 import { CLUBS, getTeamById, legacyCupRoster } from './divisions';
 import { AI_CLUB_STYLES } from './matchBalance';
 import { buildBestSquadFromRoster } from '../data/squadMock';
@@ -249,8 +250,8 @@ export function playCupStage(
         awayTeam,
       });
     } else {
-      const hRoster = clubRosters?.[homeTeam.id] ?? legacyCupRoster(homeTeam.id,cup.year);
-      const aRoster = clubRosters?.[awayTeam.id] ?? legacyCupRoster(awayTeam.id,cup.year);
+      const hRoster = eligible(clubRosters?.[homeTeam.id],awayTeam.id) ?? legacyCupRoster(homeTeam.id,cup.year);
+      const aRoster = eligible(clubRosters?.[awayTeam.id],homeTeam.id) ?? legacyCupRoster(awayTeam.id,cup.year);
       const hSquad = hRoster
         ? buildBestSquadFromRoster(hRoster, playerCondition)
         : undefined;

@@ -10,16 +10,19 @@ interface Props {
 
 export function PriorityNotices({alerts,onReview,compact}:Props) {
   if(!alerts.length) return null;
-  const offers=alerts.filter(a=>a.kind==='offer').length;
-  const reports=alerts.length-offers;
-  const visible=compact?alerts.filter((_,i)=>i===0||i===offers):alerts;
+  const labels={offer:['PROPOSTA PENDENTE','PROPOSTAS PENDENTES','Ver propostas'],
+    watch:['MERCADO','NOTÍCIAS DO MERCADO','Ver notícia'],
+    reply:['RESPOSTA DO MERCADO','RESPOSTAS DO MERCADO','Ler e-mail'],
+    report:['RELATÓRIO PRONTO','RELATÓRIOS PRONTOS','Ler relatório']};
+  const counts={offer:0,watch:0,reply:0,report:0};
+  const visible=alerts.filter(a=>++counts[a.kind]===1||!compact);
   return <View style={[styles.group,compact && styles.horizontal]}>
     {visible.map(alert=>{
       const offer=alert.kind==='offer';
-      const count=offer?offers:reports;
-      const color=offer?'#FCD34D':'#7DD3FC';
-      const tag=compact && count>1 ? count+(offer?' PROPOSTAS PENDENTES':' RELATÓRIOS PRONTOS')
-        : offer?'PROPOSTA PENDENTE':'RELATÓRIO PRONTO';
+      const count=counts[alert.kind];
+      const [single,plural,action]=labels[alert.kind];
+      const color=offer?'#FCD34D':alert.kind==='reply'?'#5CE1B8':'#7DD3FC';
+      const tag=compact && count>1 ? count+' '+plural : single;
       return <Pressable key={alert.id} accessibilityRole="button" onPress={()=>onReview(alert)}
         style={({pressed})=>[styles.notice,compact && styles.tile,
           {borderLeftColor:color,backgroundColor:offer?'#30291D':'#132D43',opacity:pressed ? .7 : 1}]}>
@@ -28,7 +31,7 @@ export function PriorityNotices({alerts,onReview,compact}:Props) {
           <Text style={styles.title} numberOfLines={compact?1:2}>{alert.title}</Text>
           {!compact && <Text style={styles.detail} numberOfLines={2}>{alert.detail}</Text>}
         </View>
-        <Text style={[styles.action,{color}]}>{compact?'›':offer?'Ver propostas  →':'Ler relatório  →'}</Text>
+        <Text style={[styles.action,{color}]}>{compact?'›':action+'  →'}</Text>
       </Pressable>;
     })}
   </View>;

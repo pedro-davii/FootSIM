@@ -1,5 +1,23 @@
 import type {NewsFact, NewsItem, NewsQuote, SeasonState} from './seasonEngine';
 
+export const NEWS_LIMIT = 120;
+
+// Remove primeiro as mais antigas que não exigem ação, sem reordenar o histórico.
+export function limitNews(feed:NewsItem[],offers:SeasonState['incomingOffers']):NewsItem[] {
+  if (feed.length<=NEWS_LIMIT) return feed;
+  const kept=feed.slice();
+  const active=new Set(offers.map(o=>o.id));
+  let excess=feed.length-NEWS_LIMIT;
+  // Reserva as 30 últimas posições de publicação mesmo se houver muitos relatórios antigos.
+  for(let i=feed.length-1;i>=30 && excess>0;i--) {
+    const n=feed[i];
+    if ((n.offerId && active.has(n.offerId)) || ((n.category==='scouting'||n.negotiationId||n.watchId) && !n.read)) continue;
+    kept.splice(i,1);
+    excess--;
+  }
+  return excess ? kept.slice(0,NEWS_LIMIT) : kept;
+}
+
 export const sections = ['Todas','Mercado','Contratos','Jogos','Clube'] as const;
 export type NewsSection = typeof sections[number];
 
@@ -11,11 +29,11 @@ export const topics = {
   injury: {label:'Departamento médico', section:'Clube', color:'#FDBA74', action:'Ajustar escalação', tab:'tatica'},
   suspension: {label:'Suspensão', section:'Clube', color:'#FDA4AF', action:'Ajustar escalação', tab:'tatica'},
   market: {label:'Mercado', section:'Mercado', color:'#5CE1B8', action:'Ver mercado', tab:'mercado'},
-  scouting: {label:'Olheiros', section:'Mercado', color:'#7DD3FC', action:'Ver relatórios', tab:'olheiros'},
+  scouting: {label:'Olheiros', section:'Mercado', color:'#7DD3FC', action:'Ver relatórios', tab:'relatorios'},
   contracts: {label:'Contratos', section:'Contratos', color:'#FCD34D', action:'Ver contratos', tab:'elenco'},
 } as const;
 
-export type NewsDestination = typeof topics[keyof typeof topics]['tab'] | 'propostas' | 'historico';
+export type NewsDestination = typeof topics[keyof typeof topics]['tab'] | 'olheiros' | 'propostas' | 'historico' | 'emprestimos';
 
 export function newsTopic(item:NewsItem) {
   return topics[item.category] ?? topics.board;
@@ -45,10 +63,15 @@ export function marketNews(
     title,
     body,
   };
-  return [item,...s.newsFeed].slice(0,30);
+  return limitNews([item,...s.newsFeed],s.incomingOffers);
 }
 
 export function newsAction(item:NewsItem) {
+  if(item.marketTab==='emprestimos')return {tab:'emprestimos',action:'Ver empréstimos'} as const;
+  if(item.watchId && item.marketTab==='buscar') return {tab:'mercado',action:'Ver jogador'} as const;
+  if(item.watchId&&item.marketTab==='propostas')return {tab:'propostas',action:'Ver negociações'} as const;
+  if(item.negotiationId) return {tab:'propostas',action:'Ver negociação'} as const;
+  if (item.scoutPlayerId) return {tab:'relatorios',action:'Abrir relatório'} as const;
   if (item.offerId || item.id.includes('-offer-inc-')) return {tab:'propostas',action:'Ver propostas'} as const;
   if (item.marketTab==='propostas') return {tab:'propostas',action:'Ver empréstimos'} as const;
   if (item.marketTab==='buscar') return {tab:'mercado',action:'Buscar jogadores'} as const;
@@ -57,7 +80,7 @@ export function newsAction(item:NewsItem) {
 }
 
 export type PriorityAlert = {
-  kind:'offer'|'report';
+  kind:'offer'|'report'|'reply'|'watch';
   id:string;
   newsId?:string;
   title:string;
@@ -69,16 +92,20 @@ export function priorityAlerts(s:SeasonState,previous?:SeasonState):PriorityAler
   if(previous && s.incomingOffers===previous.incomingOffers && s.newsFeed===previous.newsFeed) return [];
   const alerts:PriorityAlert[]=[];
   for(const offer of s.incomingOffers) {
+    if(offer.decisionOn&&!offer.clause)continue;
     if(previous?.incomingOffers.some(o=>o.id===offer.id)) continue;
     const item=s.newsFeed.find(n=>n.offerId===offer.id);
     alerts.push({kind:'offer',id:offer.id,newsId:item?.id,
-      title:offer.fromClubName+(offer.isLoan?' pede ':' quer ')+offer.playerName+(offer.isLoan?' por empréstimo':''),
+      title:offer.fromClubName+(offer.clause?' acionou a multa de ':offer.isLoan?' pede ':' quer ')+offer.playerName+(offer.isLoan?' por empréstimo':''),
       detail:'R$ '+offer.amount.toFixed(1).replace('.',',')+' mi'+
+        (offer.exchanges?.length?' + '+offer.exchanges.map(x=>x.name).join(' e '):'')+
         (offer.isLoan?' · até o fim da temporada':offer.installments>1?' em '+offer.installments+' parcelas':' à vista')});
   }
+  if (previous?.newsFeed===s.newsFeed) return alerts;
+  const seen=previous && new Set(previous.newsFeed.map(n=>n.id));
   for (const item of s.newsFeed) {
-    if(item.category!=='scouting'||item.read||previous?.newsFeed.some(n=>n.id===item.id)) continue;
-    alerts.push({kind:'report',id:item.id,newsId:item.id,title:item.title,detail:item.subtitle || item.body});
+    if((item.category!=='scouting'&&!item.negotiationId&&!item.watchId)||item.read||seen?.has(item.id)) continue;
+    alerts.push({kind:item.watchId?'watch':item.negotiationId?'reply':'report',id:item.id,newsId:item.id,title:item.title,detail:item.subtitle || item.body});
   }
   return alerts;
 }
@@ -1774,6 +1801,9 @@ export function buildScoutReportStory(input:{
   playerName?: string;
   position?: string;
   age?: number;
+  salary?:number;
+  value?:number;
+  expires?:string;
   knownOvr: number;
   estPotMin: number;
   estPotMax: number;
@@ -1792,6 +1822,7 @@ export function buildScoutReportStory(input:{
       ...(age ? [{label:'IDADE', value:`${age} anos`}] : []),
       {label:'ATUAL', value:`OVR ${knownOvr}`},
       {label:'POTENCIAL', value:range},
+      ...(input.salary?[{label:'SALÁRIO MENSAL',value:'R$ '+input.salary.toLocaleString('pt-BR')}]:[]),
     ],
     title: playerName
       ? `Relatório concluído: ${scoutName} avalia ${playerName}`
@@ -1802,6 +1833,9 @@ export function buildScoutReportStory(input:{
     body: [
       `O olheiro ${scoutName} finalizou o acompanhamento${playerName ? ` de ${playerName}` : ''} e entregou o parecer completo à diretoria de futebol.`,
       `${position && age ? `${position} · ${age} anos · ` : ''}OVR ${knownOvr} · Potencial ${range}. ${highPot ? 'O relatório aponta teto elevado e recomenda monitoramento prioritário na janela.' : 'Os números já estão liberados na tela de mercado para balizar uma eventual investida.'}`,
+      [input.salary?'Salário mensal de R$ '+input.salary.toLocaleString('pt-BR'):'Sem contrato',
+        input.expires?'Vínculo até '+input.expires.split('-').reverse().join('/'):null,
+        input.value?'Valor de mercado de R$ '+input.value.toFixed(1).replace('.',',')+' mi':null].filter(Boolean).join(' · '),
     ].join('\n\n'),
   };
 }
@@ -1821,7 +1855,7 @@ export function buildScoutAssignmentStory(scoutName:string, count:number):BuiltS
       ? 'Relatório de observação já está disponível com perfis filtrados pelos critérios da comissão técnica.'
       : 'Os critérios solicitados ficaram restritos demais para o mercado atual.',
     body: count > 0
-      ? `O olheiro ${scoutName} concluiu a missão de observação e reuniu ${count} ${count===1?'jogador que atende':'jogadores que atendem'} aos critérios da busca.\n\nAcesse a aba de Olheiros para conferir os nomes, faixas de potencial e valores estimados.`
+      ? `O olheiro ${scoutName} concluiu a missão de observação e reuniu ${count} ${count===1?'jogador que atende':'jogadores que atendem'} aos critérios da busca.\n\nAcesse a aba Relatórios para conferir os nomes, faixas de potencial e valores estimados.`
       : `O olheiro ${scoutName} encerrou a varredura sem encontrar jogadores que cumprissem todos os filtros pedidos.\n\nTente ampliar a faixa etária, o orçamento ou as posições para abrir novas possibilidades no mercado.`,
   };
 }

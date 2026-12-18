@@ -103,6 +103,7 @@ interface TacticsViewProps {
   opponentTeam?: Team;
   initialLineup?: TeamLineupConfig;
   fullRoster?: RosterPlayer[];
+  restrictedIds?:string[];
   suspendedIds?: string[];
   injuredIds?: string[];
   playerCondition?: Record<string, number>;
@@ -224,7 +225,7 @@ export function DraggablePlayerMarker({
           </View>
         ) : unavailable ? (
           <View style={styles.blocked}>
-            <Text style={styles.blockedText}>DM</Text>
+            <Text style={styles.blockedText}>{unavailable==="CLÁUSULA"?"EMP":"DM"}</Text>
           </View>
         ) : isOutOfPosition && (
           <View
@@ -298,7 +299,7 @@ export function TacticsView({
   opponentTeam,
   initialLineup,
   fullRoster = [],
-  suspendedIds = [],
+  restrictedIds=[],suspendedIds = [],
   injuredIds = [],
   playerCondition = {},
   onOpenScout,
@@ -537,6 +538,11 @@ export function TacticsView({
   };
 
   const handleConfirm = () => {
+    const barred=starters.filter(p=>restrictedIds.includes(p.id));
+    if(isMatchDay&&barred.length){
+      Alert.alert('Cláusula de empréstimo',barred.map(p=>p.name).join(', ')+' não pode enfrentar o clube cedente. Altere a escalação.');
+      return;
+    }
     const suspendedSet = new Set(suspendedIds);
     const suspendedStarters = starters.filter((s) => suspendedSet.has(s.id));
     if (isMatchDay && suspendedStarters.length > 0) {
@@ -575,7 +581,7 @@ export function TacticsView({
   };
 
   const handleAutoPickBest11 = () => {
-    const blocked = new Set([...suspendedIds, ...injuredIds]);
+    const blocked = new Set([...suspendedIds, ...injuredIds,...restrictedIds]);
     const pool = [...starters, ...bench, ...unlistedPlayers];
     const used = new Set<string>();
     const nextStarters: Player[] = [];
@@ -680,7 +686,7 @@ export function TacticsView({
                   team={team}
                   slot={positions[index] ?? { x: 50, y: 50 }}
                   currentPos={effectivePositions[index] ?? player.position}
-                  unavailable={suspendedSet.has(player.id) ? 'SUSPENSO' : injuredSet.has(player.id) ? 'LESÃO' : undefined}
+                  unavailable={suspendedSet.has(player.id) ? 'SUSPENSO' : injuredSet.has(player.id) ? 'LESÃO' : restrictedIds.includes(player.id)?'CLÁUSULA':undefined}
                   condition={playerCondition[player.id] ?? 100}
                   pitchSize={pitchSize}
                   isSelected={
@@ -856,6 +862,7 @@ export function TacticsView({
                       </Text>
                       {isDm && <Text style={styles.miniDmTag}>DM</Text>}
                       {!isDm && isSusp && <SuspensionIcon />}
+                      {!isDm&&!isSusp&&restrictedIds.includes(player.id)&&<Text style={styles.miniDmTag}>EMP</Text>}
                     </View>
                     <Text
                       style={[

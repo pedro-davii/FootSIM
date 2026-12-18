@@ -936,7 +936,7 @@ test('notícias preservam leitura e direcionam para a área certa da carreira',(
   assert.equal(newsAction(feed[0]).tab,'historico');
   assert.equal(newsAction({...feed[0],offerId:'oferta'}).tab,'propostas');
   assert.equal(newsTopic({category:'suspension'}).section,'Clube');
-  assert.equal(newsAction({id:'scout',category:'scouting'}).tab,'olheiros');
+  assert.equal(newsAction({id:'scout',category:'scouting'}).tab,'relatorios');
   const marked=markRead(feed,feed[0].id);
   assert.ok(!feed[0].read && marked[0].read && !marked[1].read);
   assert.equal(markRead(marked,feed[0].id),marked);
@@ -944,7 +944,7 @@ test('notícias preservam leitura e direcionam para a área certa da carreira',(
   assert.ok(restored.newsFeed[0].read && !restored.newsFeed[1].read);
   assert.ok(markRead(restored.newsFeed).every(n=>n.read));
   const full=marketNews({...s,newsFeed:Array(30).fill(feed[0])},'Venda','Venda concluída');
-  assert.equal(full.length,30);
+  assert.equal(full.length,31);
 });
 
 test('notícias da rodada mostram gols, desfalques e suspensão com dados do jogo',()=>{
@@ -1019,7 +1019,10 @@ test('calendário detecta os relatórios individuais e de busca após concluir o
   for(const p of observed){
     const story=next.newsFeed.find(n=>n.scoutPlayerId===p.id);
     assert.ok(story.title.includes(p.name));
-    assert.ok(story.body.includes('OVR '+p.ovr));
+    // O treino da rodada ocorre antes da entrega, e o atleta também pode mudar de clube.
+    const atDelivery=Object.values(next.clubRosters).flat().find(q=>q.id===p.id);
+    assert.equal(next.scoutReports[p.id].knownOvr,atDelivery.ovr);
+    assert.ok(story.body.includes('OVR '+atDelivery.ovr));
     assert.ok(story.body.includes('80–85'));
   }
   assert.ok(next.scoutAssignments[0].completed);
@@ -1090,4 +1093,912 @@ test('notícias de janela, definição matemática e clássico usam portais com 
   const derby=buildDerbyPreviewStory({derbyName:'Fla-Flu',homeName:'Flamengo',homeId:'flamengo',awayName:'Fluminense',awayId:'fluminense',homePos:2,awayPos:5,round:12,leagueName:'Série A'});
   assert.ok(derby.kicker.includes('FLA-FLU'));
   assert.deepEqual(derby.clubIds,['flamengo','fluminense']);
+});
+
+test('histórico prioriza propostas ativas e relatórios não lidos sem alterar a ordem nem o original',()=>{
+  const {limitNews,NEWS_LIMIT}=require('../src/engine/news.ts');
+  const feed=Array.from({length:NEWS_LIMIT},(_,index)=>({id:'jogo-'+index,category:'match'}));
+  feed.push({id:'fechada',offerId:'antiga',category:'market'},
+    {id:'ativa',offerId:'atual',category:'market',read:true},
+    {id:'lido',category:'scouting',read:true},
+    {id:'aguarda',category:'scouting'});
+  const result=limitNews(Object.freeze(feed),[{id:'atual'}]);
+  assert.equal(result.length,120);
+  assert.equal(result[0],feed[0]);
+  assert.deepEqual(result.slice(-2).map(n=>n.id),['ativa','aguarda']);
+  assert.equal(feed.length,124);
+  assert.ok(!result.some(n=>n.id==='lido'||n.id==='fechada'));
+});
+
+test('aniversários indexados respeitam 29/02, atletas livres, a base e mudanças de elenco',()=>{
+  for(const year of [2027,2028]){
+    const s=engine.createSeason(id,year);
+    s.currentDateIso=year+'-02-27';
+    s.currentRound=15;
+    const date='2004-02-29';
+    const roster=s.clubRosters[other.id];
+    const [leap,normal]=roster;
+    leap.birthDate=date;
+    normal.birthDate='28/02/2000';
+    s.freeAgents[0].birthDate=date;
+    s.youthAcademy[0].birthDate=date;
+    const first=engine.advanceOneDay(s).nextSeason;
+    const expected=year===2027?1:0;
+    const get=(state,p)=>state.clubRosters[other.id].find(q=>q.id===p.id);
+    assert.equal(get(first,normal).age,normal.age+1);
+    assert.equal(get(first,leap).age,leap.age+expected);
+    const freeAge=state=>state.freeAgents.find(p=>p.id===s.freeAgents[0].id).age;
+    assert.equal(freeAge(first),freeAge(s)+expected);
+    assert.equal(first.youthAcademy[0].age,s.youthAcademy[0].age+expected);
+    assert.equal(leap.birthDate,date);
+    const swapped={...first,clubRosters:{...first.clubRosters,[other.id]:[...first.clubRosters[other.id]].reverse()}};
+    const second=engine.advanceOneDay(swapped).nextSeason;
+    assert.equal(get(second,leap).age,leap.age+1);
+    assert.equal(get(second,normal).age,normal.age+1);
+    assert.equal(freeAge(second),freeAge(s)+1);
+    assert.equal(second.youthAcademy[0].age,s.youthAcademy[0].age+1);
+  }
+});
+
+const deals=require('../src/engine/negotiations.ts');
+const scouting=require('../src/engine/transferMarketEngine.ts');
+function negotiationFixture(){
+  const s=fresh();
+  s.budget=500;
+  s.wages.limits[id]=1e9;
+  const seller=other.id;
+  const p=s.clubRosters[seller].find(q=>{
+    const a=deals.negotiationProfile(s,q,seller);
+    return !a.locked&&!a.clauseOnly&&a.interest>=35&&a.value>3;
+  });
+  assert.ok(p);
+  const info=deals.negotiationProfile(s,p,seller);
+  const bid={mode:'buy',fee:info.price,installments:3,sellOn:15};
+  for(const q of [...s.clubRosters[seller],...s.freeAgents]) s.scoutReports[q.id]={completed:true,playerId:q.id};
+  return {s,p,seller,info,bid};
+}
+function tomorrow(s){
+  const next=engine.advanceOneDay(s).nextSeason;
+  assert.equal(next.currentDateIso,engine.addDaysIso(s.currentDateIso,1));
+  return next;
+}
+
+test('compra exige dois acordos, sobrevive ao save e cobra entrada, luvas e repasse',()=>{
+  const {s,p,seller,info,bid}=negotiationFixture();
+  const submit=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+  assert.ok(submit(s,'player',info.terms).error);
+  const first=submit(s,'club',{...bid,fee:Math.round(info.price*.85*10)/10});
+  const answer=first.season;
+  assert.equal(answer.currentDateIso,s.currentDateIso);
+  assert.equal(answer.newsFeed,s.newsFeed);
+  const clubCounter=answer.negotiations[p.id].clubCounter;
+  assert.ok(clubCounter);
+  const agreement=submit(answer,'club',clubCounter).season;
+  assert.equal(agreement.currentDateIso,s.currentDateIso);
+  assert.equal(agreement.negotiations[p.id].stage,'player');
+  assert.equal(agreement.budget,s.budget);
+  assert.ok(agreement.clubRosters[seller].some(q=>q.id===p.id));
+  const response=submit(agreement,'player',{...info.terms,salary:1000}).season;
+  const reloaded=engine.ensureSeasonExtras(JSON.parse(JSON.stringify(response)));
+  const counter=reloaded.negotiations[p.id].counter;
+  assert.ok(counter);
+  assert.equal(reloaded.transfers.length,s.transfers.length);
+  const ready=submit(reloaded,'player',counter).season;
+  assert.equal(ready.negotiations[p.id].stage,'confirm');
+  assert.equal(ready.currentDateIso,agreement.currentDateIso);
+  assert.equal(ready.budget,s.budget);
+  assert.equal(ready.clubRosters,reloaded.clubRosters);
+  assert.ok(submit({...ready,budget:0},'confirm').error);
+  assert.ok(submit({...ready,wages:{...s.wages,limits:{[id]:0}}},'confirm').error);
+  const {season:done,done:ok}=submit(JSON.parse(JSON.stringify(ready)),'confirm');
+  assert.ok(ok);
+  const hired=done.clubRosters[id].find(q=>q.id===p.id);
+  assert.equal(hired.contract.monthly,counter.salary);
+  assert.equal(hired.contract.role,counter.role);
+  assert.equal(hired.contract.clause,counter.clause);
+  assert.equal(hired.contract.bonus,counter.bonus);
+  assert.equal(done.clubRosters[seller].some(q=>q.id===p.id),false);
+  assert.equal(done.installments[0].remainingCount,2);
+  assert.ok(Math.abs(s.budget-done.budget-counter.bonus/1e6+2*done.installments[0].amountPerInstallment-clubCounter.fee)<1e-6);
+  assert.deepEqual(deals.resale(hired,40),{share:6,net:34});
+  assert.equal(hired.sellOn.clubId,seller);
+  assert.ok(submit(done,'player',counter).error);
+});
+
+test('multa não força a assinatura e ofertas ofensivas encerram a negociação',()=>{
+  const {s,p,seller,info,bid}=negotiationFixture();
+  const a=deals.submitBid(s,p.id,seller,{stage:'club',terms:{...bid,mode:'clause'}}).season;
+  assert.equal(a.negotiations[p.id].club.fee,p.contract.clause);
+  assert.equal(a.negotiations[p.id].club.sellOn,0);
+  let next=a;
+  for(let k=0;k<3;k++) next=deals.submitBid(next,p.id,seller,{stage:'player',terms:{...info.terms,salary:1}}).season;
+  assert.equal(next.negotiations[p.id].stage,'closed');
+  assert.equal(next.budget,s.budget);
+  assert.ok(deals.submitBid(next,p.id,seller,{stage:'club',terms:{...bid,mode:'clause'}}).error);
+  assert.equal(deals.currentTalk({...next,currentDateIso:engine.addDaysIso(a.currentDateIso,7)},p,seller),undefined);
+  assert.equal(deals.respondPlayer({...info,interest:3},info.terms,100).patience,0);
+});
+
+test('agente livre negocia fora da janela e empréstimo mantém o vínculo original',()=>{
+  const {s,p,seller,bid}=negotiationFixture();
+  const closed={...s,currentDateIso:s.year+'-05-15'};
+  assert.ok(deals.submitBid(closed,p.id,seller,{stage:'club',terms:bid}).error);
+  const fa=s.freeAgents[0];
+  const want=deals.negotiationProfile(closed,fa,'free-agent').terms;
+  const accepted=deals.submitBid(closed,fa.id,'free-agent',{stage:'player',terms:{...want,salary:want.salary*2}});
+  const free=deals.submitBid(accepted.season,fa.id,'free-agent',{stage:'confirm'});
+  assert.ok(free.done);
+  assert.equal(free.season.freeAgents.length,s.freeAgents.length-1);
+  assert.equal(free.season.budget,500-want.bonus/1e6);
+  let loan;
+  for(const q of s.clubRosters[seller]){
+    const reply=deals.submitBid(s,q.id,seller,{stage:'club',terms:{...bid,mode:'loan',fee:30,buyOptionFee:10}}).season;
+    loan=deals.submitBid(reply,q.id,seller,{stage:'confirm'});
+    if(loan.done)break;
+  }
+  assert.ok(loan.done);
+  const record=loan.season.activeLoans[0];
+  assert.ok(record.buyOptionFee);
+  assert.equal(loan.season.clubRosters[id].find(q=>q.id===record.playerId).contract.clubId,seller);
+});
+
+test('olheiros de todos os níveis respeitam potencial real, posição e idade',()=>{
+  const s=fresh();
+  const p=s.clubRosters[other.id][0];
+  const sample=Array.from({length:60},(_,i)=>({...p,id:'teste'+i,position:'GOL',age:20,ovr:75,potential:i%2?79:80}));
+  sample.push({...sample[1],id:'velho',age:26,potential:92},{...sample[1],id:'ala',position:'LD',potential:92});
+  for(let level=1;level<=10;level++){
+    const sc=scouting.buildScout('one','Um',level);
+    const res=scouting.resolveScoutAssignment({scoutLevel:level,scoutId:sc.id,scoutName:sc.name,
+      criteria:{sector:'GOL',maxAge:22,minOvr:74,minPotential:80}}, {[other.id]:sample},[],id);
+    assert.equal(res.foundPlayers.length,sc.assignmentYield);
+    assert.ok(res.foundPlayers.every(f=>sample.find(q=>q.id===f.playerId).potential===80 && f.estPotMin>=80));
+  }
+});
+
+test('missão e observação individual terminam sem partidas, com migração e alerta único',()=>{
+  const s=fresh();
+  const p=s.clubRosters[other.id][4];
+  const sc=s.hiredScouts[0];
+  assert.equal(sc.maxConcurrent,12);
+  assert.equal(sc.daysToScout,14);
+  s.hiredScouts=[{...sc,daysToScout:undefined,roundsToScout:3,maxConcurrent:2}];
+  const job={scoutName:sc.name,scoutId:sc.id,scoutLevel:sc.level,roundsLeft:2,completed:false};
+  s.scoutReports[p.id]={...job,playerId:p.id,knownOvr:p.ovr,knownValue:1,estPotMin:77,estPotMax:84};
+  s.scoutAssignments=[{...job,id:'daily',criteria:{sector:'TODOS'},foundPlayers:[]}];
+  const a=engine.advanceOneDay(s).nextSeason;
+  assert.equal(a.scoutReports[p.id].daysLeft,1);
+  assert.equal(a.hiredScouts[0].maxConcurrent,12);
+  const b=engine.advanceOneDay(a).nextSeason;
+  assert.equal(a.currentRound,b.currentRound);
+  assert.ok(b.scoutAssignments[0].completed&&b.scoutReports[p.id].completed);
+  assert.equal(b.newsFeed.filter(n=>n.category==='scouting'&&n.date===b.currentDateIso).length,2);
+  const c=engine.advanceOneDay(b).nextSeason;
+  assert.equal(c.newsFeed.filter(n=>n.category==='scouting').length,2);
+});
+
+test('preço reflete vencimento, revenda e parcelamento e o acordo expira em dias',()=>{
+  const {s,p,seller,info,bid}=negotiationFixture();
+  const base={player:{...p,age:21,contract:{...p.contract,expires:s.year+'-12-31',clause:500}},
+    date:s.currentDateIso,sellerRoster:s.clubRosters[seller],buyerId:id,sellerId:seller,installments:1};
+  const price=scouting.clubPrice(base);
+  assert.ok(scouting.clubPrice({...base,sellOn:25})<price);
+  assert.ok(scouting.clubPrice({...base,installments:3})>price);
+  assert.ok(scouting.clubPrice({...base,date:s.year+'-11-15'})<price);
+  const a=deals.submitBid(s,p.id,seller,{stage:'club',terms:{...bid,fee:info.price,installments:1}}).season;
+  const later={...a,currentDateIso:engine.addDaysIso(a.currentDateIso,4)};
+  assert.ok(deals.submitBid(later,p.id,seller,{stage:'player',terms:info.terms}).error);
+  assert.equal(later.budget,s.budget);
+});
+
+test('relatório libera proposta imediata sem e-mail ou pausa extra',()=>{
+  const {priorityAlerts,newsAction}=require('../src/engine/news.ts');
+  const s=fresh();
+  const sc=scouting.buildScout('fast','Olheiro',10);
+  assert.equal(sc.daysToScout,7);
+  assert.ok([...s.hiredScouts,...s.availableScouts].every(q=>q.daysToScout>=7));
+  const seller=other.id;
+  const p=s.clubRosters[seller].find(q=>{
+    const a=deals.negotiationProfile(s,q,seller);
+    return !a.locked&&!a.clauseOnly&&a.interest>=35;
+  });
+  s.scoutReports[p.id]={playerId:p.id,scoutId:sc.id,scoutName:sc.name,scoutLevel:10,
+    completed:false,daysLeft:sc.daysToScout,estPotMin:75,estPotMax:85,knownOvr:p.ovr,knownValue:5};
+  const send=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+  assert.ok(send(s,'club',{mode:'buy',fee:20,installments:1,sellOn:0}).error);
+  let cur=s;
+  for(let step=0;step<10&&!cur.scoutReports[p.id].completed;step++){
+    cur=engine.simulateOneCalendarStep(cur,'2028-01-01',resolveLineup(cur)).nextSeason;
+  }
+  assert.equal(cur.currentDateIso,engine.addDaysIso(s.currentDateIso,7));
+  const report=cur.newsFeed.find(n=>n.scoutPlayerId===p.id);
+  assert.match(report.body,/OVR .*Potencial/);
+  assert.match(report.body,/Salário mensal/);
+  assert.doesNotMatch(report.body,/disposto|aberto a negociar/);
+  cur.budget=500;
+  const terms={mode:'buy',fee:20,installments:1,sellOn:0};
+  assert.equal(newsAction(report).tab,'relatorios');
+  const step=state=>engine.simulateOneCalendarStep(JSON.parse(JSON.stringify(state)),'2028-01-01',resolveLineup(state)).nextSeason;
+  const live=send(cur,'club',{...terms,mode:'clause'}).season;
+  assert.equal(live.negotiations[p.id].stage,'player');
+  assert.equal(live.currentDateIso,cur.currentDateIso);
+  assert.equal(live.newsFeed,cur.newsFeed);
+  assert.ok(send(live,'confirm').error);
+  const end=step(live);
+  assert.equal(end.newsFeed.filter(n=>n.negotiationId===p.id).length,0);
+  assert.equal(priorityAlerts(end,live).filter(a=>a.kind==='reply').length,0);
+});
+
+test('no fechamento da janela, recusa, multa e contrato podem ocorrer no mesmo dia',()=>{
+  const {s,p,seller,bid,info}=negotiationFixture();
+  const date=s.year+'-03-14';
+  const last={...s,currentDateIso:date};
+  const send=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+  const refused=send(last,'club',{...bid,fee:.1}).season;
+  assert.equal(refused.negotiations[p.id].stage,'club');
+  assert.equal(refused.negotiations[p.id].patience,55);
+  const approved=send(refused,'club',{...bid,mode:'clause'}).season;
+  const ready=send(approved,'player',{...info.terms,salary:info.terms.salary*2}).season;
+  assert.equal(ready.negotiations[p.id].stage,'confirm');
+  assert.equal(ready.budget,s.budget);
+  assert.equal(ready.newsFeed,s.newsFeed);
+  const signed=send(ready,'confirm');
+  assert.ok(signed.done);
+  assert.equal(signed.season.currentDateIso,date);
+  assert.ok(send({...last,currentDateIso:s.year+'-03-15'},'club',bid).error);
+});
+
+test('proposta já enviada em save antigo mantém o prazo e valida o vendedor',()=>{
+  const {s,p,seller,bid}=negotiationFixture();
+  const pending={...s,negotiations:{[p.id]:{seller,stage:'waiting',pending:bid,patience:100,playerName:p.name,
+    until:engine.addDaysIso(s.currentDateIso,1)}}};
+  const restored=tomorrow(JSON.parse(JSON.stringify(pending)));
+  assert.equal(restored.negotiations[p.id].stage,'player');
+  assert.equal(restored.newsFeed.filter(n=>n.negotiationId===p.id).length,1);
+  pending.clubRosters[seller]=pending.clubRosters[seller].filter(q=>q.id!==p.id);
+  const answer=tomorrow(pending);
+  assert.equal(answer.negotiations[p.id].stage,'closed');
+  assert.match(answer.newsFeed.find(n=>n.negotiationId===p.id).body,/disponível/);
+  assert.ok(deals.submitBid(answer,p.id,seller,{stage:'confirm'}).error);
+  assert.equal(answer.budget,s.budget);
+});
+
+const staff=require('../src/engine/scouting.ts');
+const search=require('../src/engine/marketSearch.ts');
+
+test('olheiros do mesmo nível trabalham separados e demitir só cancela tarefas pendentes do escolhido',()=>{
+  const s=fresh();
+  s.budget=200;
+  const first=s.availableScouts.find(sc=>sc.level===10);
+  const one=staff.hireScout(s,first.id);
+  const second=one.availableScouts.find(sc=>sc.level===10);
+  assert.notEqual(second.id,first.id);
+  assert.notEqual(second.name,first.name);
+  const both=staff.hireScout(one,second.id);
+  assert.equal(both.budget,200-first.hireCost-second.hireCost);
+  assert.equal(both.hiredScouts.filter(sc=>sc.level===10).length,2);
+  assert.equal(staff.hireScout(both,first.id),both);
+  const reports={a:{scoutId:first.id,completed:false},b:{scoutId:second.id,completed:false},c:{scoutId:first.id,completed:true}};
+  const tasks={...both,scoutReports:reports,scoutAssignments:Object.values(reports)};
+  const after=staff.dismissScout(tasks,first.id);
+  assert.deepEqual(Object.keys(after.scoutReports),['b','c']);
+  assert.equal(after.scoutAssignments.length,2);
+  assert.ok(after.availableScouts.some(sc=>sc.id===first.id));
+  assert.equal(after.budget,both.budget);
+  assert.equal(after.hiredScouts.filter(sc=>sc.level===10).length,1);
+  assert.equal(staff.dismissScout(after,first.id),after);
+  assert.equal(new Set([...after.hiredScouts,...after.availableScouts].map(sc=>sc.id)).size,after.hiredScouts.length+after.availableScouts.length);
+});
+
+test('vencimento anual após entrega, com lista de interesses independente e virada de temporada',()=>{
+  const s=fresh();
+  const p=s.clubRosters[other.id].find(q=>q.age<30&&q.ovr<=85);
+  const job={scoutName:'Teste',scoutLevel:3,scoutId:'test',daysLeft:1,completed:false};
+  s.scoutReports[p.id]={...job,playerId:p.id,estPotMin:70,estPotMax:85};
+  s.scoutAssignments=[{...job,id:'missao',criteria:{sector:'TODOS'},foundPlayers:[]}];
+  const received=tomorrow(staff.toggleInterest(s,p.id));
+  const report=received.scoutReports[p.id];
+  assert.equal(report.completedOn,received.currentDateIso);
+  assert.equal(report.expiresOn,'2028-01-07');
+  assert.equal(received.scoutAssignments[0].expiresOn,report.expiresOn);
+  for(const f of received.scoutAssignments[0].foundPlayers)assert.equal(received.scoutReports[f.playerId].expiresOn,report.expiresOn);
+  const next=engine.startNextSeason(JSON.parse(JSON.stringify(received)));
+  assert.ok(next.interestIds.includes(p.id));
+  const before=engine.ensureSeasonExtras({...next,currentDateIso:'2028-01-06'});
+  assert.equal(before.scoutReports[p.id].completed,true);
+  const expired=tomorrow(before);
+  assert.equal(expired.scoutReports[p.id],undefined);
+  assert.equal(scouting.isPlayerScouted(p,expired.scoutReports),false);
+  assert.ok(expired.interestIds.includes(p.id));
+  assert.ok(deals.submitBid(expired,p.id,other.id,{stage:'club',terms:{mode:'buy',fee:1,installments:1,sellOn:0}}).error);
+  assert.deepEqual(staff.toggleInterest(expired,p.id).interestIds,[]);
+  assert.equal(staff.reportDates('2028-02-29').expiresOn,'2029-02-28');
+});
+
+test('migração recupera datas do histórico, preserva relatórios sem notícia e repõe níveis em falta',()=>{
+  const s=fresh();
+  delete s.interestIds;
+  s.availableScouts=[];
+  s.scoutReports={known:{completed:true},unknown:{completed:true}};
+  s.newsFeed=[{scoutPlayerId:'known',date:'2026-08-20'}];
+  const next=engine.ensureSeasonExtras(s);
+  assert.equal(next.scoutReports.known.expiresOn,'2027-08-20');
+  assert.equal(next.scoutReports.unknown.completedOn,s.currentDateIso);
+  assert.deepEqual(next.interestIds,[]);
+  assert.equal(next.availableScouts.length,9);
+  assert.equal(engine.ensureSeasonExtras(next),next);
+});
+
+test('busca completa respeita dados ocultos, divisão, posição secundária, acentos e interesses',()=>{
+  const s=fresh();
+  const top=s.standings.map(r=>r.clubId);
+  const full=search.marketIndex(s.clubRosters,s.freeAgents,top,id,s.scoutReports);
+  const rows=search.filterMarket(full,'buscar',search.defaults,new Set(),s.currentDateIso,s.budget);
+  assert.ok(rows.length>1000);
+  assert.ok(!rows.some(r=>r.clubId===id));
+  const p={...s.clubRosters[other.id][0],name:'Luís Téste',age:22,position:'MC',positions:['MC','VOL'],ovr:77};
+  p.contract={...p.contract,monthly:90000,expires:'2027-05-01'};
+  const roster={[other.id]:[p]};
+  const query=(reports,fields,tab='buscar')=>search.filterMarket(search.marketIndex(roster,[],top,id,reports),tab,
+    {...search.defaults,...fields},new Set([p.id]),s.currentDateIso,s.budget).length;
+  const known={[p.id]:{completed:true,estPotMax:84}};
+  const fields={query:'luis teste',position:'VOL',minAge:'20',maxAge:'24',division:'Série A'};
+  assert.equal(query({},fields),1);
+  assert.equal(query({}, {...fields,division:'Série B'}),0);
+  for(const filter of [{ovr:'75'},{salary:'90'},{potential:'83'},{value:'150'},{months:'6 meses'}]){
+    assert.equal(query({},filter),0);
+    assert.equal(query(known,filter),1);
+  }
+  assert.equal(query(known,{salary:'80'}),0);
+  assert.equal(query({}, {group:'Interesses'},'relatorios'),1);
+  assert.equal(query({}, {},'relatorios'),0);
+  assert.equal(query(known,{},'relatorios'),1);
+});
+
+test('save com sondagem pendente ou respondida permite negociar imediatamente',()=>{
+  const {s,p,seller,bid}=negotiationFixture();
+  for(const stage of ['inquiry','club']){
+    const saved={...s,negotiations:{[p.id]:{seller,stage,patience:100,until:engine.addDaysIso(s.currentDateIso,1)}}};
+    const restored=engine.ensureSeasonExtras(JSON.parse(JSON.stringify(saved)));
+    assert.equal(restored.negotiations[p.id],undefined);
+    const live=deals.submitBid(restored,p.id,seller,{stage:'club',terms:{...bid,mode:'clause'}});
+    assert.equal(live.season.negotiations[p.id].stage,'player');
+    assert.equal(live.season.currentDateIso,s.currentDateIso);
+    assert.equal(tomorrow(restored).newsFeed.some(n=>n.negotiationId===p.id),false);
+  }
+});
+
+const races=require('../src/engine/competition.ts');
+const ledger=require('../src/engine/marketLedger.ts');
+
+function disputed(){
+  const s=fresh();
+  s.budget=500;
+  s.wages.limits[s.userTeamId]=1e9;
+  for(const [seller,ps] of Object.entries(s.clubRosters)){
+    if(seller===s.userTeamId)continue;
+    for(const p of ps){
+      const race=races.findCompetition(s,p,seller);
+      if(race?.bids.length!==2)continue;
+      const info=deals.negotiationProfile(s,p,seller);
+      if(info.interest<60||!races.rivalResponse({...s,competitions:{[p.id]:race}},p,info.terms,100,info))continue;
+      s.scoutReports[p.id]={completed:true,playerId:p.id};
+      s.interestIds=[p.id];
+      const send=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+      const open=send(s,'club',{mode:'clause',fee:1,sellOn:0,installments:1}).season;
+      return {s,p,seller,race,info,send,open};
+    }
+  }
+  assert.fail('Nenhuma disputa encontrada');
+}
+
+test('mercado permite ofertas sem concorrentes, reserva entrada, luvas e folha e libera ao desistir',()=>{
+  const {s,p,seller,info,bid}=negotiationFixture();
+  const submit=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+  const open=submit(s,'club',{...bid,mode:'clause'}).season;
+  assert.equal(open.competitions?.[p.id],undefined);
+  assert.equal(ledger.commitments(open).cash,p.contract.clause);
+  const terms={...info.terms,salary:info.terms.salary*2};
+  const next=JSON.parse(JSON.stringify(submit(open,'player',terms).season));
+  const held=ledger.commitments(next);
+  assert.equal(held.wages,terms.salary);
+  assert.equal(held.cash,Math.round((p.contract.clause*1e6+terms.bonus))/1e6);
+  assert.equal(next.budget,s.budget);
+  const q=s.clubRosters[seller].find(q=>q.id!==p.id&&!deals.negotiationProfile(s,q,seller).locked);
+  assert.match(deals.submitBid({...next,budget:held.cash},q.id,seller,{stage:'club',terms:{...bid,mode:'clause'}}).error,/Caixa/);
+  const gone=ledger.withdraw(next,p.id);
+  assert.equal(gone.proposalHistory[0].action,'Desistência');
+  assert.equal(ledger.commitments(gone).available,s.budget);
+  assert.equal(ledger.commitments(gone).wages,0);
+  assert.ok(submit(gone,'confirm').error);
+  const signed=submit(next,'confirm').season;
+  assert.equal(signed.budget,held.available);
+  assert.equal(ledger.commitments(signed).cash,0);
+  assert.equal(signed.proposalHistory[0].action,'Assinatura');
+});
+
+test('disputa estável, sem leilão obrigatório e com contraproposta do atleta',()=>{
+  const {s,p,seller,race,info,send,open}=disputed();
+  assert.deepEqual(open.competitions[p.id],race);
+  assert.equal(races.findCompetition({...s,aiBudgets:{}},p,seller),undefined);
+  assert.equal(new Set(race.bids.map(b=>b.buyer)).size,2);
+  const counter=send(open,'player',info.terms).season;
+  const talk=counter.negotiations[p.id];
+  assert.equal(talk.stage,'player');
+  assert.ok(talk.counter.salary>info.terms.salary);
+  assert.doesNotMatch(talk.message,/R\$/);
+  const agreed=send(counter,'player',talk.counter).season;
+  assert.equal(agreed.negotiations[p.id].stage,'confirm');
+  const won=send(agreed,'confirm').season;
+  assert.equal(won.competitions[p.id],undefined);
+  assert.ok(won.clubRosters[s.userTeamId].some(q=>q.id===p.id));
+  assert.equal(won.newsFeed.filter(n=>n.watchId===p.id&&!n.read).length,0);
+});
+
+test('calendário respeita o prazo inclusive e efetiva uma única compra rival',()=>{
+  const {priorityAlerts}=require('../src/engine/news.ts');
+  const {s,p,seller,race,open}=disputed();
+  assert.equal(priorityAlerts(open,s).filter(a=>a.kind==='watch').length,1);
+  let state=JSON.parse(JSON.stringify(open));
+  while(state.currentDateIso<race.until)state=tomorrow(state);
+  assert.ok(state.competitions[p.id]);
+  const best=races.preferredRival(state,p);
+  const next=tomorrow(state);
+  assert.equal(next.negotiations[p.id],undefined);
+  assert.equal(next.competitions[p.id],undefined);
+  assert.equal(ledger.commitments(next).cash,0);
+  assert.equal(next.budget,s.budget);
+  assert.ok(next.clubRosters[best.buyer].some(q=>q.id===p.id&&q.contract.clubId===best.buyer));
+  assert.equal(next.clubRosters[seller].some(q=>q.id===p.id),false);
+  assert.equal(next.transfers.filter(t=>t.playerId===p.id).length,1);
+  assert.equal(priorityAlerts(next,state).filter(a=>a.kind==='watch').length,1);
+  assert.equal(next.proposalHistory[0].action,'Disputa encerrada');
+});
+
+test('lista de interesses gera alerta sem proposta do usuário e o prazo respeita o fim da janela',()=>{
+  const {s,p}=disputed();
+  let state=s;
+  for(let i=0;i<7&&!state.competitions?.[p.id];i++){
+    state=races.advanceCompetitions({...state,currentDateIso:engine.addDaysIso(s.currentDateIso,i)});
+  }
+  assert.ok(state.competitions[p.id]);
+  assert.equal(state.negotiations?.[p.id],undefined);
+  assert.equal(races.deadline('2027-03-13'),'2027-03-14');
+  assert.equal(races.deadline('2027-08-14'),'2027-08-14');
+  assert.equal(races.deadline('2027-08-14',true),'2027-08-17');
+});
+
+const sales=require('../src/engine/sales.ts');
+function saleFixture(){
+ const s=engine.createSeason('athletic-club');
+ const seller=s.userTeamId;
+ for(const p of s.clubRosters[seller]){
+   if(p.isGoalkeeper)continue;
+   const buyers=Object.keys(s.clubRosters).filter(b=>b!==seller&&s.clubRosters[b].length<36&&sales.saleInterest(s,p,b).interest>=55);
+   if(buyers.length<3)continue;
+   p.contract.clause=100;
+   const offers=buyers.slice(0,2).map((b,i)=>{
+    s.aiBudgets[b]=200;
+    s.wages.limits[b]=1e9;
+    return {id:'offer-'+i,round:1,playerId:p.id,playerName:p.name,playerPos:p.position,playerOvr:p.ovr,
+      amount:10+i,installments:2,sellOn:10,fromClubId:b,fromClubName:engine.getTeamById(b).name,ceiling:12};
+   });
+   s.incomingOffers=offers;
+   return {s,seller,p,offers,buyers};
+ }
+ assert.fail('Faltam compradores');
+}
+
+test('venda só é efetivada após o acordo pessoal, inclusive após recarregar com dois clubes',()=>{
+ const {s,seller,p,offers,buyers}=saleFixture();
+ p.sellOn={clubId:buyers[2],percent:20};
+ const a=sales.respondSale(s,offers[0].id,'accept');
+ assert.equal(a.budget,s.budget);
+ assert.equal(a.aiBudgets[buyers[0]],200);
+ assert.ok(a.clubRosters[seller].some(q=>q.id===p.id));
+ assert.equal(sales.respondSale(a,offers[0].id,'reject'),a);
+ assert.equal(sales.setSalePolicy(a,p.id,'block'),a);
+ const b=JSON.parse(JSON.stringify(sales.respondSale(a,offers[1].id,'accept')));
+ assert.equal(b.incomingOffers[0].decisionOn,b.incomingOffers[1].decisionOn);
+ assert.ok(b.incomingOffers[0].decisionOn>s.currentDateIso);
+ assert.ok(b.incomingOffers[0].decisionOn<=engine.addDaysIso(s.currentDateIso,3));
+ const [first,second]=b.incomingOffers;
+ first.terms.salary*=4;
+ second.terms.salary=Math.round(second.terms.salary*1.3);
+ let next=b;
+ while(next.currentDateIso<first.decisionOn)next=tomorrow(next);
+ assert.equal(next.transfers[0].buyerId,buyers[0]);
+ assert.equal(next.clubRosters[buyers[0]].find(q=>q.id===p.id).sellOn.percent,10);
+ assert.equal(next.clubRosters[seller].some(q=>q.id===p.id),false);
+ assert.equal(Object.values(next.clubRosters).flat().filter(q=>q.id===p.id).length,1);
+ assert.equal(next.budget,Math.round((s.budget+4)*1e6)/1e6);
+ assert.equal(next.installments.at(-1).amountPerInstallment,4);
+ assert.equal(next.aiBudgets[buyers[2]],Math.round((s.aiBudgets[buyers[2]]+2)*1e6)/1e6);
+ assert.equal(next.aiBudgets[buyers[1]],200);
+ assert.equal(next.incomingOffers.length,0);
+ assert.equal(sales.advanceSales(next),next);
+ assert.ok(next.newsFeed.some(n=>n.marketTab==='historico'&&n.watchId===p.id));
+});
+
+test('negociação de venda aceita condições livres e encerra exigências repetidas',()=>{
+ const {s,offers}=saleFixture();
+ const accepted=sales.respondSale(s,offers[0].id,{amount:10.3,installments:3,sellOn:5});
+ const deal=accepted.incomingOffers[0];
+ assert.ok(deal.decisionOn);
+ assert.deepEqual([deal.amount,deal.installments,deal.sellOn],[10.3,3,5]);
+ const request={amount:60,installments:1,sellOn:20};
+ const reply=sales.respondSale(s,offers[0].id,request);
+ assert.ok(reply.incomingOffers[0].patience<100);
+ assert.ok(reply.incomingOffers[0].countered);
+ const end=sales.respondSale(reply,offers[0].id,request);
+ assert.deepEqual(end.incomingOffers.map(o=>o.id),[offers[1].id]);
+ assert.equal(end.budget,s.budget);
+ assert.equal(end.transfers.length,0);
+ assert.ok(end.proposalHistory.some(h=>h.club?.sellOn===20));
+});
+
+test('multa não permite recusa do clube e o atleta pode rejeitar sem alteração do caixa',()=>{
+ const {s,offers,p,seller}=saleFixture();
+ p.contract.clause=10;
+ s.incomingOffers=[offers[0]];
+ const next=sales.respondSale(s,offers[0].id,'reject');
+ const offer=next.incomingOffers[0];
+ assert.ok(offer.clause&&offer.decisionOn);
+ assert.equal(offer.installments,1);
+ offer.terms.salary=1;
+ const after=sales.advanceSales({...next,currentDateIso:offer.decisionOn});
+ assert.equal(after.budget,s.budget);
+ assert.equal(after.incomingOffers.length,0);
+ assert.equal(after.clubRosters[seller].find(q=>q.id===p.id),p);
+ assert.match(after.newsFeed[0].body,/recusou/);
+});
+
+test('bloqueio, preço pedido e oferta baixa sem punição',()=>{
+ const {s,p,seller,offers}=saleFixture();
+ const listed=sales.setSalePolicy(s,p.id,'list',17.5);
+ assert.equal(listed.clubRosters[seller].find(q=>q.id===p.id).contract.askingPrice,17.5);
+ assert.ok(listed.transferListedIds.includes(p.id));
+ const blocked=sales.setSalePolicy(listed,p.id,'block');
+ assert.equal(blocked.incomingOffers.length,0);
+ assert.ok(blocked.clubRosters[seller].find(q=>q.id===p.id).contract.blocked);
+ assert.ok(!blocked.transferListedIds.includes(p.id));
+ const low=sales.respondSale({...s,incomingOffers:[{...offers[0],amount:.01}]},offers[0].id,'reject');
+ assert.equal(low.clubRosters[seller].find(q=>q.id===p.id).contract.happiness,p.contract.happiness);
+});
+
+test('prazo acelerado, falta de orçamento e opção alternativa do comprador',()=>{
+ const {s,offers,buyers,p}=saleFixture();
+ s.incomingOffers=[offers[0]];
+ const last=sales.respondSale({...s,currentDateIso:s.year+'-03-14'},offers[0].id,'accept');
+ assert.equal(last.incomingOffers.length,0);
+ const broke=sales.respondSale({...s,aiBudgets:{...s.aiBudgets,[buyers[0]]:0}},offers[0].id,'accept');
+ assert.equal(broke.incomingOffers.length,0);
+ assert.equal(broke.budget,s.budget);
+ const talk=sales.respondSale(s,offers[0].id,'accept');
+ const team=talk.clubRosters[buyers[0]];
+ const other=team.find(q=>q.position!==p.position);
+ const after=sales.advanceSales({...talk,currentDateIso:talk.incomingOffers[0].decisionOn,
+   clubRosters:{...talk.clubRosters,[buyers[0]]:team.map(q=>q===other?{...q,position:p.position,ovr:99}:q)}});
+ assert.equal(after.incomingOffers.length,0);
+ assert.equal(after.transfers.length,0);
+ assert.match(after.newsFeed[0].body,/outra opção/);
+});
+
+test('último dia da janela permite autorizar dois compradores antes da decisão',()=>{
+ const {s,p,offers}=saleFixture();
+ s.currentDateIso=s.year+'-08-14';
+ const first=sales.respondSale(s,offers[0].id,'accept');
+ assert.equal(first.incomingOffers[0].decisionOn,s.currentDateIso);
+ assert.equal(first.transfers.length,0);
+ first.incomingOffers[0].terms.salary*=4;
+ const end=sales.respondSale(first,offers[1].id,'accept');
+ assert.equal(end.incomingOffers.length,0);
+ assert.equal(end.transfers.filter(t=>t.playerId===p.id).length,1);
+ assert.equal(end.transfers[0].buyerId,offers[0].fromClubId);
+});
+
+test('revenda por outro clube paga a porcentagem uma única vez',()=>{
+ const {p,open,seller,race}=disputed();
+ p.sellOn={clubId:open.userTeamId,percent:15};
+ const buyer=races.preferredRival(open,p);
+ const end=races.settleRace(open,p.id,race);
+ const repasse=Math.round(buyer.fee*.15*1e6)/1e6;
+ assert.equal(end.budget,Math.round((open.budget+repasse)*1e6)/1e6);
+ assert.equal(end.aiBudgets[seller],Math.round((open.aiBudgets[seller]+buyer.fee-repasse)*1e6)/1e6);
+ assert.equal(end.clubRosters[buyer.buyer].find(q=>q.id===p.id).sellOn,undefined);
+ assert.equal(races.advanceCompetitions(end).budget,end.budget);
+});
+
+test('pedidos de saída dependem da oportunidade e dificultam a renovação',()=>{
+ const {s,p,seller,offers}=saleFixture();
+ const offer=offers[0];
+ p.contract.interest=10;
+ p.contract.happiness=30;
+ p.contract.upsetUntil=engine.addDaysIso(s.currentDateIso,10);
+ const original=contracts.renewalOutlook(p,s.currentDateIso).willingness;
+ let upset;
+ for(let i=0;i<20&&!upset;i++){
+   const o={...offer,id:'neg-'+i,amount:95};
+   const result=sales.respondSale({...s,incomingOffers:[o]},o.id,'reject');
+   const q=result.clubRosters[seller].find(q=>q.id===p.id);
+   if(q.contract.requestedMove)upset=q;
+ }
+ assert.ok(upset);
+ assert.ok(contracts.renewalOutlook(upset,s.currentDateIso).willingness<original);
+});
+
+const loanEngine=require('../src/engine/loans.ts');
+const ledgerLoans=require('../src/engine/loanLedger.ts');
+function loanFixture(kind='simple'){
+ const s=fresh(),a=other.id,b=id,c=engine.SERIE_A_TEAMS[2].id;
+ const p=s.clubRosters[a].find(q=>q.age<=26&&!q.isGoalkeeper);
+ p.contract={...p.contract,expires:(s.year+2)+'-12-31',monthly:100000};
+ s.wages.limits[b]=s.wages.limits[c]=1e9;
+ s.budget=500;
+ const terms={...loanEngine.defaultLoan(s,p,a),kind,price:4,share:60,role:'Essencial',preventParent:true};
+ const personal={...loanEngine.loanInterest(s,p,a,b,terms).info.terms,salary:1000000};
+ const deal=loanEngine.closeLoanDeal(s,p,a,b,terms,personal);
+ assert.equal(deal.error,undefined);
+ return {s:deal.season,a,b,c,p,terms,personal};
+}
+test('cessão ativa bloqueia novo empréstimo, mas o mesmo destino pode contratar após o retorno',()=>{
+ const {s,a,b,c,p,terms}=loanFixture();
+ assert.equal(loanEngine.listLoan(s,p.id,terms),s);
+ assert.ok(loanEngine.closeLoanDeal(s,p,b,c,terms).error);
+ assert.equal(loanEngine.closeLoanDeal(s,p,b,c,terms).season,s);
+ const done=loanEngine.earlyReturn(s,s.activeLoans[0].id);
+ const again=loanEngine.closeLoanDeal(done,done.clubRosters[a].find(q=>q.id===p.id),a,b,terms);
+ assert.equal(again.error,undefined);
+ assert.equal(again.season.activeLoans.length,1);
+ assert.equal(again.season.clubRosters[b].find(q=>q.id===p.id).contract.clubId,a);
+});
+test('compra por opção requer acordo pessoal, obrigação reserva recursos e é liquidada uma vez',()=>{
+ for(const kind of ['option','mandatory']){
+ const {s,b,p,personal,terms}=loanFixture(kind);
+ const cost=terms.price+personal.bonus/1e6;
+ const l=s.activeLoans[0];
+ assert.equal(ledgerLoans.futureCash(s,b),kind==='option'?0:cost);
+ if(kind==='option')assert.ok(loanEngine.loanPurchase(s,l.id,{...personal,salary:1}).error);
+ else assert.equal(loanEngine.earlyReturn(s,l.id),s);
+ const x=kind==='option'?loanEngine.loanPurchase(s,l.id,personal).season:loanEngine.settleLoans(s,terms.end);
+ assert.equal(x.activeLoans.length,0);
+ assert.equal(x.clubRosters[b].find(q=>q.id===p.id).contract.clubId,b);
+ assert.equal(x.budget,500-cost);
+ assert.equal(loanEngine.settleLoans(x,terms.end).budget,x.budget);
+ }
+});
+test('utilização desconsidera suspensão, lesão e impedimento e usa a saída na substituição',()=>{
+ const {s,a,b,c,p}=loanFixture();
+ const list=s.activeLoans.slice();
+ const game={participants:{home:[p]},events:[{type:'substitution',outgoingId:p.id,minute:63}],score:{home:1,away:0}};
+ loanEngine.trackLoans(s,list,game,b,a);
+ loanEngine.trackLoans({...s,userSuspendedIds:[p.id]},list,game,b,c);
+ loanEngine.trackLoans({...s,userInjuries:{[p.id]:{}}},list,game,b,c);
+ loanEngine.trackLoans(s,list,game,b,c);
+ assert.equal(list[0].available,90);assert.equal(list[0].minutes,63);
+ assert.equal(loanEngine.usage(list[0]),70);
+ assert.equal(ledgerLoans.eligible(s.clubRosters[b],a).some(q=>q.id===p.id),false);
+});
+test('acordo longo atravessa a virada e permite retorno por descumprimento',()=>{
+ const {s,a,b,p}=loanFixture();
+ const l=s.activeLoans[0];
+ l.terms.end=(s.year+1)+'-12-31';
+ const next=engine.startNextSeason(s);
+ assert.equal(next.activeLoans[0].id,l.id);
+ assert.equal(next.clubRosters[b].find(q=>q.id===p.id).contract.clubId,a);
+ const owner={...next,userTeamId:a,activeLoans:[{...l,minutes:0,available:900}]};
+ const x=loanEngine.earlyReturn(owner,l.id);
+ assert.equal(x.budget,owner.budget);
+ assert.ok(x.clubRosters[a].some(q=>q.id===p.id));
+});
+
+test('contraproposta ao vivo, reservas e limites de empréstimos',()=>{
+ const {s,a,b,c,p}=loanFixture();
+ const from=c,to=b;
+ const q=s.clubRosters[from].find(r=>!r.isGoalkeeper&&r.contract.expires>=s.year+'-12-31');
+ const t={...loanEngine.defaultLoan(s,q,from),share:0,role:'Reserva'};
+ const response=loanEngine.loanReply(s,q,from,to,t);
+ assert.ok(!response.accepted&&response.counter.share>0);
+ assert.ok(loanEngine.loanReply(s,q,from,to,response.counter).accepted);
+ assert.ok(loanEngine.loanCheck(s,q,from,to,{...t,share:105}));
+ const links=(n,source,target)=>Array.from({length:n},(_,i)=>({playerId:'test-'+i,fromClubId:source||a+i,toClubId:target||b+i}));
+ assert.match(loanEngine.loanLimits({...s,activeLoans:links(2,c,b)},c,b,q),/dois/);
+ assert.match(loanEngine.loanLimits({...s,activeLoans:links(6,null,b)},c,b,q),/Limite/);
+ assert.match(loanEngine.loanLimits({...s,activeLoans:links(8,c,null)},c,b,q),/Limite/);
+ assert.equal(loanEngine.listLoan(s,p.id,t),s);
+});
+test('alerta de opção perto do fim abre a aba certa e não se repete ao recarregar',()=>{
+ const {s}=loanFixture('option');
+ const item=s.activeLoans[0];
+ const next=loanEngine.loanStep({...s,currentDateIso:s.year+'-12-12'});
+ const news=require('../src/engine/news.ts');
+ const alert=next.newsFeed.find(n=>n.watchId===item.id);
+ assert.equal(news.newsAction(alert).tab,'emprestimos');
+ assert.ok(news.priorityAlerts(next).some(a=>a.newsId===alert.id));
+ const saved=JSON.parse(JSON.stringify(next));
+ const day=loanEngine.loanStep({...saved,currentDateIso:s.year+'-12-13'});
+ assert.equal(day.newsFeed.filter(n=>n.watchId===item.id).length,1);
+});
+test('retorno antecipado permite negociar compensação e confere caixa antes de movimentar o jogador',()=>{
+ const {s,a,p}=loanFixture();
+ const l=s.activeLoans[0],cost=loanEngine.returnTerms(s,l).cost;
+ assert.ok(cost>0);
+ assert.equal(loanEngine.earlyReturn(s,l.id,0),s);
+ assert.equal(loanEngine.earlyReturn(s,l.id,s.budget+1),s);
+ const next=loanEngine.earlyReturn(s,l.id,cost);
+ assert.equal(next.budget,s.budget-cost);
+ assert.ok(next.clubRosters[a].some(q=>q.id===p.id));
+});
+
+const exchanges=require('../src/engine/exchanges.ts');
+function exchangeFixture(){
+ const f=negotiationFixture();
+ const {s,p,seller}=f;
+ s.wages.limits[seller]=1e9;
+ const eligible=s.clubRosters[id].filter(q=>!q.isGoalkeeper&&!exchanges.checkExchange(s,p,seller,[q.id],0).error);
+ assert.ok(eligible.length>=2);
+ const send=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
+ return {...f,eligible,send};
+}
+test('compra com dois atletas reserva os jogadores, sobrevive ao save e só movimenta o dinheiro combinado',()=>{
+ const {s,p,seller,info,bid,eligible,send}=exchangeFixture();
+ const q=eligible.slice(0,2),ids=q.map(a=>a.id);
+ s.transferListedIds=ids;
+ const accepted=send(s,'club',{...bid,exchangeIds:ids});
+ assert.equal(accepted.error,undefined);
+ const a=accepted.season;
+ assert.equal(a.negotiations[p.id].stage,'player');
+ assert.equal(ledger.commitments(a).cash,deals.payment(bid).now);
+ assert.equal(loanEngine.listLoan(a,ids[0]),a);
+ assert.equal(ledger.inExchange(ledger.withdraw(a,p.id),ids[0]),false);
+ const terms={...info.terms,salary:info.terms.salary*2};
+ const b=JSON.parse(JSON.stringify(send(a,'player',terms).season));
+ const stale={...b,clubRosters:{...b.clubRosters,[id]:b.clubRosters[id].filter(r=>r.id!==ids[0])}};
+ assert.equal(send(stale,'confirm').season,stale);
+ const result=send(b,'confirm');
+ assert.ok(result.done,result.error);
+ const next=result.season;
+ assert.equal(next.budget,ledger.commitments(b).available);
+ assert.equal(next.installments.at(-1).amountPerInstallment,deals.payment(bid).later);
+ assert.equal(next.clubRosters[id].find(r=>r.id===p.id).contract.clubId,id);
+ for(const pid of ids){
+ assert.equal(next.clubRosters[seller].find(r=>r.id===pid).contract.clubId,seller);
+ assert.equal(Object.values(next.clubRosters).flat().filter(r=>r.id===pid).length,1);
+ assert.ok(!next.transferListedIds.includes(pid));
+ assert.ok(s.clubRosters[id].some(r=>r.id===pid));
+ }
+ assert.ok(send(next,'confirm').error);
+});
+test('troca recusa atleta cedido, repetido, em outra negociação, multa e empréstimo',()=>{
+ const {s,bid,eligible,send}=exchangeFixture();
+ const pid=eligible[0].id;
+ const t={...bid,exchangeIds:[pid]};
+ for(const mode of ['clause','loan'])assert.ok(send(s,'club',{...t,mode}).error);
+ assert.ok(send(s,'club',{...t,exchangeIds:[pid,pid]}).error);
+ assert.ok(send({...s,activeLoans:[{playerId:pid}]},'club',t).error);
+ assert.ok(send({...s,incomingOffers:[{playerId:pid}]},'club',t).error);
+ assert.ok(send({...s,negotiations:{other:{stage:'player',until:s.currentDateIso,club:t}}},'club',t).error);
+});
+test('troca pura pode ser aceita sem criar parcelas e o crédito é calculado pelo vendedor',()=>{
+ const {s,p,seller,bid,eligible,send}=exchangeFixture();
+ const ids=eligible.slice(0,2).map(q=>q.id);
+ const answer=send(s,'club',{...bid,fee:0,exchangeIds:ids,exchanges:[{credit:99999}]});
+ const club=answer.season.negotiations[p.id].club;
+ assert.ok(club,answer.season.negotiations[p.id].message);
+ assert.equal(club.installments,1);
+ assert.equal(ledger.commitments(answer.season).cash,0);
+ assert.equal(club.exchanges[0].credit,exchanges.exchangeValue(s,p,seller,eligible[0]));
+});
+
+test('empréstimo encerrado em junho permite nova cessão ao mesmo clube na janela de julho',()=>{
+ const {s,a,b,p,terms}=loanFixture();
+ const loan=s.activeLoans[0];
+ loan.terms={...terms,end:s.year+'-06-30'};
+ const returned=loanEngine.settleLoans({...s,currentDateIso:loan.terms.end});
+ const july={...returned,currentDateIso:s.year+'-07-14'};
+ const result=loanEngine.closeLoanDeal(july,july.clubRosters[a].find(q=>q.id===p.id),a,b,terms);
+ assert.equal(result.error,undefined);
+ assert.notEqual(result.season.activeLoans[0].id,loan.id);
+ assert.equal(result.season.loanHistory[0].id,loan.id);
+});
+test('contraproposta mantém o jogador e desconta seu crédito da quantia em dinheiro',()=>{
+ const {s,p,seller,bid,eligible,send}=exchangeFixture();
+ const player=eligible.at(-1);
+ const credit=exchanges.exchangeValue(s,p,seller,player);
+ const offer={...bid,installments:1,sellOn:0};
+ const price=deals.negotiationProfile(s,p,seller).price;
+ const attempt=send(s,'club',{...offer,fee:Math.max(0,price*.84-credit),exchangeIds:[player.id]});
+ const counter=attempt.season.negotiations[p.id].clubCounter;
+ assert.equal(counter.exchangeIds[0],player.id);
+ assert.equal(counter.fee,Math.round((price-credit)*10)/10);
+ const approved=send(attempt.season,'club',counter);
+ assert.equal(approved.season.negotiations[p.id].stage,'player');
+});
+
+const aiTrades = require('../src/engine/aiExchanges.ts');
+function mixedOffer() {
+ const {s,seller,p,buyers,offers}=saleFixture();
+ s.wages.limits[seller]=1e9;
+ const buyer=buyers[0];
+ const q=s.clubRosters[buyer].find(q=>deals.negotiationProfile(s,q,buyer,seller).interest>=45);
+ assert.ok(q);
+ const info=deals.negotiationProfile(s,q,buyer,seller);
+ const x={id:q.id,name:q.name,credit:2,terms:{...info.terms,bonus:100000,salary:info.terms.salary*2}};
+ const o={...offers[0],amount:8,exchanges:[x]};
+ s.incomingOffers=[o];
+ return {s,seller,buyer,p,q,x,o};
+}
+test('venda com troca só transfere após o acordo, desconta luvas uma vez e parcela apenas o dinheiro',()=>{
+ const {s,seller,buyer,p,q,x,o}=mixedOffer();
+ const next=sales.respondSale(s,o.id,'accept');
+ assert.equal(s.budget,next.budget);
+ assert.equal(ledger.offeredInTrade(next,q.id),true);
+ assert.ok(deals.submitBid(next,q.id,buyer,{stage:'club',terms:{mode:'clause'}}).error);
+ assert.deepEqual(loanEngine.loanDates(next,q,buyer),[]);
+ const saved=JSON.parse(JSON.stringify(next));
+ const agreed=saved.incomingOffers[0];
+ agreed.terms.salary*=3;
+ saved.currentDateIso=agreed.decisionOn;
+ const done=sales.advanceSales(saved);
+ assert.equal(done.transfers.length,2);
+ assert.equal(done.budget,Math.round((s.budget+3.9)*1e6)/1e6);
+ assert.equal(done.installments.at(-1).amountPerInstallment,4);
+ assert.equal(done.aiBudgets[buyer],Math.round((200-8-agreed.terms.bonus/1e6)*1e6)/1e6);
+ const joined=done.clubRosters[seller].find(a=>a.id===q.id);
+ assert.equal(joined.contract.clubId,seller);
+ assert.equal(joined.contract.monthly,x.terms.salary);
+ assert.equal(done.clubRosters[buyer].find(a=>a.id===p.id).contract.clubId,buyer);
+ for(const pid of [p.id,q.id])assert.equal(Object.values(done.clubRosters).flat().filter(a=>a.id===pid).length,1);
+ assert.equal(sales.advanceSales(done),done);
+});
+test('retirada de atleta na contraproposta libera a reserva e permite pedir o equivalente em dinheiro',()=>{
+ const {s,q,o}=mixedOffer();
+ const counter=sales.respondSale(s,o.id,{amount:10,installments:1,sellOn:0,keep:[]});
+ assert.equal(counter.incomingOffers[0].amount,10);
+ assert.equal(counter.incomingOffers[0].exchanges,undefined);
+ assert.equal(ledger.offeredInTrade(counter,q.id),false);
+ assert.ok(counter.incomingOffers[0].decisionOn);
+ assert.equal(ledger.offeredInTrade(sales.respondSale(s,o.id,'reject'),q.id),false);
+});
+test('troca é cancelada integralmente se o jogador recusar, sumir ou a folha ficar sem espaço',()=>{
+ for(const reason of ['folha','ausente','recusa']){
+ const {s,buyer,seller,q,o,p}=mixedOffer();
+ const next=sales.respondSale(s,o.id,'accept');
+ const offer=next.incomingOffers[0];
+ next.currentDateIso=offer.decisionOn;
+ offer.terms.salary*=3;
+ if(reason==='folha')next.wages.limits[seller]=0;
+ if(reason==='ausente') next.clubRosters[buyer]=next.clubRosters[buyer].filter(a=>a.id!==q.id);
+ if(reason==='recusa') offer.exchanges[0].terms.salary=1;
+ const ended=sales.advanceSales(next);
+ assert.equal(ended.incomingOffers.length,0);
+ assert.equal(ended.transfers.length,0);
+ assert.equal(ended.budget,s.budget);
+ assert.equal(ended.aiBudgets[buyer],s.aiBudgets[buyer]);
+ assert.ok(ended.clubRosters[seller].some(a=>a.id===p.id));
+ }
+});
+test('IA fecha troca entre clubes, mantém o usuário de fora e protege atletas de propostas pendentes',t=>{
+ const s=fresh();
+ const market=require('../src/engine/transferMarketEngine.ts');
+ let seed=318;
+ t.mock.method(Math,'random',()=> (seed=seed*16807%2147483647)/2147483647);
+ const options={userTeamId:id,round:1,allTeams:[...engine.SERIE_A_TEAMS,...engine.SERIE_B_TEAMS],budgets:s.aiBudgets,wageLimits:s.wages.limits,clubRosters:s.clubRosters,pendingOffers:[],exchange:aiTrades.aiExchangePlanner(s),date:s.currentDateIso};
+ let result,main;
+ for(let i=0;i<30&&!main;i++){
+ result=market.simulateAiToAiTransfers(options);
+ main=result.newTransfers.find(t=>t.exchangeNames?.length);
+ }
+ assert.ok(main);
+ const other=result.newTransfers.find(t=>t.exchangeFor===main.playerName&&t.sellerId===main.buyerId&&t.buyerId===main.sellerId);
+ assert.equal(other.fee,0);
+ assert.ok(main.exchangeNames.includes(other.playerName));
+ for(const move of [main,other]){
+ assert.equal(result.nextRosters[move.buyerId].find(q=>q.id===move.playerId).contract.clubId,move.buyerId);
+ assert.ok(!result.nextRosters[move.sellerId].some(q=>q.id===move.playerId));
+ }
+ assert.deepEqual(result.nextRosters[id],s.clubRosters[id]);
+ assert.equal(result.budgets[id],s.aiBudgets[id]);
+ const pendingOffers=[{fromClubId:other.sellerId,amount:1,exchanges:[{id:other.playerId}]}];
+ for(let i=0;i<10;i++)assert.ok(!market.simulateAiToAiTransfers({...options,pendingOffers}).newTransfers.some(t=>t.playerId===other.playerId));
 });

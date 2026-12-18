@@ -1,3 +1,4 @@
+import {europeCrests} from '../data/europeCrests';
 import React from 'react';
 import { Image, ImageSourcePropType } from 'react-native';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
@@ -9,6 +10,7 @@ interface TeamCrestProps {
 }
 
 const OFFICIAL_CRESTS: Record<string, ImageSourcePropType> = {
+  ...europeCrests,
   'internacional': require('../../assets/crests/internacional.png'),
   'chapecoense': require('../../assets/crests/chapecoense.png'),
   'remo': require('../../assets/crests/remo.png'),

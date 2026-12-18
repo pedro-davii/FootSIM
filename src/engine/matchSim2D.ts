@@ -833,6 +833,10 @@ interface FormationShapeMetrics {
   attackCrowding: number;
 }
 
+function defenseExposureFor(defenders:number):0|1|2 {
+  return defenders<=1 ? 2 : defenders===2 ? 1 : 0;
+}
+
 function getFormationShapeMetrics(
   world: Sim2DWorld,
   side: TeamSide
@@ -849,8 +853,7 @@ function getFormationShapeMetrics(
     else attackers += 1;
   }
 
-  const defenseExposure: 0 | 1 | 2 =
-    defenders <= 1 ? 2 : defenders === 2 ? 1 : 0;
+  const defenseExposure = defenseExposureFor(defenders);
   const midfieldVoid = midfielders < 2;
   const attackCrowding = Math.max(0, attackers - 4);
 
@@ -2614,16 +2617,16 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
   const awayMentalityNow = getEffectiveMentality(world, 'away');
   const homeMods = getTacticalMods(world.liveStyle.home, homeMentalityNow);
   const awayMods = getTacticalMods(world.liveStyle.away, awayMentalityNow);
-  const homeShape = getFormationShapeMetrics(world, 'home');
-  const awayShape = getFormationShapeMetrics(world, 'away');
 
   // A mesma passagem encontra a última linha e os três marcadores mais próximos.
   function scanSide(side: TeamSide) {
+    let defenders = 0;
     let first: string | null = null, second: string | null = null, third: string | null = null;
     let d1 = Infinity, d2 = Infinity, d3 = Infinity;
     let last = side === 'home' ? Infinity : -Infinity;
     for (const a of world.agents) {
       if (a.side !== side || a.sentOff || a.isGoalkeeper) continue;
+      if (isDefenderRole(a.position) || (side==='home' ? a.baseX : 100-a.baseX)<36) defenders++;
       last = side === 'home' ? Math.min(last, a.x) : Math.max(last, a.x);
       if (a.stumbleTimer > 0) continue;
       const dx = a.x - b.x, dy = a.y - b.y;
@@ -2646,7 +2649,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
         d3 = d;
       }
     }
-    return { first, second, third, last: Number.isFinite(last) ? last : side === 'home' ? 22 : 78 };
+    return { first, second, third, defenseExposure: defenseExposureFor(defenders), last: Number.isFinite(last) ? last : side === 'home' ? 22 : 78 };
   }
 
   const homeScan = scanSide('home');
@@ -3008,7 +3011,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
 
     // Adversário acelera em contra-ataques livres quando o oponente tem defesa exposta (<3 defensores)
     // ou quando o oponente joga com linha alta (Pressão Alta / Tudo ou Nada)!
-    const oppShapeNow = a.side === 'home' ? awayShape : homeShape;
+    const oppShapeNow = a.side === 'home' ? awayScan : homeScan;
     const oppModsNow = a.side === 'home' ? awayMods : homeMods;
     if (b.lastTeam === a.side && !a.isGoalkeeper) {
       if (oppShapeNow.defenseExposure > 0) {
@@ -3224,6 +3227,7 @@ export function applySubstitutions2D(
 
     pushEvent(world, {
       type: 'substitution',
+      outgoingId:outAgent.id,
       side,
       playerId: newAgent.id,
       playerName: newAgent.name,

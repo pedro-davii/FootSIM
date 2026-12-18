@@ -1,3 +1,14 @@
+import {europeanTeams,europeLeague,rounds,leagues,calendarRound} from '../data/world';
+import {WORLD,LeagueData,leagueData} from './divisions';
+import {aiExchangePlanner} from './aiExchanges';
+import {loanStep,settleLoans,trackLoans,loanTraining} from './loans';
+import {eligible,futureCash,wageAdjustment} from './loanLedger';
+import {advanceSales,saleInterest} from './sales';
+import {deadline as saleDeadline} from './competition';
+import { inExchange,incomingHistory } from './marketLedger';
+import { expireReports, replenish, reportDates } from './scouting';
+import { addDaysIso,parseDateIso,toDateIso } from './calendarDates';
+import { deliverReplies } from './negotiations';
 import { setupContracts, settleContracts, Payroll } from './contracts';
 import {
   buildBoardStory,
@@ -18,6 +29,7 @@ import {
   buildTransferStory,
   buildTransferWindowStory,
   getDerbyName,
+  limitNews,
 } from './news';
 import { AI_CLUB_STYLES } from './matchBalance';
 import { resolveLineup } from './lineup';
@@ -38,6 +50,7 @@ import {
   applyRoundTraining,
   ClubFacilities,
   computeInitialBudget,
+  computePlayerMarketValue,
   computeInitialPotential,
   createInitialClubFacilities,
   createInitialClubRosters,
@@ -51,6 +64,8 @@ import {
 import {
   annualBudgets,
   performanceScores,
+  buildScout,
+  scoutDuration,
   createInitialScouts,
   generateFreeAgents,
   getSeasonDateForRound,
@@ -75,7 +90,7 @@ import {
   playCupStage,
 } from './cupEngine';
 
-export { SERIE_A_TEAMS, SERIE_B_TEAMS, getTeamById };
+export { addDaysIso,parseDateIso,toDateIso, SERIE_A_TEAMS, SERIE_B_TEAMS, getTeamById };
 
 export interface Fixture {
   id: string;
@@ -128,6 +143,7 @@ export interface SeasonHistoryEntry {
   leaguePoints: number;
   leagueChampion: string;
   leagueChampionId?: string;
+  champions?:Record<string,string>;
   otherLeagueName?: string;
   otherLeagueChampion?: string;
   otherLeagueChampionId?: string;
@@ -175,7 +191,9 @@ export interface NewsItem {
   read?: boolean;
   offerId?: string;
   scoutPlayerId?: string;
-  marketTab?: 'historico' | 'propostas' | 'buscar';
+  negotiationId?:string;
+  watchId?:string;
+  marketTab?: 'emprestimos' | 'historico' | 'propostas' | 'buscar';
   category: 'scouting' | 'suspension' | 'match' | 'injury' | 'training' | 'board' | 'cup' | 'contracts' | 'market';
   date?: string;
   kicker?: string;
@@ -198,6 +216,7 @@ export interface SeasonState {
   /** Data atual do calendário da carreira (YYYY-MM-DD) */
   currentDateIso: string;
   isFinished: boolean;
+  parallel?:Record<string,LeagueData>;
   otherFixtures: Fixture[];
   otherStandings: StandingEntry[];
   fixtures: Fixture[];
@@ -223,7 +242,7 @@ export interface SeasonState {
   lastRoundResults: Fixture[];
   /** Orçamento em caixa do clube do usuário (R$ milhões) */
   budget: number;
-  /** Elencos dinâmicos de todos os 20 clubes (suporta compras, vendas e evolução!) */
+  /** Elencos dinâmicos de todos os clubes (suporta compras, vendas e evolução!) */
   clubRosters: Record<string, RosterPlayer[]>;
   /** Foco de treino semanal */
   trainingFocus: TrainingFocus;
@@ -255,7 +274,11 @@ export interface SeasonState {
   hiredScouts: Scout[];
   /** Olheiros disponíveis para contratação */
   availableScouts: Scout[];
+  proposalHistory?:import('./marketLedger').ProposalEvent[];
+  competitions?:Record<string,import('./competition').Competition>;
+  negotiations?: Record<string,import('./negotiations').Talk>;
   /** Relatórios de olheiros por jogador (concluídos ou em andamento) */
+  interestIds:string[];
   scoutReports: Record<string, ScoutReport>;
   /** Pedidos de busca (assignments) enviados aos olheiros */
   scoutAssignments: ScoutAssignment[];
@@ -266,6 +289,10 @@ export interface SeasonState {
   loanListedIds?: string[];
   /** Empréstimos ativos (com opção de compra) */
   activeLoans: LoanRecord[];
+  loanListings?:Record<string,import('./transferMarketEngine').LoanTerms>;
+  loanHistory?: (LoanRecord & {closed:string;finalOvr:number;outcome:string})[];
+  loanReportMonth?:string;
+  loanTrust?:Record<string,number>;
   aiBudgets: Record<string, number>;
   previousForm?: Record<string, number>;
   previousSeller?: Record<string, string>;
@@ -432,18 +459,43 @@ function initialTable(ids: string[]): StandingEntry[] {
 }
 function objectiveFor(roster: RosterPlayer[], league: string) {
   if (league === 'Série A') return computeSeasonObjective(roster);
+  if(league!=='Série B'){
+    const strength=roster.slice(0,11).reduce((a,p)=>a+p.ovr,0)/11;
+    return strength>=84?{label:'Disputar o título',targetMaxPos:2}:strength>=80?{label:'Terminar no G4',targetMaxPos:4}:strength>=76?{label:'Metade superior',targetMaxPos:9}:{label:'Terminar entre os 15 primeiros',targetMaxPos:15};
+  }
   const budget = computeInitialBudget(roster);
   return budget >= 45 ? { label: 'Disputar o acesso direto', targetMaxPos: 2 }
     : budget >= 25 ? { label: 'Chegar aos playoffs', targetMaxPos: 6 }
     : { label: 'Metade superior da Série B', targetMaxPos: 10 };
 }
 
+function buildParallel(own:string,second:string[],playedThrough=0,rosters?:SeasonState['clubRosters']){
+  const result:Record<string,LeagueData>={};
+  for(const name of leagues){
+    if(name===own||name==='Série A'||(name==='Série B'&&own==='Série A'))continue;
+    const ids=name==='Série B'?second:europeanTeams.filter(t=>t.league===name).map(t=>t.id);
+    const fixtures=generateDoubleRoundRobin(ids);
+    const rows=new Map(initialTable(ids).map(r=>[r.clubId,r]));
+    if(rosters&&playedThrough>0){
+      const inputs=new Map(ids.map(id=>[id,createMatchTeamInput(getTeamById(id),buildBestSquadFromRoster(rosters[id]))]));
+      for(const f of fixtures){
+        if(calendarRound(f.round,name)>playedThrough)break;
+        const {score}=simulateFullMatch(inputs.get(f.homeTeamId)!,inputs.get(f.awayTeamId)!);
+        Object.assign(f,{played:true,homeGoals:score.home,awayGoals:score.away});
+        applyMatchToStandings(rows,f.homeTeamId,f.awayTeamId,score.home,score.away);
+      }
+    }
+    result[name]={fixtures,standings:sortStandings([...rows.values()],fixtures)};
+  }
+  return result;
+}
 export function createSeason(userTeamId: string, year = 2027,
   first = SERIE_A_TEAMS.map(t => t.id), bestRemaining: string[] = []): SeasonState {
   const second = CLUBS.map(t => t.id).filter(id => !first.includes(id));
   const inA = first.includes(userTeamId);
-  const leagueName = inA ? 'Série A' : 'Série B';
-  const own = inA ? first : second;
+  const europe=europeLeague(userTeamId);
+  const leagueName=europe??(inA?'Série A':'Série B');
+  const own=europe?europeanTeams.filter(t=>t.league===europe).map(t=>t.id):inA?first:second;
   const other = inA ? second : first;
   const fixtures = generateDoubleRoundRobin(own);
   const standings = initialTable(own);
@@ -453,6 +505,7 @@ export function createSeason(userTeamId: string, year = 2027,
   const userFac = clubFacilities[userTeamId] ?? { trainingCenter: 2, youthAcademy: 2 };
   const budget = computeInitialBudget(userRoster);
   const cup = createCup(first.map(getTeamById), userTeamId, year, bestRemaining);
+  if(europe)cup.userEliminated=true;
   const seasonObjective = objectiveFor(userRoster, leagueName);
   const { hiredScouts, availableScouts } = createInitialScouts();
   const freeAgents = generateFreeAgents(year, 14);
@@ -462,6 +515,7 @@ export function createSeason(userTeamId: string, year = 2027,
   return {
     year,
     leagueName,
+    parallel:buildParallel(leagueName,second),
     otherFixtures: generateDoubleRoundRobin(other),
     otherStandings: sortStandings(initialTable(other)),
     userTeamId,
@@ -513,6 +567,7 @@ export function createSeason(userTeamId: string, year = 2027,
     freeAgents,
     hiredScouts,
     availableScouts,
+    interestIds:[],
     scoutReports: {},
     scoutAssignments: [],
     incomingOffers: [],
@@ -525,6 +580,26 @@ export function createSeason(userTeamId: string, year = 2027,
 
 /** Garante compatibilidade com saves antigos salvos antes das novas features */
 export function ensureSeasonExtras(season: SeasonState): SeasonState {
+  if (season.hiredScouts?.some(sc=>sc.daysToScout!==scoutDuration(sc.level)) || season.availableScouts?.some(sc=>sc.daysToScout!==scoutDuration(sc.level))) {
+    const upgrade=(sc:Scout)=>buildScout(sc.id,sc.name,sc.level);
+    const migrate=<T extends ScoutReport|ScoutAssignment>(job:T)=>({
+      ...job,daysLeft:job.completed?0:job.daysLeft ?? job.roundsLeft ?? 1
+    });
+    season={...season,hiredScouts:season.hiredScouts?.map(upgrade),availableScouts:season.availableScouts?.map(upgrade),
+      scoutReports:Object.fromEntries(Object.entries(season.scoutReports??{}).map(([id,job])=>[id,migrate(job)])),
+      scoutAssignments:season.scoutAssignments?.map(migrate)};
+  }
+  if(!Array.isArray(season.interestIds) && season.availableScouts && season.hiredScouts) {
+    season={...season,interestIds:[],availableScouts:replenish(season.hiredScouts,season.availableScouts)};
+  }
+  // Saves anteriores podem ter sondagens pendentes ou respondidas sem proposta.
+  if (season.negotiations) {
+    const talks=Object.entries(season.negotiations);
+    const active=talks.filter(([,t])=>String(t.stage)!=='inquiry' &&
+      !(t.stage==='club' && t.patience===100 && !t.clubCounter));
+    if(active.length!==talks.length) season={...season,negotiations:Object.fromEntries(active)};
+  }
+  season=expireReports(season);
   if (season.wages && 'automatic' in season.wages) {
     const { limits, paid, months, nextExpiry } = season.wages;
     season = {...season, wages:{limits, paid, months, nextExpiry}};
@@ -542,7 +617,7 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
       pendingCupStage:null};
   }
   if (
-    season.wages && season.otherFixtures && season.otherStandings &&
+    season.parallel && season.wages && season.otherFixtures && season.otherStandings &&
     season.clubRosters &&
     typeof season.currentDateIso === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso) &&
@@ -589,7 +664,7 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
   const initScouts = createInitialScouts();
   const fallbackDateIso = season.pendingCupStage
     ? getCupStageDateIso(season.pendingCupStage, season.year)
-    : getRoundDateIso(season.currentRound, season.year);
+    : getRoundDateIso(calendarRound(season.currentRound,season.leagueName), season.year);
   const currentDateIso = /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso)
     ? season.currentDateIso : fallbackDateIso;
   const migrated = setupContracts(clubRosters,currentDateIso,true,undefined,season.activeLoans);
@@ -597,7 +672,8 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     ...season,
     currentDateIso,
     clubRosters:migrated.clubRosters,
-    wages:season.wages ?? migrated.wages,
+    parallel:season.parallel??buildParallel(season.leagueName,[],season.isFinished?38:Math.min(38,season.currentRound-1),migrated.clubRosters),
+    wages:season.wages?{...season.wages,limits:{...migrated.wages.limits,...season.wages.limits},paid:{...migrated.wages.paid,...season.wages.paid},nextExpiry:[migrated.wages.nextExpiry,season.wages.nextExpiry].sort()[0]}:migrated.wages,
     ...other,
     aiBudgets: { ...annualBudgets(clubRosters), ...season.aiBudgets },
     budget:
@@ -644,6 +720,7 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     availableScouts: Array.isArray(season.availableScouts)
       ? season.availableScouts
       : initScouts.availableScouts,
+    interestIds:season.interestIds??[],
     scoutReports: season.scoutReports ?? {},
     scoutAssignments: Array.isArray(season.scoutAssignments)
       ? season.scoutAssignments
@@ -662,17 +739,18 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
 // Uma noite por mudança de data, inclusive a primeira após o apito final.
 function recoverOvernight(
   season: SeasonState,
-  stamina: Record<string, number> = {}
+  stamina?: Record<string, number>
 ) {
-  const next = { ...season.playerCondition };
+  let next = season.playerCondition;
   for (const [clubId, roster] of Object.entries(season.clubRosters)) {
     const intensity = clubId === season.userTeamId ? season.trainingIntensity : 'Moderado';
     const base = intensity === 'Leve' ? 8 : intensity === 'Intenso' ? 5 : 6;
     for (const p of roster) {
-      const current = stamina[p.id] ?? next[p.id] ?? 100;
+      const current = stamina?.[p.id] ?? next[p.id] ?? 100;
       if (current >= 100) continue;
       const age = p.age <= 22 ? 1 : p.age >= 36 ? -2 : p.age >= 32 ? -1 : 0;
       const fitness = Math.round(((p.stats?.fis ?? 13) - 13) / 4);
+      if (next === season.playerCondition) next = {...next};
       next[p.id] = Math.min(100, Math.max(35, Math.round(current + Math.max(3, base + age + fitness))));
     }
   }
@@ -680,7 +758,7 @@ function recoverOvernight(
 }
 
 function initialAiMorale(userId: string, value: number): Record<string, number> {
-  return Object.fromEntries(CLUBS.filter(t => t.id !== userId).map(t => [t.id, value]));
+  return Object.fromEntries(WORLD.filter(t => t.id !== userId).map(t => [t.id, value]));
 }
 
 type MoraleResult = Pick<Fixture, 'homeTeamId' | 'awayTeamId' | 'homeGoals' | 'awayGoals'> & {
@@ -745,42 +823,189 @@ export function birthdaysBetween(
   return count;
 }
 
-function agePlayersBetween(
-  list: RosterPlayer[],
-  fromIso: string,
-  toIso: string
-): RosterPlayer[] {
-  let changed = false;
-  const next = list.map((p) => {
-    const inc = birthdaysBetween(p.birthDate, fromIso, toIso);
-    if (inc <= 0) return p;
-    changed = true;
-    return { ...p, age: p.age + inc };
-  });
-  return changed ? next : list;
+// A lista muda ao transferir, contratar ou promover. Aumento de idade mantém as mesmas datas.
+const birthdayIndex = new WeakMap<RosterPlayer[], Map<string,number[]>>();
+
+function agePlayersBetween(list:RosterPlayer[],fromIso:string,toIso:string,days?:string[]):RosterPlayer[] {
+  // Saltos maiores podem incluir mais de um aniversário do mesmo jogador.
+  if (!days) {
+    let updated = list;
+    list.forEach((player,i)=>{
+      const inc = birthdaysBetween(player.birthDate,fromIso,toIso);
+      if (!inc) return;
+      if (updated===list) updated=list.slice();
+      updated[i]={...player,age:player.age+inc};
+    });
+    return updated;
+  }
+  let index = birthdayIndex.get(list);
+  if (!index) {
+    index=new Map();
+    for (let i=0;i<list.length;i++) {
+      const date=list[i].birthDate;
+      if (!date) continue;
+      const key=/^\d{2}\/\d{2}\/\d{4}$/.test(date) ? date.slice(3,5)+'-'+date.slice(0,2)
+        : /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.slice(5) : null;
+      if (!key) continue;
+      const group=index.get(key);
+      if (group) group.push(i);
+      else index.set(key,[i]);
+    }
+    birthdayIndex.set(list,index);
+  }
+  let updated=list;
+  for(const day of days) {
+    const indices=index.get(day);
+    if (!indices) continue;
+    if (updated===list) updated=list.slice();
+    for(const i of indices) updated[i]={...list[i],age:list[i].age+1};
+  }
+  if (updated!==list) birthdayIndex.set(updated,index);
+  return updated;
 }
 
-function applyBirthdays(
+// A maioria dos dias não tem pedidos em andamento. O mapa muda ao iniciar uma observação.
+const finishedReports=new WeakSet<SeasonState['scoutReports']>();
+function advanceScouting(safeSeason:SeasonState,elapsed:number):SeasonState {
+  safeSeason=expireReports(safeSeason);
+  if(elapsed<=0 || (finishedReports.has(safeSeason.scoutReports) &&
+    !safeSeason.scoutAssignments.some(job=>!job.completed))) return safeSeason;
+  const {currentRound:round,clubRosters:nextClubRosters}=safeSeason;
+  const newNews:NewsItem[]=[];
+  // 1. Avança relatórios de olheiros individuais
+  let nextScoutReports = safeSeason.scoutReports;
+  const completedReports:ScoutReport[] = [];
+  for (const [pid, rep] of Object.entries(safeSeason.scoutReports)) {
+    if (!rep.completed) {
+      if (nextScoutReports===safeSeason.scoutReports) nextScoutReports={...nextScoutReports};
+      const rem = (rep.daysLeft ?? rep.roundsLeft ?? 1) - elapsed;
+      if (rem <= 0) {
+        nextScoutReports[pid] = { ...rep,...reportDates(safeSeason.currentDateIso), daysLeft: 0, completed: true };
+        completedReports.push(nextScoutReports[pid]);
+      } else {
+        nextScoutReports[pid] = { ...rep, daysLeft: rem };
+      }
+    }
+  }
+  if (nextScoutReports===safeSeason.scoutReports) finishedReports.add(nextScoutReports);
+  if (completedReports.length) {
+    const wanted = new Set(completedReports.map(r=>r.playerId));
+    const players = new Map<string,RosterPlayer>();
+    for (const group of [...Object.values(nextClubRosters),safeSeason.freeAgents]) {
+      for (const p of group) if (wanted.has(p.id)) players.set(p.id,p);
+    }
+    for (const report of completedReports) {
+      const p=players.get(report.playerId);
+      if(p) {
+        report.knownOvr=p.ovr;
+        report.knownValue=computePlayerMarketValue(p);
+      }
+      newNews.unshift({
+        id:'report-'+safeSeason.year+'-'+round+'-'+report.playerId,
+        round,category:'scouting',marketTab:'buscar',scoutPlayerId:report.playerId,
+        ...buildScoutReportStory({
+          playerName: p?.name,
+          position: p?.position,
+          age: p?.age,
+          knownOvr: report.knownOvr,
+          salary:p?.contract?.monthly,
+          value:report.knownValue,
+          expires:p?.contract?.expires,
+          estPotMin: report.estPotMin,
+          estPotMax: report.estPotMax,
+          scoutName: report.scoutName,
+          clubId: p?.contract?.clubId,
+        }),
+      });
+    }
+  }
+
+  // 2. Avança pedidos de busca (ScoutAssignments)
+  const nextAssignments: ScoutAssignment[] = [];
+  for (const asg of safeSeason.scoutAssignments) {
+    if (asg.completed) {
+      nextAssignments.push(asg);
+      continue;
+    }
+    const rem = (asg.daysLeft ?? asg.roundsLeft ?? 1) - elapsed;
+    if (rem <= 0) {
+      const resolved = resolveScoutAssignment(
+        asg,
+        nextClubRosters,
+        safeSeason.freeAgents,
+        safeSeason.userTeamId,
+        nextScoutReports
+      );
+      nextAssignments.push({...resolved,expiresOn:reportDates(safeSeason.currentDateIso).expiresOn});
+      // Também revela os jogadores encontrados no mapa de scoutReports!
+      for (const found of resolved.foundPlayers) {
+        const list =
+          found.clubId === 'free-agent'
+            ? safeSeason.freeAgents
+            : nextClubRosters[found.clubId] ?? [];
+        const pObj = list.find((x) => x.id === found.playerId);
+        if (pObj) {
+
+          if (nextScoutReports===safeSeason.scoutReports) nextScoutReports={...nextScoutReports};
+          nextScoutReports[pObj.id] = {
+            ...reportDates(safeSeason.currentDateIso),
+            playerId: pObj.id,
+            scoutId: resolved.scoutId,
+            scoutName: resolved.scoutName,
+            scoutLevel: resolved.scoutLevel,
+            daysLeft: 0,
+            completed: true,
+            estPotMin: found.estPotMin,
+            estPotMax: found.estPotMax,
+            knownOvr: pObj.ovr,
+            knownValue: computePlayerMarketValue(pObj),
+          };
+        }
+      }
+      newNews.unshift({
+        id: `news-r${round}-asg-${asg.id}`,
+        round,
+        category: 'scouting',
+        ...buildScoutAssignmentStory(resolved.scoutName, resolved.foundPlayers.length),
+      });
+    } else {
+      nextAssignments.push({ ...asg, daysLeft: rem });
+    }
+  }
+
+
+  if(nextScoutReports===safeSeason.scoutReports && !safeSeason.scoutAssignments.some(a=>!a.completed)) return safeSeason;
+  return {...safeSeason,scoutReports:nextScoutReports,scoutAssignments:nextAssignments,
+    newsFeed:newNews.length?limitNews([...newNews.map(n=>({...n,date:safeSeason.currentDateIso})),...safeSeason.newsFeed],safeSeason.incomingOffers):safeSeason.newsFeed};
+}
+
+function advanceCalendarDates(
   s: SeasonState,
   fromIso: string,
   toIso: string
 ): SeasonState {
   if (toIso <= fromIso) return s;
-  let rostersChanged = false;
-  const nextRosters: Record<string, RosterPlayer[]> = {};
-  for (const [cid, list] of Object.entries(s.clubRosters)) {
-    const updated = agePlayersBetween(list, fromIso, toIso);
-    if (updated !== list) rostersChanged = true;
-    nextRosters[cid] = updated;
+  s=loanStep(deliverReplies(advanceSales(advanceScouting(s,diffDaysIso(fromIso,toIso)))));
+  let days:string[]|undefined;
+  if (Date.parse(toIso)-Date.parse(fromIso)===86400000) {
+    days=[toIso.slice(5)];
+    if (days[0]==='02-28' && addDaysIso(toIso,1).endsWith('03-01')) days.push('02-29');
   }
-  const nextFree = agePlayersBetween(s.freeAgents, fromIso, toIso);
-  const nextYouth = agePlayersBetween(s.youthAcademy, fromIso, toIso);
-  if (!rostersChanged && nextFree === s.freeAgents && nextYouth === s.youthAcademy) {
+  let nextRosters=s.clubRosters;
+  for (const [cid, list] of Object.entries(s.clubRosters)) {
+    const updated = agePlayersBetween(list, fromIso, toIso,days);
+    if (updated===list) continue;
+    if (nextRosters===s.clubRosters) nextRosters={...s.clubRosters};
+    nextRosters[cid]=updated;
+  }
+  const nextFree = agePlayersBetween(s.freeAgents, fromIso, toIso,days);
+  const nextYouth = agePlayersBetween(s.youthAcademy, fromIso, toIso,days);
+  if (nextRosters===s.clubRosters && nextFree === s.freeAgents && nextYouth === s.youthAcademy) {
     return s;
   }
   return {
     ...s,
-    clubRosters: rostersChanged ? nextRosters : s.clubRosters,
+    clubRosters: nextRosters,
     freeAgents: nextFree,
     youthAcademy: nextYouth,
   };
@@ -826,14 +1051,15 @@ function restWithoutPayroll(s: SeasonState): SeasonState {
       undefined, s.clubRosters, s.playerCondition, s.aiMorale);
     const stats = { ...s.cupPlayerStats };
     for (const id in stats) stats[id] = { ...stats[id] };
-    for (const game of result.playedMatchStates) {
+    const activeLoans=[...s.activeLoans];for (const game of result.playedMatchStates) {
+      trackLoans(s,activeLoans,game.matchState,game.homeTeam.id,game.awayTeam.id);
       accumulateEventsStats(stats, game.matchState, game.homeTeam, game.awayTeam);
     }
-    return applyBirthdays({ ...s, cup: result.nextCup, cupPlayerStats: stats, currentDateIso: date,
+    return advanceCalendarDates({ ...s, activeLoans,cup: result.nextCup, cupPlayerStats: stats, currentDateIso: date,
       ...moraleAfterMatches(s, result.nextCup.matches.filter(m => m.stage === stage && m.played)),
       playerCondition: recoverOvernight(s, result.aiFinalStamina) }, s.currentDateIso, date);
   }
-  return applyBirthdays({ ...s, currentDateIso: date, playerCondition: recoverOvernight(s) }, s.currentDateIso, date);
+  return advanceCalendarDates({ ...s, currentDateIso: date, playerCondition: recoverOvernight(s) }, s.currentDateIso, date);
 }
 
 export function prepareMatchDay(season: SeasonState): SeasonState {
@@ -845,8 +1071,8 @@ export function prepareMatchDay(season: SeasonState): SeasonState {
 
 export { AI_CLUB_STYLES };
 
-function createDynamicClubInput(team: Team, season: SeasonState) {
-  const roster = season.clubRosters[team.id] ?? legacyCupRoster(team.id, season.year);
+function createDynamicClubInput(team: Team, season: SeasonState,opponent:string) {
+  const roster = eligible(season.clubRosters[team.id],opponent) ?? legacyCupRoster(team.id, season.year);
   return createMatchTeamInput(team, {
     ...(roster ? buildBestSquadFromRoster(roster, season.playerCondition) : {}),
     tacticalStyle: AI_CLUB_STYLES[team.id] ?? 'Equilibrado',
@@ -880,24 +1106,6 @@ const MONTHS_FULL_PT = [
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ];
 const DAYS_SHORT_PT = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-
-export function toDateIso(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-export function parseDateIso(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
-}
-
-export function addDaysIso(iso: string, days: number): string {
-  const d = parseDateIso(iso);
-  d.setDate(d.getDate() + days);
-  return toDateIso(d);
-}
 
 export function diffDaysIso(fromIso: string, toIso: string): number {
   const a = parseDateIso(fromIso).getTime();
@@ -940,12 +1148,14 @@ export function getCupStageDateIso(
   return addDaysIso(getRoundDateIso(afterRound, year), 4);
 }
 
-export function getNextMatchDateIso(season: SeasonState): string | null {
+type MatchSchedule = Pick<SeasonState,'pendingCupStage'|'year'|'currentRound'|'isFinished'>&{leagueName?:string};
+
+export function getNextMatchDateIso(season: MatchSchedule): string | null {
   if (season.pendingCupStage) {
     return getCupStageDateIso(season.pendingCupStage, season.year);
   }
   if (season.isFinished) return null;
-  return getRoundDateIso(season.currentRound, season.year);
+  return getRoundDateIso(calendarRound(season.currentRound,season.leagueName), season.year);
 }
 
 export function isMatchDay(season: SeasonState): boolean {
@@ -984,7 +1194,10 @@ export interface CalendarDayMatch {
 export function getFullSeasonCalendarEvents(
   season: SeasonState
 ): Record<string, CalendarDayMatch> {
-  const safe = ensureSeasonExtras(season);
+  return calendarEvents(ensureSeasonExtras(season));
+}
+
+export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'|'cup'|'userTeamId'>) {
   const map: Record<string, CalendarDayMatch> = {};
   const nextMatchIso = getNextMatchDateIso(safe);
 
@@ -996,7 +1209,7 @@ export function getFullSeasonCalendarEvents(
     const isHome = f.homeTeamId === safe.userTeamId;
     const opp = getTeamById(isHome ? f.awayTeamId : f.homeTeamId);
     const host = getTeamById(f.homeTeamId);
-    const dateIso = getRoundDateIso(f.round, safe.year);
+    const dateIso = getRoundDateIso(calendarRound(f.round,safe.leagueName),safe.year);
     let scoreLabel: string | undefined;
     let result: 'V' | 'E' | 'D' | undefined;
     if (f.played) {
@@ -1131,7 +1344,7 @@ export function getInterleavedUpcomingSchedule(
         const isHome = curFix.homeTeamId === safe.userTeamId;
         const opp = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
         const hostTeam = getTeamById(curFix.homeTeamId);
-        const rDateIso = getRoundDateIso(curFix.round, safe.year);
+        const rDateIso = getRoundDateIso(calendarRound(curFix.round,safe.leagueName),safe.year);
         items.push({
           id: curFix.id,
           competition: 'Brasileirão',
@@ -1154,7 +1367,7 @@ export function getInterleavedUpcomingSchedule(
     ? safe.currentRound
     : safe.currentRound + 1;
 
-  for (let r = startRound; r <= (safe.currentRound > 38 ? 40 : 38) && items.length < limit; r += 1) {
+  for (let r = startRound; r <= (safe.currentRound > 38 ? 40 : rounds(safe.leagueName)) && items.length < limit; r += 1) {
     const fix = safe.fixtures.find(
       (f) =>
         f.round === r &&
@@ -1166,7 +1379,7 @@ export function getInterleavedUpcomingSchedule(
       const hostTeam = getTeamById(fix.homeTeamId);
       const previous = getCupStageForRound(r-1,safe.cup);
       const prevWasCup = previous && eligibleStage(safe.cup,safe.userTeamId,previous) && !safe.cup.userEliminated;
-      const rDateIso = getRoundDateIso(r, safe.year);
+      const rDateIso = getRoundDateIso(calendarRound(r,safe.leagueName),safe.year);
       items.push({
         id: fix.id,
         competition: 'Brasileirão',
@@ -1444,7 +1657,21 @@ export function completeCurrentRound(
   const standingsMap = new Map<string, StandingEntry>(
     season.standings.map((s) => [s.clubId, { ...s }])
   );
-  const otherFixtures = season.otherFixtures.map(f => f.round === round ? { ...f } : f);
+  const maxRound=rounds(season.leagueName);
+  const worldRound=calendarRound(round,season.leagueName);
+  const previous=calendarRound(round-1,season.leagueName);
+  const due:Fixture[]=[];
+  const advanceFixtures=(fixtures:Fixture[],name:string)=>fixtures.map(f=>{
+    const day=calendarRound(f.round,name);
+    if(day<=previous||day>worldRound||f.played)return f;
+    const game={...f};due.push(game);return game;
+  });
+  const otherFixtures=advanceFixtures(season.otherFixtures,'Série A');
+  const parallel:Record<string,LeagueData>={};
+  for(const [name,league] of Object.entries(season.parallel??{})){
+    for(const row of league.standings)standingsMap.set(row.clubId,{...row});
+    parallel[name]={fixtures:advanceFixtures(league.fixtures,name),standings:league.standings};
+  }
   for (const row of season.otherStandings) standingsMap.set(row.clubId, { ...row });
   function countCards(f: Fixture, state: MatchState) {
     for (const side of ['home','away'] as const) {
@@ -1462,10 +1689,10 @@ export function completeCurrentRound(
   let nextRecentForm = [...season.userRecentForm];
   let discipline: Partial<ReturnType<typeof disciplineAfterMatch>> = {};
   const safeBase = ensureSeasonExtras(season);
+  const activeLoans=[...safeBase.activeLoans];
   const allPlayedStamina: Record<string, number> = { ...(finalStamina ?? {}) };
 
-  for (const fix of [...nextFixtures, ...otherFixtures]) {
-    if (fix.round !== round || fix.played) continue;
+  for (const fix of [...nextFixtures.filter(f=>f.round===round&&!f.played),...due.sort((a,b)=>a.round-b.round)]) {
 
     const homeTeam = getTeamById(fix.homeTeamId);
     const awayTeam = getTeamById(fix.awayTeamId);
@@ -1475,6 +1702,7 @@ export function completeCurrentRound(
 
     if (isUserMatch) {
       const userIsHome = fix.homeTeamId === season.userTeamId;
+      trackLoans(safeBase,activeLoans,userMatchState,homeTeam.id,awayTeam.id);
       countCards(fix, userMatchState);
       const homeGoals = userMatchState.score.home;
       const awayGoals = userMatchState.score.away;
@@ -1539,9 +1767,10 @@ export function completeCurrentRound(
       roundResults.push({ ...fix });
     } else {
       // Simula os outros 9 jogos da rodada usando os elencos dinâmicos (season.clubRosters) + cansaço acumulado!
-      const homeInput = createDynamicClubInput(homeTeam, safeBase);
-      const awayInput = createDynamicClubInput(awayTeam, safeBase);
+      const homeInput = createDynamicClubInput(homeTeam, safeBase,awayTeam.id);
+      const awayInput = createDynamicClubInput(awayTeam, safeBase,homeTeam.id);
       const sim = simulateFullMatch(homeInput, awayInput);
+      trackLoans(safeBase,activeLoans,sim,homeTeam.id,awayTeam.id);
       countCards(fix, sim);
 
       // Acumula cansaço real nos 22 titulares da IA que atuaram nesta rodada
@@ -1574,8 +1803,9 @@ export function completeCurrentRound(
     }
   }
 
-  const isFinished = round >= 38;
-  const safeSeason = ensureSeasonExtras(season);
+  for(const league of Object.values(parallel))league.standings=sortStandings(league.standings.map(r=>standingsMap.get(r.clubId)!),league.fixtures);
+  const isFinished=round>=maxRound;
+  const safeSeason = {...safeBase,activeLoans};
   const sortedStandings = sortStandings(season.standings.map(r => standingsMap.get(r.clubId)!), nextFixtures);
   const otherStandings = sortStandings(season.otherStandings.map(r => standingsMap.get(r.clubId)!), otherFixtures);
 
@@ -1595,7 +1825,7 @@ export function completeCurrentRound(
   const userCtLevel =
     safeSeason.clubFacilities[season.userTeamId]?.trainingCenter ?? 2;
   const { nextRoster, logs } = applyRoundTraining(
-    userRoster,
+    loanTraining(safeSeason,season.userTeamId,userRoster),
     safeSeason.trainingFocus,
     round,
     safeSeason.trainingIntensity,
@@ -1604,14 +1834,17 @@ export function completeCurrentRound(
 
   const nextClubRosters: Record<string, RosterPlayer[]> = {
     ...safeSeason.clubRosters,
-    [season.userTeamId]: nextRoster,
+    [season.userTeamId]: nextRoster.map(p=>{
+      if(!p.contract || (!safeSeason.userInjuries[p.id] && !safeSeason.userSuspendedIds.includes(p.id))) return p;
+      return {...p,contract:{...p.contract,missedRounds:(p.contract.missedRounds??0)+1}};
+    }),
   };
   // Outros clubes também evoluem/declinam normalmente (usando potencial fixo inicial + nível do CT de cada clube!)
   for (const [cid, otherRoster] of Object.entries(safeSeason.clubRosters)) {
     if (cid === season.userTeamId) continue;
     const otherCt = safeSeason.clubFacilities[cid]?.trainingCenter ?? 2;
     const { nextRoster: updatedOther } = applyRoundTraining(
-      otherRoster,
+      loanTraining(safeSeason,cid,otherRoster),
       'Equilibrado',
       round,
       'Moderado',
@@ -1811,7 +2044,7 @@ export function completeCurrentRound(
   }
 
   // Definições matemáticas na reta final (título antecipado, acesso direto, rebaixamento)
-  const remainingRounds = Math.max(0, 38 - round);
+  const remainingRounds = Math.max(0, maxRound - round);
   if (round >= 28 && remainingRounds > 0 && sortedStandings.length >= 20) {
     const maxGain = remainingRounds * 3;
     const leader = sortedStandings[0];
@@ -1856,7 +2089,7 @@ export function completeCurrentRound(
           }
         }
       }
-    } else {
+    } else if(season.leagueName==='Série A') {
       const safeClub = sortedStandings[15];
       for (const bottom of sortedStandings.slice(16, 20)) {
         if (safeClub && bottom.points + maxGain < safeClub.points) {
@@ -1882,7 +2115,7 @@ export function completeCurrentRound(
   }
 
   // Clima pré-jogo: clássico ou confronto direto no G4 na próxima rodada
-  if (!isFinished && !pendingCupStage && round < 38) {
+  if (!isFinished && !pendingCupStage && round < maxRound) {
     const nextFix = nextFixtures.find(
       (f) => f.round === round + 1 && (f.homeTeamId === season.userTeamId || f.awayTeamId === season.userTeamId)
     );
@@ -1912,101 +2145,8 @@ export function completeCurrentRound(
     }
   }
 
-  // 1. Avança relatórios de olheiros individuais
-  const nextScoutReports: Record<string, ScoutReport> = {};
-  const completedReports:ScoutReport[] = [];
-  for (const [pid, rep] of Object.entries(safeSeason.scoutReports)) {
-    if (rep.completed) {
-      nextScoutReports[pid] = rep;
-    } else {
-      const rem = rep.roundsLeft - 1;
-      if (rem <= 0) {
-        nextScoutReports[pid] = { ...rep, roundsLeft: 0, completed: true };
-        completedReports.push(nextScoutReports[pid]);
-      } else {
-        nextScoutReports[pid] = { ...rep, roundsLeft: rem };
-      }
-    }
-  }
-  if (completedReports.length) {
-    const wanted = new Set(completedReports.map(r=>r.playerId));
-    const players = new Map<string,RosterPlayer>();
-    for (const group of [...Object.values(nextClubRosters),safeSeason.freeAgents]) {
-      for (const p of group) if (wanted.has(p.id)) players.set(p.id,p);
-    }
-    for (const report of completedReports) {
-      const p=players.get(report.playerId);
-      newNews.unshift({
-        id:'report-'+safeSeason.year+'-'+round+'-'+report.playerId,
-        round,category:'scouting',marketTab:'buscar',scoutPlayerId:report.playerId,
-        ...buildScoutReportStory({
-          playerName: p?.name,
-          position: p?.position,
-          age: p?.age,
-          knownOvr: report.knownOvr,
-          estPotMin: report.estPotMin,
-          estPotMax: report.estPotMax,
-          scoutName: report.scoutName,
-          clubId: p?.contract?.clubId,
-        }),
-      });
-    }
-  }
-
-  // 2. Avança pedidos de busca (ScoutAssignments)
-  const nextAssignments: ScoutAssignment[] = [];
-  for (const asg of safeSeason.scoutAssignments) {
-    if (asg.completed) {
-      nextAssignments.push(asg);
-      continue;
-    }
-    const rem = asg.roundsLeft - 1;
-    if (rem <= 0) {
-      const resolved = resolveScoutAssignment(
-        asg,
-        nextClubRosters,
-        safeSeason.freeAgents,
-        season.userTeamId
-      );
-      nextAssignments.push(resolved);
-      // Também revela os jogadores encontrados no mapa de scoutReports!
-      for (const found of resolved.foundPlayers) {
-        const list =
-          found.clubId === 'free-agent'
-            ? safeSeason.freeAgents
-            : nextClubRosters[found.clubId] ?? [];
-        const pObj = list.find((x) => x.id === found.playerId);
-        if (pObj) {
-          nextScoutReports[pObj.id] = {
-            playerId: pObj.id,
-            scoutId: resolved.scoutId,
-            scoutName: resolved.scoutName,
-            scoutLevel: resolved.scoutLevel,
-            roundsLeft: 0,
-            completed: true,
-            estPotMin: found.estPotMin,
-            estPotMax: found.estPotMax,
-            knownOvr: pObj.ovr,
-            knownValue: Math.round(
-              Math.max(1.2, Math.pow(Math.max(1, pObj.ovr - 70), 1.95) * 0.22) *
-                10
-            ) / 10,
-          };
-        }
-      }
-      newNews.unshift({
-        id: `news-r${round}-asg-${asg.id}`,
-        round,
-        category: 'scouting',
-        ...buildScoutAssignmentStory(resolved.scoutName, resolved.foundPlayers.length),
-      });
-    } else {
-      nextAssignments.push({ ...asg, roundsLeft: rem });
-    }
-  }
-
   // 3. Processa parcelas de compras/vendas vencidas nesta rodada
-  const nextRoundNum = isFinished ? 38 : round + 1;
+  const nextRoundNum = isFinished ? maxRound : round + 1;
   let installmentBudgetDelta = 0;
   const nextInstallments: InstallmentRecord[] = [];
   for (const inst of safeSeason.installments) {
@@ -2029,10 +2169,10 @@ export function completeCurrentRound(
   }
 
   // 4. Janela de transferências (por DATA real!): propostas da IA + mercado IA x IA
-  const nextDateIso = addDaysIso(getRoundDateIso(round, safeSeason.year), 1);
+  const nextDateIso = addDaysIso(getRoundDateIso(worldRound,safeSeason.year), 1);
   const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year, nextDateIso);
   const borrowedIds = new Set(safeSeason.activeLoans.map(l => l.playerId));
-  let nextIncomingOffers = safeSeason.incomingOffers.filter(o => !borrowedIds.has(o.playerId));
+  let nextIncomingOffers = safeSeason.incomingOffers.filter(o => !!o.loanTerms||!borrowedIds.has(o.playerId));
   let finalRosters = nextClubRosters;
   let nextTransfers = safeSeason.transfers;
   let aiBudgets = safeSeason.aiBudgets;
@@ -2042,21 +2182,45 @@ export function completeCurrentRound(
     for (const [id, value] of Object.entries(safeSeason.previousForm ?? {})) {
       form[id] = Math.max(form[id] ?? 0, value * (round < 10 ? 0.9 : 0.4));
     }
-    const newOffer = maybeGenerateIncomingOffer({
-      wageLimits:safeSeason.wages.limits,
+    const held:Record<string,number>={};
+    const available={...aiBudgets},wageLimits={...safeSeason.wages.limits};
+    for(const id of Object.keys(available)){
+      held[id]=futureCash(safeSeason,id);available[id]-=held[id];wageLimits[id]-=wageAdjustment(safeSeason,id);
+    }
+    for(const race of Object.values(safeSeason.competitions??{}))for(const bid of race.bids){
+      const cost=bid.fee+bid.terms.bonus/1e6;
+      held[bid.buyer]=(held[bid.buyer]??0)+cost;
+      available[bid.buyer]-=cost;
+      wageLimits[bid.buyer]-=bid.terms.salary;
+    }
+    const signedHere=new Set(safeSeason.transfers.filter(t=>t.buyerId===season.userTeamId).map(t=>t.playerId));
+    const cooldown=addDaysIso(nextDateIso,-21);
+    const recent=new Set((safeSeason.proposalHistory??[]).filter(e=>e.date>=cooldown&&e.action==='Recebida').map(e=>e.clubId+'/'+e.playerId));
+    const exchange=aiExchangePlanner({...safeSeason,currentDateIso:nextDateIso});
+    const generate = (rivalFor?:string)=>maybeGenerateIncomingOffer({
+      exchange,
+      rivalFor,date:nextDateIso,
+      assess:(p,buyer)=>recent.has(buyer+'/'+p.id)||signedHere.has(p.id)?0:saleInterest(safeSeason,p,buyer).interest,
+      wageLimits,
       form,
       round: nextRoundNum,
       userTeamId: season.userTeamId,
-      userRoster: nextRoster.filter(p => !borrowedIds.has(p.id)),
+      userRoster: nextRoster.filter(p => !inExchange(safeSeason,p.id)&&!borrowedIds.has(p.id)&&!safeSeason.loanListedIds?.includes(p.id)),
+
       transferListedIds: safeSeason.transferListedIds,
-      loanListedIds: safeSeason.loanListedIds,
-      allTeams: CLUBS,
+      loanListedIds: [],
+      allTeams: WORLD,
       existingOffers: nextIncomingOffers,
       clubRosters: finalRosters,
-      budgets: aiBudgets,
+      budgets: available,
     });
-    if (newOffer) {
+    const first=generate();
+    for(let i=0;i<2;i++){
+      const newOffer=i===0?first:first&&!first.isLoan&&!first.clause&&Math.random()<.35?generate(first.playerId):null;
+      if(!newOffer)break;
+      if(!newOffer.isLoan)newOffer.expiresOn=saleDeadline(nextDateIso);
       nextIncomingOffers = [newOffer, ...nextIncomingOffers];
+      const interest=saleInterest(safeSeason,nextRoster.find(p=>p.id===newOffer.playerId)!,newOffer.fromClubId);
       newNews.unshift({
         offerId:newOffer.id,
         id: `news-r${round}-offer-${newOffer.id}`,
@@ -2075,30 +2239,46 @@ export function completeCurrentRound(
           round,
         }),
       });
+      if(!newOffer.isLoan){
+        if(newOffer.exchanges?.length){
+          const names=newOffer.exchanges.map(x=>x.name).join(' e ');
+          newNews[0].title=newOffer.fromClubName+' oferece '+names+' e dinheiro por '+newOffer.playerName;
+          newNews[0].body+=' A proposta também inclui '+names+'.';
+        }
+        if(newOffer.clause)newNews[0].title=newOffer.fromClubName+' aciona a multa de '+newOffer.playerName;
+        newNews[0].body+='\n\nInteresse do atleta · '+interest.label+'. '+(newOffer.clause?'O jogador decide se aceita o contrato.':'');
+      }
     }
 
     const aiMarket = simulateAiToAiTransfers({
-      date: nextDateIso, wageLimits: safeSeason.wages.limits,
+      protectedIds:new Set([...Object.keys(safeSeason.competitions??{}),...Object.keys(safeSeason.negotiations??{})]),
+      date: nextDateIso, wageLimits,exchange,matches:id=>nextPlayerStats[id]?.matches??0,
       form, history: safeSeason.transfers, previousSeller: safeSeason.previousSeller,
       pendingOffers: nextIncomingOffers,
-      budgets: aiBudgets,
+      budgets: available,
       round: nextRoundNum,
       userTeamId: season.userTeamId,
       clubRosters: finalRosters,
-      allTeams: CLUBS,
+      allTeams: WORLD,
     });
+    for(const tr of aiMarket.newTransfers)if(tr.resaleIncome){
+      installmentBudgetDelta+=tr.resaleIncome;
+      newNews.push({id:'share-'+tr.id,round,category:'market',marketTab:'historico',title:'Repasse por '+tr.playerName,body:'O clube recebeu R$ '+tr.resaleIncome.toFixed(2).replace('.',',')+' milhões pela revenda.'});
+    }
     aiBudgets = aiMarket.budgets;
+    for(const [buyer,cash] of Object.entries(held))aiBudgets[buyer]=Math.round((aiBudgets[buyer]+cash)*1e6)/1e6;
     finalRosters = aiMarket.nextRosters;
     if (aiMarket.newTransfers.length > 0) {
       nextTransfers = [...aiMarket.newTransfers, ...nextTransfers];
       const topDeals = [...aiMarket.newTransfers]
-        .filter(t => t.buyerId && t.sellerId)
+        .filter(t => t.buyerId && t.sellerId&&!t.exchangeFor)
         .sort((a, b) => b.fee - a.fee)
-        .slice(0, 2);
+        .filter((tr,index)=>index<2||safeSeason.interestIds.includes(tr.playerId!));
       for (const deal of topDeals) {
         const movedPlayer = finalRosters[deal.buyerId!]?.find(p => p.id === deal.playerId);
         newNews.push({
           id:'news-'+deal.id,round,category:'market',marketTab:'historico',
+          watchId:safeSeason.interestIds.includes(deal.playerId!)?deal.playerId:undefined,
           ...buildTransferStory({
             kind: 'ai_transfer',
             playerName: deal.playerName,
@@ -2113,28 +2293,29 @@ export function completeCurrentRound(
             round,
           }),
         });
+        if(deal.exchangeNames?.length)newNews[newNews.length-1].body+=' O acordo também inclui '+deal.exchangeNames.join(' e ')+' em troca.';
       }
     }
   } else if (!windowNext.isOpen) {
     // Janela fechou: limpa ofertas pendentes antigas
-    nextIncomingOffers = [];
+    nextIncomingOffers = nextIncomingOffers.filter(o=>!!o.decisionOn);
   }
 
   const winNotice = windowTransitionNews(safeSeason.currentDateIso, nextDateIso, round, safeSeason.newsFeed);
   if (winNotice) newNews.push(winNotice);
-  const nextNewsFeed = [...newNews.map(n=>({...n,date:n.date ?? nextDateIso})), ...safeSeason.newsFeed].slice(0, 30);
+  const nextNewsFeed = limitNews([...newNews.map(n=>({...n,date:n.date ?? nextDateIso})), ...safeSeason.newsFeed], nextIncomingOffers);
   const upcomingMatchIso = pendingCupStage
     ? getCupStageDateIso(pendingCupStage, safeSeason.year)
     : isFinished
     ? null
-    : getRoundDateIso(nextRoundNum, safeSeason.year);
+    : getRoundDateIso(calendarRound(nextRoundNum,season.leagueName),safeSeason.year);
   const computedRestDays = upcomingMatchIso
     ? Math.max(0, diffDaysIso(nextDateIso, upcomingMatchIso))
     : 0;
 
-  const completed: SeasonState = applyBirthdays({
+  const completed: SeasonState = advanceCalendarDates({
     ...safeSeason,
-    otherFixtures, otherStandings,
+    parallel,otherFixtures, otherStandings,
     currentRound: nextRoundNum,
     currentDateIso: nextDateIso,
     isFinished,
@@ -2149,8 +2330,8 @@ export function completeCurrentRound(
     lastRoundResults: nextFixtures.filter(f => f.round === round),
     budget:
       Math.round(
-        (safeSeason.budget + endSeasonPrize + installmentBudgetDelta) * 10
-      ) / 10,
+        (safeSeason.budget + endSeasonPrize + installmentBudgetDelta) * 1e6
+      ) / 1e6,
     clubRosters: finalRosters,
     aiBudgets,
     transfers: nextTransfers,
@@ -2159,9 +2340,8 @@ export function completeCurrentRound(
     playerCondition: nextCondition,
     nextRestDays: computedRestDays,
     newsFeed: nextNewsFeed,
-    scoutReports: nextScoutReports,
-    scoutAssignments: nextAssignments.slice(0, 12),
     incomingOffers: nextIncomingOffers,
+    proposalHistory:incomingHistory(safeSeason,nextIncomingOffers,nextDateIso),
     installments: nextInstallments,
   }, safeSeason.currentDateIso, nextDateIso);
   return settleContracts(isFinished ? schedulePlayoffs(completed) : completed);
@@ -2202,7 +2382,8 @@ export function completePendingCupMatch(
   for (const [k, v] of Object.entries(safe.cupPlayerStats)) {
     nextCupStats[k] = { ...v };
   }
-  for (const pm of playedMatchStates) {
+  const activeLoans=[...safe.activeLoans];for (const pm of playedMatchStates) {
+    trackLoans(safe,activeLoans,pm.matchState,pm.homeTeam.id,pm.awayTeam.id);
     accumulateEventsStats(
       nextCupStats,
       pm.matchState,
@@ -2257,20 +2438,20 @@ export function completePendingCupMatch(
     : 0;
 
   return {
-    nextSeason: settleContracts(applyBirthdays({
-      ...safe,
+    nextSeason: settleContracts(advanceCalendarDates({
+      ...safe,activeLoans,
       ...discipline,
       currentDateIso: nextDateIso,
       cup: nextCup,
       cupPlayerStats: nextCupStats,
       pendingCupStage: null,
-      budget: Math.round((safe.budget + userPrize) * 10) / 10,
+      budget: Math.round((safe.budget + userPrize) * 1e6) / 1e6,
       playerCondition: nextCondition,
       userInjuries: nextInjuries,
       boardConfidence: nextConfidence,
       ...moraleAfterMatches(safe, nextCup.matches.filter(m => m.stage === safe.cup.stage && m.played)),
       nextRestDays: computedRestDays,
-      newsFeed: [cupNews, ...availabilityNews(safe,nextInjuries,newInjuredIds,discipline?.userSuspendedIds), ...safe.newsFeed].slice(0, 30),
+      newsFeed: limitNews([cupNews, ...availabilityNews(safe,nextInjuries,newInjuredIds,discipline?.userSuspendedIds), ...safe.newsFeed], safe.incomingOffers),
     }, safe.currentDateIso, nextDateIso)),
     userPrize,
     summary: userMatchSummary,
@@ -2314,8 +2495,8 @@ export function simulateSingleNextMatch(
     const oppTeam = getTeamById(
       isHome ? cupMatch.awayTeamId : cupMatch.homeTeamId
     );
-    const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup));
-    const oppInput = createDynamicClubInput(oppTeam, cur);
+    const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup,true,oppTeam.id));
+    const oppInput = createDynamicClubInput(oppTeam, cur,userTeam.id);
     const world = createSim2DWorld(
       isHome ? userInput : oppInput,
       isHome ? oppInput : userInput,
@@ -2370,8 +2551,8 @@ export function simulateSingleNextMatch(
   const isHome = curFix.homeTeamId === cur.userTeamId;
   const userSide = isHome ? 'home' : 'away';
   const oppTeam = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
-  const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup));
-  const oppInput = createDynamicClubInput(oppTeam, cur);
+  const userInput = createMatchTeamInput(userTeam, resolveLineup(cur, userLineup,true,oppTeam.id));
+  const oppInput = createDynamicClubInput(oppTeam, cur,userTeam.id);
 
   const world = createSim2DWorld(
     isHome ? userInput : oppInput,
@@ -2462,7 +2643,7 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
 
   if (Math.random() < 0.16 && userRoster.length > 0) {
     const trainRes = applyRoundTraining(
-      userRoster,
+      loanTraining(rested,safe.userTeamId,userRoster),
       safe.trainingFocus,
       safe.currentRound,
       safe.trainingIntensity,
@@ -2482,7 +2663,7 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
         ...safe.trainingLogs,
       ].slice(0, 25);
       dayNotes.push(`${firstLog.playerName}: ${firstLog.detail}`);
-      nextNewsFeed = [
+      nextNewsFeed = limitNews([
         {
           id: `news-day-tr-${nextDateIso}-${firstLog.playerName}`,
           round: safe.currentRound,
@@ -2490,13 +2671,13 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
           ...buildTrainingStory(firstLog.playerName, firstLog.change, firstLog.detail, safe.userTeamId),
         },
         ...rested.newsFeed,
-      ].slice(0, 30);
+      ], rested.incomingOffers);
     }
   }
 
   const winNotice = windowTransitionNews(safe.currentDateIso, nextDateIso, safe.currentRound, nextNewsFeed);
   if (winNotice) {
-    nextNewsFeed = [winNotice, ...nextNewsFeed].slice(0, 30);
+    nextNewsFeed = limitNews([winNotice, ...nextNewsFeed],rested.incomingOffers);
     dayNotes.push(winNotice.title);
   }
 
@@ -2505,11 +2686,13 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
     : 0;
   const reachedMatchDay = Boolean(nextMatchIso && nextDateIso >= nextMatchIso);
 
+  const incomingOffers=rested.incomingOffers.length &&
+      !getTransferWindowStatus(rested.currentRound, rested.year, nextDateIso).isOpen
+      ? [] : rested.incomingOffers;
   const nextSeason: SeasonState = {
     ...rested,
-    incomingOffers: rested.incomingOffers.length &&
-      !getTransferWindowStatus(rested.currentRound, rested.year, nextDateIso).isOpen
-      ? [] : rested.incomingOffers,
+    incomingOffers,
+    proposalHistory:incomingHistory(rested,incomingOffers,nextDateIso),
     clubRosters: nextClubRosters,
     trainingLogs: nextTrainingLogs,
     newsFeed: nextNewsFeed,
@@ -2736,7 +2919,7 @@ export function getMostCarded(
  * - Registro na Sala de Troféus / Histórico da Carreira
  */
 export function startNextSeason(prevSeason: SeasonState): SeasonState {
-  const safe = settleContracts(ensureSeasonExtras(prevSeason),(prevSeason.year+1)+'-01-01');
+  const safe = settleContracts(settleLoans(ensureSeasonExtras(prevSeason),prevSeason.year+'-12-31'),(prevSeason.year+1)+'-01-01');
   const nextYear = safe.year + 1;
   const userId = safe.userTeamId;
 
@@ -2748,7 +2931,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   const wonCup = safe.cup.championId === userId;
 
   const trophies: string[] = [];
-  if (wonLeague) trophies.push(`Brasileirão ${safe.leagueName} ${safe.year}`);
+  if (wonLeague) trophies.push(`${europeLeague(userId)?'':'Brasileirão '}${safe.leagueName} ${safe.year}`);
   if (wonCup) trophies.push(`Copa do Brasil ${safe.year}`);
 
   const elimination = safe.cup.matches.find(m =>
@@ -2778,6 +2961,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
     leaguePoints: userStanding?.points ?? 0,
     leagueChampion: leagueChamp,
     leagueChampionId: safe.standings[0]?.clubId,
+    champions:Object.fromEntries(leagues.map(name=>[name,leagueData(safe,name).standings[0]?.clubId])),
     otherLeagueName: safe.leagueName === 'Série A' ? 'Série B' : 'Série A',
     otherLeagueChampion: safe.otherStandings[0]?.clubName,
     otherLeagueChampionId: safe.otherStandings[0]?.clubId,
@@ -2804,6 +2988,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   // Parte do saldo positivo de transferências financia uma melhoria por ano, sem gastar o caixa duas vezes.
   const facilities = { ...safe.clubFacilities };
   const unspent = { ...safe.aiBudgets };
+  for(const id of Object.keys(unspent))unspent[id]-=futureCash(safe,id);
   const revenue: Record<string, number> = {};
   for (const tr of safe.transfers) {
     if (tr.sellerId && tr.sellerId !== userId) {
@@ -2827,21 +3012,6 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   }
 
   const ownedRosters = { ...safe.clubRosters };
-  // Devolve jogadores emprestados (que não tiveram a opção de compra exercida) ao clube de origem
-  for (const loan of safe.activeLoans) {
-    const curList = ownedRosters[loan.toClubId] ?? [];
-    const borrowed = curList.find((p) => p.id === loan.playerId);
-    if (borrowed) {
-      ownedRosters[loan.toClubId] = curList.filter((p) => p.id !== loan.playerId);
-      const originList = ownedRosters[loan.fromClubId] ?? [];
-      if (!originList.some((p) => p.id === borrowed.id)) {
-        ownedRosters[loan.fromClubId] = [...originList, borrowed].sort(
-          (a, b) => b.ovr - a.ovr
-        );
-      }
-    }
-  }
-
   const nextStartIso = addDaysIso(getRoundDateIso(1, nextYear), -4);
   for (const [clubId, players] of Object.entries(ownedRosters)) {
     const aged: RosterPlayer[] = [];
@@ -2853,7 +3023,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
       const nextAge = p.age + birthdayDelta;
       const retireProb =
         nextAge >= 40 ? 0.8 : nextAge >= 38 ? 0.45 : nextAge >= 37 ? 0.2 : 0;
-      if (retireProb > 0 && Math.random() < retireProb) {
+      if (retireProb > 0 && (!p.contract||p.contract.clubId===clubId) && Math.random() < retireProb) {
         if (clubId === userId) retiredUserNames.push(`${p.name} (${p.age}a)`);
         continue;
       }
@@ -2871,6 +3041,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
 
       aged.push({
         ...p,
+        contract:p.contract?.missedRounds?{...p.contract,missedRounds:0}:p.contract,
         age: nextAge,
         ovr: nextOvr,
         potential: p.potential ?? computeInitialPotential(p),
@@ -2886,7 +3057,7 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   }
 
   const first = nextTopFlight(safe);
-  const lower = safe.leagueName === 'Série B' ? safe.standings : safe.otherStandings;
+  const lower = leagueData(safe,'Série B').standings;
   const remaining = lower.map(r => r.clubId).filter(id => !first.includes(id));
   const freshBase = createSeason(userId, nextYear, first, remaining);
   const userRoster = nextRosters[userId] ?? freshBase.clubRosters[userId] ?? [];
@@ -2933,11 +3104,13 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
     });
   }
 
-  return {
+  return deliverReplies(advanceScouting({
     ...freshBase,
+    negotiations:safe.negotiations,
+    proposalHistory:safe.proposalHistory,
     budget: safe.budget,
-    ...setupContracts(nextRosters,freshBase.currentDateIso,false,safe.wages),
-    aiBudgets: annualBudgets(nextRosters, unspent),
+    ...setupContracts(nextRosters,freshBase.currentDateIso,false,safe.wages,safe.activeLoans),
+    aiBudgets: Object.fromEntries(Object.entries(annualBudgets(nextRosters, unspent)).map(([id,n])=>[id,n+futureCash(safe,id)])),
     previousForm: performanceScores(safe.playerStats),
     previousSeller: Object.fromEntries(safe.transfers.flatMap(tr =>
       tr.playerId && tr.sellerId ? [[tr.playerId, tr.sellerId]] : []
@@ -2955,22 +3128,24 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
       .map(p=>({...p,age:p.age+1})), ...generateFreeAgents(nextYear, 14)],
     hiredScouts: safe.hiredScouts,
     availableScouts: safe.availableScouts,
+    interestIds:safe.interestIds,
     scoutReports: safe.scoutReports,
-    scoutAssignments: [],
+    scoutAssignments: safe.scoutAssignments.filter(a=>!a.completed),
     incomingOffers: [],
-    transferListedIds: [],
+    transferListedIds: safe.transferListedIds.filter(id=>nextRosters[userId].some(p=>p.id===id)),
     loanListedIds: [],
-    activeLoans: [],
+    activeLoans:safe.activeLoans,loanHistory:safe.loanHistory,loanTrust:safe.loanTrust,
     installments: safe.installments.map((inst) => ({
       ...inst,
-      nextDueRound: Math.max(2, inst.nextDueRound - 38),
+      nextDueRound: Math.max(2, inst.nextDueRound - rounds(safe.leagueName)),
     })),
-    newsFeed: [...news.map(n=>({...n,date:freshBase.currentDateIso})), ...safe.newsFeed].slice(0, 30),
-  };
+    newsFeed: limitNews([...news.map(n=>({...n,date:freshBase.currentDateIso})), ...safe.newsFeed], []),
+  },diffDaysIso(safe.currentDateIso,freshBase.currentDateIso)));
 }
 
 export function movementLabel(s: SeasonState) {
   if (!s.isFinished) return '';
+  if(europeLeague(s.userTeamId))return s.leagueName;
   const next = nextTopFlight(s).includes(s.userTeamId) ? 'Série A' : 'Série B';
   if (s.leagueName === next) return 'Permanece na ' + next;
   return next === 'Série A' ? 'Acesso à Série A' : 'Rebaixado à Série B';
@@ -2980,11 +3155,12 @@ function finishPlayoffLeg(s: SeasonState, user: MatchState, stamina = {}, injuri
   const fixtures = s.fixtures.map(f => ({...f}));
   const legs = fixtures.filter(f => f.round === s.currentRound);
   const stats = Object.fromEntries(Object.entries(s.playerStats).map(([id,p]) => [id,{...p}]));
-  const played = { ...stamina } as Record<string,number>;
+  const activeLoans=[...s.activeLoans];const played = { ...stamina } as Record<string,number>;
   for (const f of legs) {
     const home = getTeamById(f.homeTeamId), away = getTeamById(f.awayTeamId);
     const mine = [home.id,away.id].includes(s.userTeamId);
-    const state = mine ? user : simulateFullMatch(createDynamicClubInput(home,s), createDynamicClubInput(away,s));
+    const state = mine ? user : simulateFullMatch(createDynamicClubInput(home,s,away.id), createDynamicClubInput(away,s,home.id));
+    trackLoans(s,activeLoans,state,home.id,away.id);
     Object.assign(f, {played:true, homeGoals:state.score.home, awayGoals:state.score.away});
     accumulateEventsStats(stats,state,home,away);
     if (!mine) for (const p of [...state.participants?.home ?? [], ...state.participants?.away ?? []]) {
@@ -2994,7 +3170,7 @@ function finishPlayoffLeg(s: SeasonState, user: MatchState, stamina = {}, injuri
   addRatings(stats,ratings);
   const done = s.currentRound === 40;
   const nextPlayoffDate = addDaysIso(getRoundDateIso(s.currentRound,s.year),1);
-  return settleContracts(applyBirthdays({ ...s, fixtures, playerStats:stats, lastRoundResults:legs, isFinished:done,
+  return settleContracts(advanceCalendarDates({ ...s,activeLoans, fixtures, playerStats:stats, lastRoundResults:legs, isFinished:done,
     currentRound:40, currentDateIso:nextPlayoffDate,
     nextRestDays:done ? 0 : 8, playerCondition:recoverOvernight(s,played),
     ...disciplineAfterMatch(s,user,getCurrentUserFixture(s)!.homeTeamId),
@@ -3003,16 +3179,17 @@ function finishPlayoffLeg(s: SeasonState, user: MatchState, stamina = {}, injuri
 
 function schedulePlayoffs(s: SeasonState): SeasonState {
   const own = s.leagueName === 'Série B';
-  const legs = playoffFixtures(own ? s.standings : s.otherStandings);
+  const lower=leagueData(s,'Série B');
+  const legs = playoffFixtures(lower.standings);
   const playing = legs.some(f => [f.homeTeamId,f.awayTeamId].includes(s.userTeamId));
   if (!playing) {
     for (const f of legs) {
-      const input = (id: string) => createDynamicClubInput(getTeamById(id),s);
-      const {score} = simulateFullMatch(input(f.homeTeamId),input(f.awayTeamId));
+      const input = (id: string) => createDynamicClubInput(getTeamById(id),s,id===f.homeTeamId?f.awayTeamId:f.homeTeamId);
+      const game = simulateFullMatch(input(f.homeTeamId),input(f.awayTeamId));const {score}=game;const activeLoans=[...s.activeLoans];trackLoans(s,activeLoans,game,f.homeTeamId,f.awayTeamId);s={...s,activeLoans};
       Object.assign(f,{played:true,homeGoals:score.home,awayGoals:score.away});
     }
   }
-  return { ...s, ...(own ? {fixtures:[...s.fixtures,...legs]} : {otherFixtures:[...s.otherFixtures,...legs]}),
+  return { ...s, ...(own ? {fixtures:[...s.fixtures,...legs]} : s.leagueName==='Série A'?{otherFixtures:[...s.otherFixtures,...legs]}:{parallel:{...s.parallel,'Série B':{...lower,fixtures:[...lower.fixtures,...legs]}}}),
     ...(playing ? {isFinished:false,currentRound:39,nextRestDays:8} : {}) };
 }
 

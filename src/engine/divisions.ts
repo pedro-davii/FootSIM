@@ -1,3 +1,4 @@
+import {europeanTeams} from '../data/world';
 import first from '../data/teams.json';
 import second from '../data/serieB.json';
 import type { Team } from '../types/game';
@@ -7,7 +8,14 @@ import { academyReplacements } from './marketEngine';
 export const SERIE_A_TEAMS = first as Team[];
 export const SERIE_B_TEAMS = second as Team[];
 export const CLUBS = [...SERIE_A_TEAMS, ...SERIE_B_TEAMS];
-const registry = new Map(CLUBS.map(t => [t.id,t]));
+export const WORLD=[...CLUBS,...europeanTeams];
+export type LeagueData={fixtures:Fixture[];standings:StandingEntry[]};
+export function leagueData(s:SeasonState,name:string):LeagueData{
+ if(name===s.leagueName)return {standings:s.standings,fixtures:s.fixtures};
+ if(name===(s.leagueName==='Série A'?'Série B':'Série A'))return {standings:s.otherStandings,fixtures:s.otherFixtures};
+ return s.parallel?.[name]??{fixtures:[],standings:[]};
+}
+const registry = new Map(WORLD.map(t => [t.id,t]));
 const undecided: Team = {
   id: '', name: 'A definir', shortName: '—', crestStyle: 'generic',
   primaryColor: '#234968', secondaryColor: '#F2F5FF', accentColor: '#4DBFAA',
@@ -55,10 +63,9 @@ export function promoted(table: StandingEntry[], games: Fixture[]) {
 }
 
 export function nextTopFlight(season: SeasonState) {
-  const a = season.leagueName === 'Série A';
-  const top = a ? season.standings : season.otherStandings;
-  const lower = a ? season.otherStandings : season.standings;
-  const up = promoted(lower, a ? season.otherFixtures : season.fixtures);
+  const top=leagueData(season,'Série A').standings;
+  const lower=leagueData(season,'Série B');
+  const up=promoted(lower.standings,lower.fixtures);
   if (!season.isFinished || up.length !== 4) return top.map(t => t.clubId);
   return [...top.slice(0,16).map(t => t.clubId), ...up];
 }

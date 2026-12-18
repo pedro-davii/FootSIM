@@ -135,7 +135,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
     const cYears: number[] = [];
 
     for (const h of season.careerHistory) {
-      if (h.trophies.some((t) => t.startsWith('Brasileirão'))) {
+      if (h.trophies.some((t) => t.startsWith('Brasileirão') || (!!h.leagueName && t.startsWith(h.leagueName)))) {
         lYears.push(h.year);
       }
       if (h.trophies.some((t) => t.startsWith('Copa do Brasil'))) {
@@ -243,7 +243,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
           {season.careerHistory.length === 0 ? (
             <Text style={styles.emptyTxt}>
               Sua primeira temporada ({season.year}) está em andamento. Ao
-              encerrar a 38ª rodada, sua campanha e taças ficarão eternizadas
+              encerrar a temporada, sua campanha e taças ficarão eternizadas
               aqui!
             </Text>
           ) : (

@@ -6,7 +6,7 @@ import {
   formatDateIsoShort,
   formatDateIsoVerbose,
   getDaysUntilNextMatch,
-  getFullSeasonCalendarEvents,
+  calendarEvents,
   getMonthNamePt,
   getNextMatchDateIso,
   getTeamById,
@@ -69,31 +69,18 @@ function buildMonthGrid(year: number, month0: number): (string | null)[][] {
   return weeks;
 }
 
-export function CalendarView({
-  team,
-  season,
-  userLineup,
-  simTarget = null,
-  onGoToMatch,
-  onAdvanceOneDay,
-  onSimulateUntilDate,
-  onSeasonStep,
-  onReviewAlert,
-  onStopSimulation,
-}: CalendarViewProps) {
-  const todayIso = season.currentDateIso;
-  const todayDate = useMemo(() => parseDateIso(todayIso), [todayIso]);
+type SimulationProps = Pick<CalendarViewProps, 'season'|'userLineup'|'onSeasonStep'|'onReviewAlert'|'onGoToMatch'|'onStopSimulation'> & {
+  simTarget: CalendarSimTarget;
+};
 
-  const [viewYear, setViewYear] = useState(todayDate.getFullYear());
-  const [viewMonth0, setViewMonth0] = useState(todayDate.getMonth());
-  const [selectedIso, setSelectedIso] = useState(todayIso);
-
-  // Estado da simulação inline no calendário (sem pop-up)
-  const [simRunning, setSimRunning] = useState(false);
+// Uma instância por destino. Ao fechar, o temporizador é cancelado e o progresso local descartado.
+function SimulationPanel({season,userLineup,simTarget,onSeasonStep,onStopSimulation,onReviewAlert,onGoToMatch}:SimulationProps) {
+  const todayIso=season.currentDateIso;
+  const matchDayToday=isMatchDay(season);
+  const [simRunning, setSimRunning] = useState(true);
   const [simFinished, setSimFinished] = useState(false);
   const [simDays, setSimDays] = useState(0);
-  const [simTotalDays, setSimTotalDays] = useState(1);
-  const [simStepCount, setSimStepCount] = useState(0);
+  const [simTotalDays] = useState(()=>Math.max(1,diffDaysIso(todayIso,simTarget.targetDateIso)));
   const [simLastWasMatch, setSimLastWasMatch] = useState(false);
   const [simAlerts, setSimAlerts] = useState<PriorityAlert[]>([]);
   const [simFeed, setSimFeed] = useState<SimFeedEntry[]>([]);
@@ -106,27 +93,6 @@ export function CalendarView({
     lineupRef.current = userLineup;
     onStepRef.current = onSeasonStep;
   }, [season, userLineup, onSeasonStep]);
-
-  useEffect(() => {
-    if (!simTarget) {
-      setSimRunning(false);
-      setSimFinished(false);
-      setSimAlerts([]);
-      setSimFeed([]);
-      setSimDays(0);
-      setSimStepCount(0);
-      setSimLastWasMatch(false);
-      return;
-    }
-    setSimTotalDays(Math.max(1, diffDaysIso(seasonRef.current.currentDateIso, simTarget.targetDateIso)));
-    setSimDays(0);
-    setSimStepCount(0);
-    setSimLastWasMatch(false);
-    setSimAlerts([]);
-    setSimFeed([]);
-    setSimFinished(false);
-    setSimRunning(true);
-  }, [simTarget]);
 
   useEffect(() => {
     if (!simTarget || !simRunning) return;
@@ -151,7 +117,6 @@ export function CalendarView({
         setSimRunning(false);
       }
       setSimDays((d) => d + 1);
-      setSimStepCount((c) => c + 1);
       if (step.kind === 'match') {
         setSimLastWasMatch(true);
         setSimFeed((prev) => [
@@ -178,21 +143,279 @@ export function CalendarView({
       }
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [simTarget, simRunning, simStepCount, simLastWasMatch]);
+  }, [simTarget, simRunning, simDays, simLastWasMatch]);
 
-  // Sincroniza o mês/seleção quando a data atual avança para outro mês ou temporada
-  const [lastDate, setLastDate] = useState(todayIso);
-  if (todayIso !== lastDate) {
-    setLastDate(todayIso);
-    const d = todayDate;
-    setViewYear(d.getFullYear());
-    setViewMonth0(d.getMonth());
-    setSelectedIso(todayIso);
-  }
+  return (
+    <View style={styles.simPanel}>
+      <View style={styles.detailHeader}>
+        <Text style={[styles.detailKicker, simAlerts.length > 0 && { color: '#FCD34D' }]}>
+          {simAlerts.length > 0
+            ? simFinished
+              ? 'DESTINO ALCANÇADO · NOVO AVISO'
+              : 'PAUSA AUTOMÁTICA · NOVO AVISO'
+            : simFinished
+            ? matchDayToday
+              ? 'DIA DE JOGO!'
+              : 'SIMULAÇÃO CONCLUÍDA'
+            : simRunning
+            ? 'AVANÇANDO DIA A DIA...'
+            : 'SIMULAÇÃO PAUSADA'}
+        </Text>
+        <Text style={styles.detailDate} numberOfLines={2}>
+          {simTarget.title}
+        </Text>
+      </View>
 
+      <View style={styles.simProgressTrack}>
+        <View
+          style={[
+            styles.simProgressFill,
+            {
+              width: `${Math.min(
+                100,
+                simFinished ? 100 : Math.round((simDays / Math.max(1, simTotalDays)) * 100)
+              )}%`,
+            },
+          ]}
+        />
+      </View>
+      <Text style={styles.simSubMeta}>
+        Hoje: {formatDateIsoShort(todayIso)} · {simDays} dia{simDays === 1 ? '' : 's'} avançado{simDays === 1 ? '' : 's'}
+      </Text>
+
+      {simAlerts.length > 0 && onReviewAlert && (
+        <PriorityNotices alerts={simAlerts} onReview={onReviewAlert} />
+      )}
+
+      <ScrollView
+        style={styles.simFeedScroll}
+        contentContainerStyle={styles.simFeedContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {simFeed.length === 0 ? (
+          <Text style={styles.simEmptyTxt}>
+            {simRunning
+              ? 'Acompanhe os dias avançando no calendário ao lado...'
+              : 'Nenhum evento registrado neste trecho.'}
+          </Text>
+        ) : (
+          simFeed.map((entry) =>
+            entry.kind === 'match' ? (
+              <View key={entry.id} style={styles.simFeedMatch}>
+                <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
+                <Text style={styles.simFeedScore} numberOfLines={1}>
+                  {getTeamById(entry.match.homeTeamId).shortName} {entry.match.homeGoals}×{entry.match.awayGoals}{' '}
+                  {getTeamById(entry.match.awayTeamId).shortName}
+                </Text>
+              </View>
+            ) : (
+              <View key={entry.id} style={styles.simFeedNote}>
+                <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
+                <Text style={styles.simFeedNoteTxt} numberOfLines={2}>
+                  {entry.text}
+                </Text>
+              </View>
+            )
+          )
+        )}
+      </ScrollView>
+
+      <View style={styles.detailFooter}>
+        {simFinished ? (
+          matchDayToday ? (
+            <Pressable
+              onPress={() => {
+                onStopSimulation?.(false);
+                onGoToMatch();
+              }}
+              style={({ pressed }) => [styles.matchDayFooterBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.matchDayFooterTxt}>Ir para a partida →</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => onStopSimulation?.(false)}
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.primaryBtnTxt}>Concluir</Text>
+            </Pressable>
+          )
+        ) : simRunning ? (
+          <View style={styles.quickDayRow}>
+            <Pressable
+              onPress={() => setSimRunning(false)}
+              style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.advanceDayTxt}>Pausar</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onStopSimulation?.(false)}
+              style={({ pressed }) => [styles.simStopBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.simStopTxt}>Parar</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.quickDayRow}>
+            <Pressable
+              onPress={() => {
+                setSimAlerts([]);
+                setSimRunning(true);
+              }}
+              style={({ pressed }) => [styles.skipToMatchBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.skipToMatchTxt}>Continuar →</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onStopSimulation?.(simAlerts.length > 0)}
+              style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.advanceDayTxt}>Fechar</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const CalendarCell=React.memo(function CalendarCell({
+  iso,ev,isToday,isSelected,isPast,isSimTargetDay,inSimRange,windowOpen,onSelect,
+}:{
+  iso:string; ev?:CalendarDayMatch; isToday:boolean; isSelected:boolean;
+  isPast:boolean; isSimTargetDay:boolean; inSimRange:boolean; windowOpen:boolean;
+  onSelect:(iso:string)=>void;
+}) {
+  const dayNum = Number(iso.slice(8, 10));
+  const isCup = ev?.competition === 'Copa do Brasil';
+  const oppTeam = ev?.opponentId ? getTeamById(ev.opponentId) : null;
+
+
+  const resColor =
+    ev?.result === 'V'
+      ? '#5CE1B8'
+      : ev?.result === 'D'
+      ? '#F87171'
+      : '#CBD5E1';
+
+  return (
+    <Pressable
+      accessibilityHint={windowOpen ? 'Janela de transferências aberta' : undefined}
+      onPress={() => onSelect(iso)}
+      style={({ pressed }) => [
+        styles.dayCell,
+        isPast && !ev && styles.dayCellPast,
+        inSimRange && styles.dayCellSimRange,
+        ev && (isCup ? styles.dayCellCup : styles.dayCellMatch),
+        isSimTargetDay && styles.dayCellSimTarget,
+        isToday && styles.dayCellToday,
+        isSelected && styles.dayCellSelected,
+        ev?.played && styles.dayCellPlayed,
+        pressed && styles.pressed,
+      ]}
+    >
+      {windowOpen && <View style={styles.windowStripe} />}
+      <View style={styles.cellTopRow}>
+        <Text
+          style={[
+            styles.dayNum,
+            isToday && styles.dayNumToday,
+            isPast && !isToday && !ev?.played && styles.dayNumPast,
+          ]}
+        >
+          {dayNum}
+        </Text>
+
+        {ev ? (
+          <Text
+            style={[
+              styles.venueMini,
+              ev.venue === 'Casa'
+                ? styles.venueHome
+                : styles.venueAway,
+            ]}
+          >
+            {ev.venue === 'Casa' ? 'C' : 'F'}
+          </Text>
+        ) : isSimTargetDay ? (
+          <View style={styles.simTargetDot} />
+        ) : isToday ? (
+          <View style={styles.todayDot} />
+        ) : null}
+      </View>
+
+      {ev ? (
+        <View style={styles.cellMatchBody}>
+          {oppTeam ? (
+            <TeamCrest team={oppTeam} size={15} />
+          ) : (
+            <View style={styles.tbdMini}>
+              <Text style={styles.tbdMiniTxt}>?</Text>
+            </View>
+          )}
+          <Text
+            style={[
+              styles.cellOppTxt,
+              ev.played && { color: resColor },
+            ]}
+            numberOfLines={1}
+          >
+            {ev.played
+              ? ev.scoreLabel
+              : oppTeam?.shortName ?? 'TBD'}
+          </Text>
+        </View>
+      ) : null}
+
+      {ev && (
+        <View
+          style={[
+            styles.cellAccentBar,
+            {
+              backgroundColor: ev.played
+                ? resColor
+                : isCup
+                ? '#FACC15'
+                : '#5CE1B8',
+            },
+          ]}
+        />
+      )}
+    </Pressable>
+  );
+});
+
+export function CalendarView({
+  team,
+  season,
+  userLineup,
+  simTarget = null,
+  onGoToMatch,
+  onAdvanceOneDay,
+  onSimulateUntilDate,
+  onSeasonStep,
+  onReviewAlert,
+  onStopSimulation,
+}: CalendarViewProps) {
+  const todayIso = season.currentDateIso;
+  const todayDate = useMemo(() => parseDateIso(todayIso), [todayIso]);
+
+  // A navegação manual vale até o próximo avanço de data.
+  const [cursor,setCursor]=useState<{day:string; year:number; month:number; selected:string}>();
+  const currentDay=useRef(todayIso);
+  React.useLayoutEffect(()=>{currentDay.current=todayIso;},[todayIso]);
+  const selectDay=React.useCallback((iso:string)=>{
+    const date=parseDateIso(iso);
+    setCursor({day:currentDay.current,year:date.getFullYear(),month:date.getMonth(),selected:iso});
+  },[]);
+  const active=cursor?.day===todayIso ? cursor : undefined;
+  const viewYear=active?.year ?? todayDate.getFullYear();
+  const viewMonth0=active?.month ?? todayDate.getMonth();
+  const selectedIso=active?.selected ?? todayIso;
+  const {fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished}=season;
   const eventsByDate = useMemo(
-    () => getFullSeasonCalendarEvents(season),
-    [season]
+    () => calendarEvents({fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished}),
+    [fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished]
   );
 
   const weeks = useMemo(
@@ -212,39 +435,18 @@ export function CalendarView({
     [selectedIso]
   );
 
-  const handlePrevMonth = () => {
-    if (viewMonth0 === 0) {
-      if (viewYear <= season.year) return;
-      setViewYear((y) => y - 1);
-      setViewMonth0(11);
-    } else {
-      setViewMonth0((m) => m - 1);
-    }
+  const changeMonth=(offset:number)=>{
+    const d=new Date(viewYear,viewMonth0+offset,1,12);
+    if (d.getFullYear()!==season.year) return;
+    setCursor({day:todayIso,year:d.getFullYear(),month:d.getMonth(),selected:selectedIso});
   };
-
-  const handleNextMonth = () => {
-    if (viewMonth0 === 11) {
-      if (viewYear >= season.year) return;
-      setViewYear((y) => y + 1);
-      setViewMonth0(0);
-    } else {
-      setViewMonth0((m) => m + 1);
-    }
-  };
-
-  const handleJumpToday = () => {
-    const d = parseDateIso(todayIso);
-    setViewYear(d.getFullYear());
-    setViewMonth0(d.getMonth());
-    setSelectedIso(todayIso);
-  };
-
-  const handleJumpNextMatch = () => {
+  const handlePrevMonth=()=>changeMonth(-1);
+  const handleNextMonth=()=>changeMonth(1);
+  const handleJumpToday=()=>setCursor(undefined);
+  const handleJumpNextMatch=()=>{
     if (!nextMatchIso) return;
-    const d = parseDateIso(nextMatchIso);
-    setViewYear(d.getFullYear());
-    setViewMonth0(d.getMonth());
-    setSelectedIso(nextMatchIso);
+    const d=parseDateIso(nextMatchIso);
+    setCursor({day:todayIso,year:d.getFullYear(),month:d.getMonth(),selected:nextMatchIso});
   };
 
   const handleSimToSelected = () => {
@@ -375,110 +577,11 @@ export function CalendarView({
                     return <View key={`empty-${wIdx}-${dIdx}`} style={styles.emptyCell} />;
                   }
 
-                  const dayNum = Number(iso.slice(8, 10));
-                  const ev = eventsByDate[iso];
-                  const isToday = iso === todayIso;
-                  const isSelected = iso === selectedIso;
-                  const isPast = iso < todayIso;
-                  const isSimTargetDay = Boolean(simTarget && iso === simTarget.targetDateIso);
-                  const inSimRange = Boolean(simTarget && iso > todayIso && iso < simTarget.targetDateIso);
-                  const isCup = ev?.competition === 'Copa do Brasil';
-                  const oppTeam = ev?.opponentId ? getTeamById(ev.opponentId) : null;
-                  const windowOpen = transferDays.has(iso);
-
-                  const resColor =
-                    ev?.result === 'V'
-                      ? '#5CE1B8'
-                      : ev?.result === 'D'
-                      ? '#F87171'
-                      : '#CBD5E1';
-
-                  return (
-                    <Pressable
-                      key={iso}
-                      accessibilityHint={windowOpen ? 'Janela de transferências aberta' : undefined}
-                      onPress={() => setSelectedIso(iso)}
-                      style={({ pressed }) => [
-                        styles.dayCell,
-                        isPast && !ev && styles.dayCellPast,
-                        inSimRange && styles.dayCellSimRange,
-                        ev && (isCup ? styles.dayCellCup : styles.dayCellMatch),
-                        isSimTargetDay && styles.dayCellSimTarget,
-                        isToday && styles.dayCellToday,
-                        isSelected && !simTarget && styles.dayCellSelected,
-                        ev?.played && styles.dayCellPlayed,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      {windowOpen && <View style={styles.windowStripe} />}
-                      <View style={styles.cellTopRow}>
-                        <Text
-                          style={[
-                            styles.dayNum,
-                            isToday && styles.dayNumToday,
-                            isPast && !isToday && !ev?.played && styles.dayNumPast,
-                          ]}
-                        >
-                          {dayNum}
-                        </Text>
-
-                        {ev ? (
-                          <Text
-                            style={[
-                              styles.venueMini,
-                              ev.venue === 'Casa'
-                                ? styles.venueHome
-                                : styles.venueAway,
-                            ]}
-                          >
-                            {ev.venue === 'Casa' ? 'C' : 'F'}
-                          </Text>
-                        ) : isSimTargetDay ? (
-                          <View style={styles.simTargetDot} />
-                        ) : isToday ? (
-                          <View style={styles.todayDot} />
-                        ) : null}
-                      </View>
-
-                      {ev ? (
-                        <View style={styles.cellMatchBody}>
-                          {oppTeam ? (
-                            <TeamCrest team={oppTeam} size={15} />
-                          ) : (
-                            <View style={styles.tbdMini}>
-                              <Text style={styles.tbdMiniTxt}>?</Text>
-                            </View>
-                          )}
-                          <Text
-                            style={[
-                              styles.cellOppTxt,
-                              ev.played && { color: resColor },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {ev.played
-                              ? ev.scoreLabel
-                              : oppTeam?.shortName ?? 'TBD'}
-                          </Text>
-                        </View>
-                      ) : null}
-
-                      {ev && (
-                        <View
-                          style={[
-                            styles.cellAccentBar,
-                            {
-                              backgroundColor: ev.played
-                                ? resColor
-                                : isCup
-                                ? '#FACC15'
-                                : '#5CE1B8',
-                            },
-                          ]}
-                        />
-                      )}
-                    </Pressable>
-                  );
+                  return <CalendarCell key={iso} iso={iso} ev={eventsByDate[iso]}
+                    isToday={iso===todayIso} isSelected={!simTarget && iso===selectedIso}
+                    isPast={iso<todayIso} isSimTargetDay={iso===simTarget?.targetDateIso}
+                    inSimRange={!!simTarget && iso>todayIso && iso<simTarget.targetDateIso}
+                    windowOpen={transferDays.has(iso)} onSelect={selectDay}/>;
                 })}
               </View>
             ))}
@@ -488,7 +591,7 @@ export function CalendarView({
           <View style={styles.legendRow}>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#5CE1B8' }]} />
-              <Text style={styles.legendTxt}>Brasileirão</Text>
+              <Text style={styles.legendTxt}>{season.leagueName}</Text>
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#FACC15' }]} />
@@ -508,136 +611,10 @@ export function CalendarView({
         {/* Painel Lateral: Simulação Inline OU Inspetor do Dia Selecionado */}
         <View style={styles.detailCard}>
           {simTarget ? (
-            <View style={styles.simPanel}>
-              <View style={styles.detailHeader}>
-                <Text style={[styles.detailKicker, simAlerts.length > 0 && { color: '#FCD34D' }]}>
-                  {simAlerts.length > 0
-                    ? simFinished
-                      ? 'DESTINO ALCANÇADO · NOVO AVISO'
-                      : 'PAUSA AUTOMÁTICA · NOVO AVISO'
-                    : simFinished
-                    ? matchDayToday
-                      ? 'DIA DE JOGO!'
-                      : 'SIMULAÇÃO CONCLUÍDA'
-                    : simRunning
-                    ? 'AVANÇANDO DIA A DIA...'
-                    : 'SIMULAÇÃO PAUSADA'}
-                </Text>
-                <Text style={styles.detailDate} numberOfLines={2}>
-                  {simTarget.title}
-                </Text>
-              </View>
-
-              <View style={styles.simProgressTrack}>
-                <View
-                  style={[
-                    styles.simProgressFill,
-                    {
-                      width: `${Math.min(
-                        100,
-                        simFinished ? 100 : Math.round((simDays / Math.max(1, simTotalDays)) * 100)
-                      )}%`,
-                    },
-                  ]}
-                />
-              </View>
-              <Text style={styles.simSubMeta}>
-                Hoje: {formatDateIsoShort(todayIso)} · {simDays} dia{simDays === 1 ? '' : 's'} avançado{simDays === 1 ? '' : 's'}
-              </Text>
-
-              {simAlerts.length > 0 && onReviewAlert && (
-                <PriorityNotices alerts={simAlerts} onReview={onReviewAlert} />
-              )}
-
-              <ScrollView
-                style={styles.simFeedScroll}
-                contentContainerStyle={styles.simFeedContent}
-                showsVerticalScrollIndicator={false}
-              >
-                {simFeed.length === 0 ? (
-                  <Text style={styles.simEmptyTxt}>
-                    {simRunning
-                      ? 'Acompanhe os dias avançando no calendário ao lado...'
-                      : 'Nenhum evento registrado neste trecho.'}
-                  </Text>
-                ) : (
-                  simFeed.map((entry) =>
-                    entry.kind === 'match' ? (
-                      <View key={entry.id} style={styles.simFeedMatch}>
-                        <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
-                        <Text style={styles.simFeedScore} numberOfLines={1}>
-                          {getTeamById(entry.match.homeTeamId).shortName} {entry.match.homeGoals}×{entry.match.awayGoals}{' '}
-                          {getTeamById(entry.match.awayTeamId).shortName}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View key={entry.id} style={styles.simFeedNote}>
-                        <Text style={styles.simFeedDate}>{formatDateIsoShort(entry.dateIso)}</Text>
-                        <Text style={styles.simFeedNoteTxt} numberOfLines={2}>
-                          {entry.text}
-                        </Text>
-                      </View>
-                    )
-                  )
-                )}
-              </ScrollView>
-
-              <View style={styles.detailFooter}>
-                {simFinished ? (
-                  matchDayToday ? (
-                    <Pressable
-                      onPress={() => {
-                        onStopSimulation?.(false);
-                        onGoToMatch();
-                      }}
-                      style={({ pressed }) => [styles.matchDayFooterBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.matchDayFooterTxt}>Ir para a partida →</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      onPress={() => onStopSimulation?.(false)}
-                      style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.primaryBtnTxt}>Concluir</Text>
-                    </Pressable>
-                  )
-                ) : simRunning ? (
-                  <View style={styles.quickDayRow}>
-                    <Pressable
-                      onPress={() => setSimRunning(false)}
-                      style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.advanceDayTxt}>Pausar</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => onStopSimulation?.(false)}
-                      style={({ pressed }) => [styles.simStopBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.simStopTxt}>Parar</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <View style={styles.quickDayRow}>
-                    <Pressable
-                      onPress={() => {
-                        setSimAlerts([]);
-                        setSimRunning(true);
-                      }}
-                      style={({ pressed }) => [styles.skipToMatchBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.skipToMatchTxt}>Continuar →</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => onStopSimulation?.(simAlerts.length > 0)}
-                      style={({ pressed }) => [styles.advanceDayBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.advanceDayTxt}>Fechar</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-            </View>
+            <SimulationPanel key={simTarget.targetDateIso}
+              simTarget={simTarget} season={season} userLineup={userLineup}
+              onSeasonStep={onSeasonStep} onStopSimulation={onStopSimulation}
+              onReviewAlert={onReviewAlert} onGoToMatch={onGoToMatch}/>
           ) : (
             <>
           <View style={styles.detailHeader}>

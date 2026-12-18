@@ -60,6 +60,7 @@ export interface PitchPoint {
 }
 
 export interface MatchEvent {
+  outgoingId?:string;
   id: string;
   minute: number;
   addedTime?: number;

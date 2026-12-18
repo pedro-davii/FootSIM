@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { rounds, leagues } from '../data/world';
+import {leagueData} from '../engine/divisions';
+import React, { useMemo } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -31,39 +33,47 @@ export function SeasonSummaryView({
   onBack,
   onStartNextSeason,
 }: SeasonSummaryViewProps) {
-  const [viewLeague, setViewLeague] = useState<'Série A' | 'Série B'>(
-    season.leagueName === 'Série B' ? 'Série B' : 'Série A'
-  );
-
   const summary = useMemo(() => {
     const userIdx = season.standings.findIndex((s) => s.clubId === team.id);
     const userPos = userIdx >= 0 ? userIdx + 1 : 0;
     const userRow = season.standings[userIdx];
-    const played = userRow?.played ?? 38;
+    const played = userRow?.played ?? rounds(season.leagueName);
     const pts = userRow?.points ?? 0;
     const pct = played > 0 ? Math.round((pts / (played * 3)) * 100) : 0;
-    const isSerieA = season.leagueName === 'Série A';
-    const serieATable = isSerieA ? season.standings : season.otherStandings;
-    const serieBTable = isSerieA ? season.otherStandings : season.standings;
-    const serieBFixtures = isSerieA ? season.otherFixtures : season.fixtures;
+    const sg = userRow ? userRow.gf - userRow.ga : 0;
 
-    const serieAChampRow = serieATable[0];
-    const serieAChampTeam = serieAChampRow ? getTeamById(serieAChampRow.clubId) : undefined;
-    const serieBChampRow = serieBTable[0];
-    const serieBChampTeam = serieBChampRow ? getTeamById(serieBChampRow.clubId) : undefined;
-    const cupChampionTeam = season.cup.championId
-      ? getTeamById(season.cup.championId)
-      : undefined;
+    const serieATable=leagueData(season,'Série A').standings;
+    const {standings:serieBTable,fixtures:serieBFixtures}=leagueData(season,'Série B');
+    const champions: { comp: string; club: Team; detail?: string }[] = [];
+    if (serieATable[0]) {
+      champions.push({
+        comp: 'Brasileirão Série A',
+        club: getTeamById(serieATable[0].clubId),
+        detail: `${serieATable[0].points} pts`,
+      });
+    }
+    if (serieBTable[0]) {
+      champions.push({
+        comp: 'Brasileirão Série B',
+        club: getTeamById(serieBTable[0].clubId),
+        detail: `${serieBTable[0].points} pts`,
+      });
+    }
+    for(const comp of leagues.slice(2)){
+      const row=leagueData(season,comp).standings[0];
+      if(row)champions.push({comp,club:getTeamById(row.clubId),detail:row.points+' pts'});
+    }
+    if (season.cup.championId) {
+      champions.push({
+        comp: 'Copa do Brasil',
+        club: getTeamById(season.cup.championId),
+        detail: 'Mata-mata',
+      });
+    }
 
-    const activeTable = viewLeague === 'Série A' ? serieATable : serieBTable;
-    const scopedSeason: SeasonState =
-      viewLeague === season.leagueName
-        ? season
-        : { ...season, standings: activeTable, leagueName: viewLeague };
-
-    const topScorer = getTopScorers(scopedSeason, 1, 'league')[0];
-    const topAssister = getTopAssists(scopedSeason, 1, 'league')[0];
-    const topGk = getTopCleanSheets(scopedSeason, 1, 'league')[0];
+    const topScorer = getTopScorers(season, 1, 'league')[0];
+    const topAssister = getTopAssists(season, 1, 'league')[0];
+    const topGk = getTopCleanSheets(season, 1, 'league')[0];
 
     const relegatedIds = serieATable.slice(16, 20).map((r) => r.clubId);
     const promotedIds = promoted(serieBTable, serieBFixtures);
@@ -76,11 +86,8 @@ export function SeasonSummaryView({
       userRow,
       pts,
       pct,
-      serieAChampRow,
-      serieAChampTeam,
-      serieBChampRow,
-      serieBChampTeam,
-      cupChampionTeam,
+      sg,
+      champions,
       topScorer,
       topAssister,
       topGk,
@@ -88,19 +95,18 @@ export function SeasonSummaryView({
       promotedIds,
       objectiveMet,
       movement,
-      g4: activeTable.slice(0, 4),
-      z4: viewLeague === 'Série A' ? activeTable.slice(16, 20) : [],
+      g4: season.standings.slice(0, 4),
     };
-  }, [season, team.id, viewLeague]);
+  }, [season, team.id]);
 
   return (
     <View style={styles.root}>
-      {/* Cabeçalho */}
+      {/* Cabeçalho compacto e alinhado */}
       <View style={styles.header}>
         <TeamCrest team={team} size={34} />
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={styles.headerText}>
           <Text style={styles.kicker}>
-            ENCERRAMENTO DA TEMPORADA · {season.year} · {season.leagueName.toUpperCase()}
+            TEMPORADA {season.year} · {season.leagueName.toUpperCase()}
           </Text>
           <Text style={styles.title} numberOfLines={1}>
             {team.name} — {summary.userPos}º lugar ({summary.pts} pts)
@@ -111,174 +117,180 @@ export function SeasonSummaryView({
         </View>
       </View>
 
-      {/* Conteúdo em 2 colunas */}
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.columns}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Coluna Esquerda: Campeões + Diretoria + Acesso/Rebaixamento */}
-        <View style={styles.col}>
-          <View style={styles.box}>
-            <Text style={styles.boxKicker}>CAMPEÕES DE {season.year}</Text>
-            {summary.serieAChampTeam && (
-              <View style={styles.champRow}>
-                <TeamCrest team={summary.serieAChampTeam} size={26} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.champLabel}>Brasileirão Série A</Text>
-                  <Text style={styles.champName}>
-                    {summary.serieAChampTeam.name} ({summary.serieAChampRow?.points ?? 0} pts)
-                  </Text>
-                </View>
-              </View>
-            )}
-            {summary.serieBChampTeam && (
-              <View style={styles.champRow}>
-                <TeamCrest team={summary.serieBChampTeam} size={26} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.champLabel}>Brasileirão Série B</Text>
-                  <Text style={styles.champName}>
-                    {summary.serieBChampTeam.name} ({summary.serieBChampRow?.points ?? 0} pts)
-                  </Text>
-                </View>
-              </View>
-            )}
-            {summary.cupChampionTeam && (
-              <View style={styles.champRow}>
-                <TeamCrest team={summary.cupChampionTeam} size={26} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.champLabel}>Copa do Brasil</Text>
-                  <Text style={styles.champName}>{summary.cupChampionTeam.name}</Text>
-                </View>
-              </View>
-            )}
-          </View>
-
-          <View style={styles.box}>
-            <View style={styles.boxHeaderRow}>
-              <Text style={styles.boxKicker}>BALANÇO DA DIRETORIA</Text>
-              <View
+      {/* Corpo em 2 painéis alinhados (sem excesso de cards) */}
+      <View style={styles.panelsRow}>
+        {/* Painel Esquerdo: Sua Campanha + Destaques da Liga */}
+        <ScrollView
+          style={styles.panel}
+          contentContainerStyle={styles.panelContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionKicker}>SUA CAMPANHA</Text>
+            <View
+              style={[
+                styles.statusBadge,
+                summary.objectiveMet ? styles.statusOk : styles.statusFail,
+              ]}
+            >
+              <Text
                 style={[
-                  styles.statusBadge,
-                  summary.objectiveMet ? styles.statusOk : styles.statusFail,
+                  styles.statusTxt,
+                  summary.objectiveMet ? styles.statusTxtOk : styles.statusTxtFail,
                 ]}
               >
-                <Text
-                  style={[
-                    styles.statusTxt,
-                    summary.objectiveMet ? styles.statusTxtOk : styles.statusTxtFail,
-                  ]}
-                >
-                  {summary.objectiveMet ? 'META ATINGIDA ✓' : 'META NÃO ATINGIDA'}
-                </Text>
-              </View>
+                {summary.objectiveMet ? 'META ATINGIDA ✓' : 'META NÃO ATINGIDA'}
+              </Text>
             </View>
-            <Text style={styles.objectiveTxt}>
-              Objetivo: {season.seasonObjective.label}
-            </Text>
-            {summary.userRow && (
-              <Text style={styles.metaLine}>
-                Campanha: {summary.userRow.won}V · {summary.userRow.drawn}E · {summary.userRow.lost}D ({summary.pct}% aprov.) · SG {summary.userRow.gf - summary.userRow.ga >= 0 ? '+' : ''}{summary.userRow.gf - summary.userRow.ga}
-              </Text>
-            )}
-            <Text style={styles.metaLine}>
-              Confiança da diretoria: {season.boardConfidence}%
-            </Text>
           </View>
 
-          <View style={styles.box}>
-            <Text style={styles.boxKicker}>ACESSO & REBAIXAMENTO</Text>
-            {summary.promotedIds.length > 0 && (
-              <Text style={styles.moveRow}>
-                <Text style={styles.upTag}>↑ Sobem à Série A: </Text>
-                {summary.promotedIds.map((id) => getTeamById(id).name).join(', ')}
-              </Text>
-            )}
-            {summary.relegatedIds.length > 0 && (
-              <Text style={styles.moveRow}>
-                <Text style={styles.downTag}>↓ Caem à Série B: </Text>
-                {summary.relegatedIds.map((id) => getTeamById(id).name).join(', ')}
-              </Text>
-            )}
-          </View>
-        </View>
+          <Text style={styles.objectiveTxt}>{season.seasonObjective.label}</Text>
 
-        {/* Coluna Direita: Alternador Série A / B + Destaques Individuais + G4 / Z4 */}
-        <View style={styles.col}>
-          <View style={styles.divToggleRow}>
-            {(['Série A', 'Série B'] as const).map((div) => (
-              <Pressable
-                key={div}
-                onPress={() => setViewLeague(div)}
-                style={[
-                  styles.divToggleBtn,
-                  viewLeague === div && styles.divToggleBtnActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.divToggleTxt,
-                    viewLeague === div && styles.divToggleTxtActive,
-                  ]}
-                >
-                  {div}
-                </Text>
-              </Pressable>
-            ))}
+          <View style={styles.metricsRow}>
+            <View style={styles.metricCell}>
+              <Text style={styles.metricLbl}>V · E · D</Text>
+              <Text style={styles.metricVal}>
+                {summary.userRow
+                  ? `${summary.userRow.won}-${summary.userRow.drawn}-${summary.userRow.lost}`
+                  : '—'}
+              </Text>
+            </View>
+            <View style={styles.metricCell}>
+              <Text style={styles.metricLbl}>APROV.</Text>
+              <Text style={styles.metricVal}>{summary.pct}%</Text>
+            </View>
+            <View style={styles.metricCell}>
+              <Text style={styles.metricLbl}>SALDO</Text>
+              <Text style={styles.metricVal}>
+                {summary.sg >= 0 ? `+${summary.sg}` : summary.sg}
+              </Text>
+            </View>
+            <View style={styles.metricCell}>
+              <Text style={styles.metricLbl}>DIRETORIA</Text>
+              <Text style={[styles.metricVal, { color: '#5CE1B8' }]}>
+                {season.boardConfidence}%
+              </Text>
+            </View>
           </View>
 
-          <View style={styles.box}>
-            <Text style={styles.boxKicker}>
-              DESTAQUES DA {viewLeague.toUpperCase()}
-            </Text>
-            <View style={styles.awardRow}>
-              <Text style={styles.awardRole}>ARTILHEIRO</Text>
-              <Text style={styles.awardPlayer} numberOfLines={1}>
+          <View style={styles.divider} />
+
+          <Text style={styles.sectionKicker}>
+            DESTAQUES · {season.leagueName.toUpperCase()}
+          </Text>
+          <View style={styles.listBlock}>
+            <View style={styles.lineRow}>
+              <Text style={styles.roleCol}>ARTILHEIRO</Text>
+              <Text style={styles.nameCol} numberOfLines={1}>
                 {summary.topScorer
                   ? `${summary.topScorer.playerName} (${getTeamById(summary.topScorer.clubId).shortName})`
                   : '—'}
               </Text>
-              <Text style={styles.awardStat}>
-                {summary.topScorer ? `${summary.topScorer.goals} gols` : ''}
+              <Text style={styles.statCol}>
+                {summary.topScorer ? `${summary.topScorer.goals}G` : ''}
               </Text>
             </View>
 
-            <View style={styles.awardRow}>
-              <Text style={styles.awardRole}>GARÇOM</Text>
-              <Text style={styles.awardPlayer} numberOfLines={1}>
+            <View style={styles.lineRow}>
+              <Text style={styles.roleCol}>GARÇOM</Text>
+              <Text style={styles.nameCol} numberOfLines={1}>
                 {summary.topAssister
                   ? `${summary.topAssister.playerName} (${getTeamById(summary.topAssister.clubId).shortName})`
                   : '—'}
               </Text>
-              <Text style={styles.awardStat}>
-                {summary.topAssister ? `${summary.topAssister.assists} assist.` : ''}
+              <Text style={styles.statCol}>
+                {summary.topAssister ? `${summary.topAssister.assists}A` : ''}
               </Text>
             </View>
 
-            <View style={styles.awardRow}>
-              <Text style={styles.awardRole}>PAREDÃO (SG)</Text>
-              <Text style={styles.awardPlayer} numberOfLines={1}>
+            <View style={[styles.lineRow, styles.lineRowLast]}>
+              <Text style={styles.roleCol}>PAREDÃO</Text>
+              <Text style={styles.nameCol} numberOfLines={1}>
                 {summary.topGk
                   ? `${summary.topGk.playerName} (${getTeamById(summary.topGk.clubId).shortName})`
                   : '—'}
               </Text>
-              <Text style={styles.awardStat}>
-                {summary.topGk ? `${summary.topGk.cleanSheets ?? 0} jogos` : ''}
+              <Text style={styles.statCol}>
+                {summary.topGk ? `${summary.topGk.cleanSheets ?? 0} SG` : ''}
               </Text>
             </View>
           </View>
 
-          <View style={styles.box}>
-            <Text style={styles.boxKicker}>
-              G4 FINAL · {viewLeague.toUpperCase()}
-            </Text>
+          {(summary.promotedIds.length > 0 || summary.relegatedIds.length > 0) && (
+            <>
+              <View style={styles.divider} />
+              <Text style={styles.sectionKicker}>ACESSO & REBAIXAMENTO</Text>
+              <View style={styles.movesBlock}>
+                {summary.promotedIds.length > 0 && (
+                  <Text style={styles.moveTxt} numberOfLines={2}>
+                    <Text style={styles.upTag}>↑ Sobem: </Text>
+                    {summary.promotedIds.map((id) => getTeamById(id).shortName).join(' · ')}
+                  </Text>
+                )}
+                {summary.relegatedIds.length > 0 && (
+                  <Text style={styles.moveTxt} numberOfLines={2}>
+                    <Text style={styles.downTag}>↓ Caem: </Text>
+                    {summary.relegatedIds.map((id) => getTeamById(id).shortName).join(' · ')}
+                  </Text>
+                )}
+              </View>
+            </>
+          )}
+        </ScrollView>
+
+        {/* Painel Direito: Campeões da Temporada + G4 Final */}
+        <ScrollView
+          style={styles.panel}
+          contentContainerStyle={styles.panelContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={styles.sectionKicker}>CAMPEÕES DE {season.year}</Text>
+          <View style={styles.listBlock}>
+            {summary.champions.map((c, idx) => {
+              const isUser = c.club.id === team.id;
+              return (
+                <View
+                  key={c.comp}
+                  style={[
+                    styles.champRow,
+                    idx === summary.champions.length - 1 && styles.lineRowLast,
+                  ]}
+                >
+                  <TeamCrest team={c.club} size={22} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.champComp} numberOfLines={1}>
+                      {c.comp}
+                    </Text>
+                    <Text
+                      style={[styles.champClub, isUser && { color: '#5CE1B8' }]}
+                      numberOfLines={1}
+                    >
+                      {c.club.name}
+                    </Text>
+                  </View>
+                  {!!c.detail && <Text style={styles.champDetail}>{c.detail}</Text>}
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={styles.divider} />
+
+          <Text style={styles.sectionKicker}>
+            G4 FINAL · {season.leagueName.toUpperCase()}
+          </Text>
+          <View style={styles.listBlock}>
             {summary.g4.map((row, idx) => {
               const club = getTeamById(row.clubId);
               const isUser = row.clubId === team.id;
               return (
                 <View
                   key={row.clubId}
-                  style={[styles.g4Row, isUser && styles.g4RowUser]}
+                  style={[
+                    styles.g4Row,
+                    isUser && styles.g4RowUser,
+                    idx === summary.g4.length - 1 && styles.lineRowLast,
+                  ]}
                 >
                   <Text style={styles.g4Pos}>{idx + 1}º</Text>
                   <TeamCrest team={club} size={18} />
@@ -293,36 +305,10 @@ export function SeasonSummaryView({
               );
             })}
           </View>
+        </ScrollView>
+      </View>
 
-          {summary.z4.length > 0 && (
-            <View style={styles.box}>
-              <Text style={styles.boxKicker}>Z4 FINAL · SÉRIE A</Text>
-              {summary.z4.map((row, idx) => {
-                const club = getTeamById(row.clubId);
-                const isUser = row.clubId === team.id;
-                return (
-                  <View
-                    key={row.clubId}
-                    style={[styles.g4Row, isUser && styles.g4RowUser]}
-                  >
-                    <Text style={[styles.g4Pos, { color: '#FCA5A5' }]}>{17 + idx}º</Text>
-                    <TeamCrest team={club} size={18} />
-                    <Text
-                      style={[styles.g4Name, isUser && { color: '#5CE1B8' }]}
-                      numberOfLines={1}
-                    >
-                      {club.name}
-                    </Text>
-                    <Text style={styles.g4Pts}>{row.points} pts</Text>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-      </ScrollView>
-
-      {/* Rodapé fixo */}
+      {/* Rodapé alinhado */}
       <View style={styles.footer}>
         <Pressable
           onPress={onBack}
@@ -354,22 +340,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 10,
     backgroundColor: '#122236',
     borderRadius: 11,
     borderWidth: 1,
     borderColor: '#21354D',
   },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
+  },
   kicker: {
     color: '#5CE1B8',
     fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 10,
+    fontSize: 9.5,
     letterSpacing: 0.9,
   },
   title: {
     color: '#F8FAFC',
     fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 18,
+    fontSize: 17,
   },
   movementPill: {
     backgroundColor: 'rgba(250, 204, 21, 0.14)',
@@ -384,82 +374,34 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 11,
   },
-  scroll: {
+  panelsRow: {
     flex: 1,
-  },
-  columns: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 12,
-    paddingBottom: 6,
+    minHeight: 0,
   },
-  col: {
+  panel: {
     flex: 1,
-    minWidth: 260,
-    gap: 10,
-  },
-  divToggleRow: {
-    flexDirection: 'row',
-    backgroundColor: '#122033',
-    borderRadius: 9,
+    backgroundColor: '#121F30',
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: '#22364F',
-    padding: 3,
-    gap: 4,
+    borderColor: '#21354D',
   },
-  divToggleBtn: {
-    flex: 1,
-    paddingVertical: 6,
-    borderRadius: 6,
-    alignItems: 'center',
+  panelContent: {
+    padding: 14,
+    gap: 9,
   },
-  divToggleBtnActive: {
-    backgroundColor: 'rgba(92, 225, 184, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(92, 225, 184, 0.4)',
-  },
-  divToggleTxt: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 11.5,
-  },
-  divToggleTxtActive: {
-    color: '#5CE1B8',
-  },
-  box: {
-    backgroundColor: '#142336',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#22364F',
-    padding: 12,
-    gap: 8,
-  },
-  boxHeaderRow: {
+  sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  boxKicker: {
-    color: '#8EA5BE',
+  sectionKicker: {
+    color: '#7E96B0',
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 9.5,
-    letterSpacing: 0.7,
-  },
-  champRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  champLabel: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 10.5,
-  },
-  champName: {
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 13,
+    letterSpacing: 0.8,
   },
   statusBadge: {
     borderRadius: 5,
@@ -488,14 +430,71 @@ const styles = StyleSheet.create({
   objectiveTxt: {
     color: '#E2E8F0',
     fontFamily: 'Outfit_700Bold',
-    fontSize: 12.5,
+    fontSize: 13,
   },
-  metaLine: {
-    color: '#9EB1C7',
-    fontFamily: 'Outfit_500Medium',
+  metricsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
+  },
+  metricCell: {
+    flex: 1,
+    gap: 2,
+  },
+  metricLbl: {
+    color: '#7E96B0',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 8.5,
+    letterSpacing: 0.6,
+  },
+  metricVal: {
+    color: '#F8FAFC',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 13.5,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#1E324A',
+    marginVertical: 2,
+  },
+  listBlock: {
+    gap: 0,
+  },
+  lineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  lineRowLast: {
+    borderBottomWidth: 0,
+  },
+  roleCol: {
+    color: '#FACC15',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9,
+    width: 68,
+  },
+  nameCol: {
+    flex: 1,
+    color: '#E2E8F0',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 12,
+  },
+  statCol: {
+    color: '#5CE1B8',
+    fontFamily: 'Outfit_800ExtraBold',
     fontSize: 11.5,
+    minWidth: 38,
+    textAlign: 'right',
   },
-  moveRow: {
+  movesBlock: {
+    gap: 4,
+  },
+  moveTxt: {
     color: '#CBD5E1',
     fontFamily: 'Outfit_500Medium',
     fontSize: 11.5,
@@ -509,28 +508,26 @@ const styles = StyleSheet.create({
     color: '#FCA5A5',
     fontFamily: 'Outfit_700Bold',
   },
-  awardRow: {
+  champRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 4,
+    gap: 10,
+    paddingVertical: 7,
     borderBottomWidth: 1,
-    borderBottomColor: '#1C2E45',
+    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
   },
-  awardRole: {
-    color: '#FACC15',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 9,
-    width: 78,
+  champComp: {
+    color: '#8EA5BE',
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 10,
   },
-  awardPlayer: {
-    flex: 1,
+  champClub: {
     color: '#F8FAFC',
     fontFamily: 'Outfit_700Bold',
-    fontSize: 12,
+    fontSize: 13,
   },
-  awardStat: {
-    color: '#5CE1B8',
+  champDetail: {
+    color: '#CBD5E1',
     fontFamily: 'Outfit_700Bold',
     fontSize: 11,
   },
@@ -538,12 +535,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 4,
+    paddingVertical: 6,
     paddingHorizontal: 6,
-    borderRadius: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
   },
   g4RowUser: {
     backgroundColor: 'rgba(92, 225, 184, 0.1)',
+    borderRadius: 6,
   },
   g4Pos: {
     color: '#94A3B8',
@@ -567,7 +566,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    paddingTop: 8,
+    paddingTop: 6,
     borderTopWidth: 1,
     borderTopColor: '#21354D',
   },

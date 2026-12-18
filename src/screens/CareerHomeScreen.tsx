@@ -1,4 +1,9 @@
-import { acceptOutgoingLoan, toggleListing, releasePlayer, fitsPayroll, sign, renew, reais, suggestedYears, salaryAsk } from '../engine/contracts';
+import { rounds } from '../data/world';
+import {eligible,loanAdjustment,wageAdjustment} from '../engine/loanLedger';
+import {LoanNegotiation} from '../components/LoanView';
+import { commitments,logIncoming } from '../engine/marketLedger';
+import { hireScout } from '../engine/scouting';
+import { acceptOutgoingLoan, toggleListing, releasePlayer, fitsPayroll, sign, renew } from '../engine/contracts';
 import { legacyCupRoster } from '../engine/divisions';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -45,14 +50,13 @@ import {
   TrainingIntensity,
 } from '../engine/marketEngine';
 import {
-  acceptsCounter,
   computeScoutedPotentialRange,
   IncomingOffer,
-  LoanRecord,
+
   Scout,
   ScoutAssignment,
 } from '../engine/transferMarketEngine';
-import { ClosedDealPayload } from '../components/NegotiationModal';
+import {setSalePolicy} from '../engine/sales';
 import { getUserCupMatch, isFirstLeg } from '../engine/cupEngine';
 import { StoredCareer } from '../storage/careerStorage';
 import { TeamCrest } from '../components/TeamCrest';
@@ -67,17 +71,29 @@ import { BoardView } from '../components/BoardView';
 import { YouthAcademyView } from '../components/YouthAcademyView';
 import { TrophyRoomView } from '../components/TrophyRoomView';
 import { PriorityNotices } from '../components/PriorityNotices';
-import { buildBoardStory, buildTransferStory, markRead, marketNews, NewsDestination, priorityAlerts, PriorityAlert } from '../engine/news';
+import { buildBoardStory, buildTransferStory, limitNews, markRead, marketNews, NewsDestination, priorityAlerts, PriorityAlert } from '../engine/news';
 import { NewsView } from '../components/NewsModal';
 import { OpponentScoutModal } from '../components/OpponentScoutModal';
 import { SeasonSummaryView } from '../components/SeasonSummaryModal';
 import { CardIcon, MedicalIcon, NewsIcon, TrophyIcon } from '../components/Icons';
 
+export const SaveStateContext = React.createContext<'Salvo'|'Salvando…'|'Não salvo'>('Salvo');
+
+function SaveIndicator({retrySave}:{retrySave:()=>void}) {
+  const saveState=React.useContext(SaveStateContext);
+  return (
+    <Pressable disabled={saveState!=='Não salvo'} onPress={retrySave} hitSlop={5}>
+      <Text style={[styles.sidebarLeague,{color:saveState==='Não salvo'?'#FB7185':saveState==='Salvo'?'#5CE1B8':'#94A3B8'}]}>
+        {saveState==='Não salvo'?'Tentar salvar':saveState}
+      </Text>
+    </Pressable>
+  );
+}
+
 interface CareerHomeScreenProps {
   team: Team;
   career: StoredCareer;
   onCareerUpdated: (updated: StoredCareer) => void;
-  saveState: 'Salvo'|'Salvando…'|'Não salvo';
   retrySave: () => void;
   onBackToMenu: () => void;
 }
@@ -103,14 +119,14 @@ export function CareerHomeScreen({
   team,
   career,
   onCareerUpdated: updateCareer,
-  onBackToMenu,saveState,retrySave,
+  onBackToMenu,retrySave,
 }: CareerHomeScreenProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<SidebarTab>('central');
   const [selectedNews,setSelectedNews] = useState<string>();
   const [marketPlayerId,setMarketPlayerId] = useState<string>();
-  const [marketTab,setMarketTab] = useState<'buscar'|'propostas'|'olheiros'|'historico'>('buscar');
+  const [marketTab,setMarketTab] = useState<'buscar'|'propostas'|'olheiros'|'relatorios'|'historico'|'emprestimos'>('buscar');
   const [scoutModalOpen, setScoutModalOpen] = useState(false);
   const [pausedTarget,setPausedTarget] = useState<CalendarSimTarget|null>(null);
   const [simTarget, setSimTarget] = useState<CalendarSimTarget | null>(null);
@@ -126,10 +142,6 @@ export function CareerHomeScreen({
   const matchDay = useMemo(
     () => activeTab === 'partida' ? prepareMatchDay(season) : season,
     [activeTab, season]
-  );
-  const matchLineup = useMemo(
-    () => resolveLineup(matchDay, syncedLineup),
-    [matchDay, syncedLineup]
   );
   const onCareerUpdated = useCallback((updated: StoredCareer) => {
     const current = ensureSeasonExtras(updated.season);
@@ -189,6 +201,10 @@ export function CareerHomeScreen({
     return getTeamById(oppId);
   }, [currentCupMatch, currentFixture, team.id]);
 
+  const matchLineup = useMemo(
+    () => activeTab === 'partida' ? resolveLineup(matchDay, syncedLineup,true,opponentTeam.id) : syncedLineup,
+    [activeTab, matchDay, syncedLineup,opponentTeam.id]
+  );
   const isUserHome = currentCupMatch
     ? currentCupMatch.homeTeamId === team.id
     : currentFixture?.homeTeamId === team.id;
@@ -200,11 +216,11 @@ export function CareerHomeScreen({
     : team.stadium ?? 'Estádio';
 
   const upcomingSchedule = useMemo(
-    () => getInterleavedUpcomingSchedule(season, 5),
-    [season]
+    () => activeTab === 'central' ? getInterleavedUpcomingSchedule(season, 5) : [],
+    [activeTab, season]
   );
 
-  const topScorers = useMemo(() => getTopScorers(season, 4), [season]);
+  const topScorers = useMemo(() => activeTab === 'central' ? getTopScorers(season, 4) : [], [activeTab,season]);
 
   const formSummary = useMemo(() => {
     const wins = season.userRecentForm.filter((m) => m.result === 'V').length;
@@ -278,182 +294,15 @@ export function CareerHomeScreen({
     setActiveTab('central');
   }, [onCareerUpdated, season, syncedLineup]);
 
-  const handleDealClosed = useCallback(
-    (deal: ClosedDealPayload) => {
-      const source = season.clubRosters[deal.fromClubId] ?? [];
-      if (season.activeLoans.some(l=>l.playerId===deal.player.id) || !source.some(p => p.id === deal.player.id) || userRoster.some(p => p.id === deal.player.id)) {
-        Alert.alert('O jogador já não está disponível neste clube.');
-        return false;
-      }
-      const fromRoster = source.filter(
-        (p) => p.id !== deal.player.id
-      );
-      if (fromRoster.length < 18 || !fromRoster.some(p => p.isGoalkeeper)) {
-        Alert.alert('O clube precisa manter 18 jogadores e pelo menos um goleiro.');
-        return false;
-      }
-      const signed = deal.isLoan ? deal.player : sign(deal.player,team.id,userRoster,season.currentDateIso,deal.years,deal.salary);
-      if (!fitsPayroll(season,team.id,signed)) {
-        Alert.alert('Limite da folha salarial atingido');
-        return false;
-      }
-      const nextUserRoster = [...userRoster, signed].sort(
-        (a, b) => b.ovr - a.ovr
-      );
-
-      const nextInstallments = [...season.installments];
-      if (deal.installments > 1) {
-        nextInstallments.push({
-          id: `inst-pay-${deal.player.id}-${Date.now()}`,
-          type: 'pay',
-          playerName: deal.player.name,
-          otherClubName: deal.fromClubName,
-          amountPerInstallment: deal.upfrontAmount,
-          remainingCount: deal.installments - 1,
-          nextDueRound: season.currentRound + 6,
-        });
-      }
-
-      const nextLoans = [...season.activeLoans];
-      if (deal.isLoan) {
-        nextLoans.push({
-          id: `loan-${deal.player.id}-${Date.now()}`,
-          playerId: deal.player.id,
-          playerName: deal.player.name,
-          fromClubId: deal.fromClubId,
-          fromClubName: deal.fromClubName,
-          toClubId: team.id,
-          buyOptionFee: deal.buyOptionFee,
-          seasonYear: season.year,
-        });
-      }
-
-      onCareerUpdated({
-        ...careerRef.current,
-        season: {
-          ...season,
-          budget: Math.round((season.budget - deal.upfrontAmount) * 10) / 10,
-          clubRosters: {
-            ...season.clubRosters,
-            [deal.fromClubId]: fromRoster,
-            [team.id]: nextUserRoster,
-          },
-          aiBudgets: {
-            ...season.aiBudgets,
-            [deal.fromClubId]: season.aiBudgets[deal.fromClubId] + deal.totalAmount,
-          },
-          newsFeed:(() => {
-            const story = buildTransferStory({
-              kind: deal.isLoan ? 'user_loan_in' : 'user_buy',
-              playerName: deal.player.name,
-              position: deal.player.position,
-              age: deal.player.age,
-              ovr: deal.player.ovr,
-              buyerName: team.name,
-              buyerId: team.id,
-              sellerName: deal.fromClubName,
-              sellerId: deal.fromClubId,
-              fee: deal.totalAmount,
-              installments: deal.installments,
-              round: season.currentRound,
-            });
-            return marketNews(season, story.title, story.body, 'historico', story);
-          })(),
-          activeLoans: nextLoans,
-          installments: nextInstallments,
-          transfers: [
-            {
-              id: `tr-buy-${Date.now()}`,
-              round: season.currentRound,
-              type: 'buy' as const,
-              playerId: deal.player.id, buyerId: team.id, sellerId: deal.fromClubId,
-              playerName: deal.isLoan
-                ? `${deal.player.name} (Emp.)`
-                : deal.player.name,
-              position: deal.player.position,
-              ovr: deal.player.ovr,
-              otherClubName: deal.fromClubName,
-              fee: deal.totalAmount,
-            },
-            ...season.transfers,
-          ],
-        },
-        lineup: syncedLineup,
-      });
-      return true;
-    },
-    [onCareerUpdated, season, syncedLineup, team.id, userRoster]
-  );
-
-  const handleSignFreeAgent = useCallback(
-    (player: RosterPlayer) => {
-      if (!season.freeAgents.some(p=>p.id===player.id) || userRoster.some(p=>p.id===player.id)) return;
-      const signed=sign(player,team.id,userRoster,season.currentDateIso);
-      if (!fitsPayroll(season,team.id,signed)) return Alert.alert('Limite da folha salarial atingido');
-      Alert.alert('Contrato de ' + player.name,
-        suggestedYears(player)+' ano(s) · '+reais(salaryAsk(player))+'/mês', [
-        {text:'Cancelar',style:'cancel'},
-        {text:'Contratar',onPress:()=>{
-          const nextFree = season.freeAgents.filter((p) => p.id !== player.id);
-          const nextUserRoster = [...userRoster, signed].sort(
-            (a, b) => b.ovr - a.ovr
-          );
-          onCareerUpdated({
-            ...careerRef.current,
-            season: {
-              ...season,
-              newsFeed:(() => {
-                const story = buildTransferStory({
-                  kind: 'free_agent',
-                  playerName: player.name,
-                  position: player.position,
-                  age: player.age,
-                  ovr: player.ovr,
-                  buyerName: team.name,
-                  buyerId: team.id,
-                  fee: 0,
-                  contractYears: suggestedYears(player),
-                  monthlySalary: signed.contract?.monthly,
-                  round: season.currentRound,
-                });
-                return marketNews(season, story.title, story.body, 'historico', story);
-              })(),
-              freeAgents: nextFree,
-              clubRosters: {
-                ...season.clubRosters,
-                [team.id]: nextUserRoster,
-              },
-              transfers: [
-                {
-                  id: `tr-free-${Date.now()}`,
-                  round: season.currentRound,
-                  type: 'buy' as const,
-                  playerName: `${player.name} (Livre)`,
-                  position: player.position,
-                  ovr: player.ovr,
-                  otherClubName: 'Sem Clube',
-                  fee: 0,
-                },
-                ...season.transfers,
-              ],
-            },
-            lineup: syncedLineup,
-          });
-          Alert.alert(
-            'Contrato assinado!',
-            `${player.name} assinou com o ${team.name} e já está disponível na aba Táticas.`
-          );
-        }},
-      ]);
-    },
-    [onCareerUpdated, season, syncedLineup, team.id, team.name, userRoster]
-  );
+  const updateMarket = useCallback((next:SeasonState)=>{
+    onCareerUpdated({...careerRef.current,season:next,lineup:syncedLineup});
+  },[onCareerUpdated,syncedLineup]);
 
   const handleStartScoutPlayer = useCallback(
     (player: RosterPlayer, scoutId: string) => {
       const scout = season.hiredScouts.find((s) => s.id === scoutId);
       if (!scout) return;
-      const range = computeScoutedPotentialRange(player, scout.level);
+      const range = computeScoutedPotentialRange(player);
       onCareerUpdated({
         ...careerRef.current,
         season: {
@@ -465,7 +314,7 @@ export function CareerHomeScreen({
               scoutId: scout.id,
               scoutName: scout.name,
               scoutLevel: scout.level,
-              roundsLeft: scout.roundsToScout,
+              daysLeft: scout.daysToScout,
               completed: false,
               estPotMin: range.min,
               estPotMax: range.max,
@@ -481,18 +330,9 @@ export function CareerHomeScreen({
 
   const handleHireScout = useCallback(
     (scout: Scout) => {
-      if (season.budget < scout.hireCost) return;
-      onCareerUpdated({
-        ...careerRef.current,
-        season: {
-          ...season,
-          budget: Math.round((season.budget - scout.hireCost) * 10) / 10,
-          hiredScouts: [...season.hiredScouts, scout],
-          availableScouts: season.availableScouts.filter(
-            (s) => s.id !== scout.id
-          ),
-        },
-      });
+      const next=hireScout(season,scout.id);
+      if(next===season) return;
+      onCareerUpdated({...careerRef.current,season:next});
       Alert.alert(
         'Olheiro contratado!',
         `${scout.name} (${formatFacilityStars(scout.level)}★) agora integra sua equipe de scouting.`
@@ -505,13 +345,17 @@ export function CareerHomeScreen({
     (scoutId: string, criteria: ScoutAssignment['criteria']) => {
       const scout = season.hiredScouts.find((s) => s.id === scoutId);
       if (!scout) return;
+      if (season.scoutAssignments.filter(a=>!a.completed && a.scoutId===scoutId).length>=scout.maxConcurrent) {
+        Alert.alert('Limite de missões atingido','Aguarde a conclusão de uma das buscas.');
+        return;
+      }
       const newAsg: ScoutAssignment = {
         id: `asg-${Date.now()}`,
         scoutId: scout.id,
         scoutName: scout.name,
         scoutLevel: scout.level,
         criteria,
-        roundsLeft: scout.roundsToScout,
+        daysLeft: scout.daysToScout,
         completed: false,
         foundPlayers: [],
       };
@@ -519,18 +363,29 @@ export function CareerHomeScreen({
         ...careerRef.current,
         season: {
           ...season,
-          scoutAssignments: [newAsg, ...season.scoutAssignments].slice(0, 12),
+          scoutAssignments: [newAsg, ...season.scoutAssignments.filter(a=>!a.completed), ...season.scoutAssignments.filter(a=>a.completed).slice(0,12)],
         },
       });
       Alert.alert(
         'Missão enviada!',
-        `${scout.name} entregará o relatório em ${scout.roundsToScout} rodada(s).`
+        `${scout.name} entregará o relatório em ${scout.daysToScout} dias.`
       );
     },
     [onCareerUpdated, season]
   );
 
+  const [listing,setListing]=useState<string>();
+  const listingPlayer=listing&&userRoster.find(p=>p.id===listing);
   const handleListing = (id:string,loan:boolean) => {
+    if(loan&&season.incomingOffers.some(o=>o.playerId===id&&!o.isLoan)){
+      Alert.alert('Proposta de compra em aberto','Responda às propostas em Mercado › Negociações antes de listar para empréstimo.');
+      return;
+    }
+    if(loan){
+      if(season.loanListedIds?.includes(id))updateMarket({...season,loanListedIds:season.loanListedIds.filter(q=>q!==id),incomingOffers:season.incomingOffers.filter(o=>o.playerId!==id||!o.isLoan)});
+      else setListing(id);
+      return;
+    }
     const next = toggleListing(season,id,loan);
     if (next===season) {
       Alert.alert('Empréstimo indisponível','Renove o contrato para além do fim desta temporada antes de emprestar o jogador.');
@@ -540,56 +395,18 @@ export function CareerHomeScreen({
   };
 
   const handleRespondIncomingOffer = useCallback(
-    (offer: IncomingOffer, action: 'accept' | 'counter' | 'reject') => {
+    (offer: IncomingOffer, action: 'accept' | 'reject') => {
+      if(!offer.isLoan)return;
       if (action === 'reject') {
         onCareerUpdated({
           ...careerRef.current,
           season: {
-            ...season,
+            ...logIncoming(season,offer,'Recusada pelo seu clube'),
             incomingOffers: season.incomingOffers.filter(
               (o) => o.id !== offer.id
             ),
           },
         });
-        return;
-      }
-
-      if (action === 'counter') {
-        if (offer.isLoan) return;
-        const bumped = Math.round(offer.amount * 1.15 * 10) / 10;
-        const player = userRoster.find(p => p.id === offer.playerId);
-        if (player && acceptsCounter(season.clubRosters[offer.fromClubId], player, bumped,
-          season.aiBudgets[offer.fromClubId])) {
-          onCareerUpdated({
-            ...careerRef.current,
-            season: {
-              ...season,
-              incomingOffers: season.incomingOffers.map((o) =>
-                o.id === offer.id
-                  ? { ...o, amount: bumped, countered: true }
-                  : o
-              ),
-            },
-          });
-          Alert.alert(
-            'Contraproposta aceita!',
-            `${offer.fromClubName} topou subir para ${formatMoneyBRL(bumped)}! Clique em Aceitar para concluir a venda.`
-          );
-        } else {
-          onCareerUpdated({
-            ...careerRef.current,
-            season: {
-              ...season,
-              incomingOffers: season.incomingOffers.filter(
-                (o) => o.id !== offer.id
-              ),
-            },
-          });
-          Alert.alert(
-            'Negociação encerrada',
-            `${offer.fromClubName} desistiu após a contraproposta de ${formatMoneyBRL(bumped)}.`
-          );
-        }
         return;
       }
 
@@ -622,161 +439,10 @@ export function CareerHomeScreen({
           fee: offer.amount,
           round: season.currentRound,
         });
-        onCareerUpdated({...careerRef.current,season:{...next,newsFeed:marketNews(season,loanStory.title,loanStory.body,'propostas',loanStory)}});
+        onCareerUpdated({...careerRef.current,season:{...logIncoming(next,offer,"Empréstimo concluído"),newsFeed:marketNews(season,loanStory.title,loanStory.body,'propostas',loanStory)}});
         Alert.alert('Empréstimo concluído',offer.playerName+' jogará pelo '+offer.fromClubName+' até o fim da temporada.');
         return;
       }
-      const upfront =
-        Math.round((offer.amount / offer.installments) * 10) / 10;
-      const nextUserRoster = userRoster.filter((p) => p.id !== offer.playerId);
-      const signing = sign(playerObj,offer.fromClubId,season.clubRosters[offer.fromClubId],season.currentDateIso);
-      if (!fitsPayroll(season,offer.fromClubId,signing)) return Alert.alert('O comprador atingiu o limite salarial.');
-      const buyerRoster = [
-        ...(season.clubRosters[offer.fromClubId] ?? []),
-        signing,
-      ].sort((a, b) => b.ovr - a.ovr);
-
-      const nextInstallments = [...season.installments];
-      if (offer.installments > 1) {
-        nextInstallments.push({
-          id: `inst-rec-${offer.playerId}-${Date.now()}`,
-          type: 'receive',
-          playerName: offer.playerName,
-          otherClubName: offer.fromClubName,
-          amountPerInstallment: upfront,
-          remainingCount: offer.installments - 1,
-          nextDueRound: season.currentRound + 6,
-        });
-      }
-
-      onCareerUpdated({
-        ...careerRef.current,
-        season: {
-          ...season,
-          aiBudgets: {
-            ...season.aiBudgets,
-            [offer.fromClubId]: season.aiBudgets[offer.fromClubId] - offer.amount,
-          },
-          newsFeed:(() => {
-            const story = buildTransferStory({
-              kind: 'user_sell',
-              playerName: offer.playerName,
-              position: offer.playerPos,
-              age: playerObj.age,
-              ovr: offer.playerOvr,
-              buyerName: offer.fromClubName,
-              buyerId: offer.fromClubId,
-              sellerName: team.name,
-              sellerId: team.id,
-              fee: offer.amount,
-              installments: offer.installments,
-              round: season.currentRound,
-            });
-            return marketNews(season, story.title, story.body, 'historico', story);
-          })(),
-          budget: Math.round((season.budget + upfront) * 10) / 10,
-          clubRosters: {
-            ...season.clubRosters,
-            [team.id]: nextUserRoster,
-            [offer.fromClubId]: buyerRoster,
-          },
-          incomingOffers: season.incomingOffers.filter(
-            (o) => o.id !== offer.id
-          ),
-          transferListedIds: season.transferListedIds.filter(
-            (id) => id !== offer.playerId
-          ),
-          installments: nextInstallments,
-          transfers: [
-            {
-              id: `tr-sell-${Date.now()}`,
-              round: season.currentRound,
-              type: 'sell' as const,
-              playerId: offer.playerId, buyerId: offer.fromClubId, sellerId: team.id,
-              playerName: offer.playerName,
-              position: offer.playerPos,
-              ovr: offer.playerOvr,
-              otherClubName: offer.fromClubName,
-              fee: offer.amount,
-            },
-            ...season.transfers,
-          ],
-        },
-        lineup: syncedLineup,
-      });
-      Alert.alert(
-        'Venda concluída!',
-        `${offer.playerName} foi vendido para o ${offer.fromClubName} por ${formatMoneyBRL(offer.amount)}.`
-      );
-    },
-    [onCareerUpdated, season, syncedLineup, team.id, team.name, userRoster]
-  );
-
-  const handleExerciseLoanOption = useCallback(
-    (loan: LoanRecord) => {
-      if (!season.activeLoans.some(l => l.id === loan.id) ||
-          !userRoster.some(p => p.id === loan.playerId) ||
-          loan.toClubId !== team.id || !loan.buyOptionFee) return;
-      const signed=sign(userRoster.find(p=>p.id===loan.playerId)!,team.id,userRoster,season.currentDateIso);
-      if (!fitsPayroll(season,team.id,signed)) return Alert.alert('Limite da folha salarial atingido');
-      const fee = loan.buyOptionFee;
-      if (fee > season.budget) {
-        Alert.alert(
-          'Caixa insuficiente',
-          `Você precisa de ${formatMoneyBRL(fee)} para exercer a opção de compra.`
-        );
-        return;
-      }
-      onCareerUpdated({
-        ...careerRef.current,
-        season: {
-          ...season,
-          budget: Math.round((season.budget - fee) * 10) / 10,
-          aiBudgets: {
-            ...season.aiBudgets,
-            [loan.fromClubId]: season.aiBudgets[loan.fromClubId] + fee,
-          },
-          clubRosters:{...season.clubRosters,[team.id]:userRoster.map(p=>p.id===loan.playerId?signed:p)},
-          newsFeed:(() => {
-            const loanPlayer = userRoster.find((p) => p.id === loan.playerId);
-            const story = buildTransferStory({
-              kind: 'loan_buyout',
-              playerName: loan.playerName,
-              position: loanPlayer?.position ?? 'MEI',
-              age: loanPlayer?.age,
-              ovr: loanPlayer?.ovr,
-              buyerName: team.name,
-              buyerId: team.id,
-              sellerName: loan.fromClubName,
-              sellerId: loan.fromClubId,
-              fee,
-              round: season.currentRound,
-            });
-            return marketNews(season, story.title, story.body, 'historico', story);
-          })(),
-          activeLoans: season.activeLoans.filter((l) => l.id !== loan.id),
-          transfers: [
-            {
-              id: `tr-loanbuy-${Date.now()}`,
-              round: season.currentRound,
-              type: 'buy' as const,
-              playerName: `${loan.playerName} (Def.)`,
-              position:
-                userRoster.find((p) => p.id === loan.playerId)?.position ??
-                'MEI',
-              ovr:
-                userRoster.find((p) => p.id === loan.playerId)?.ovr ?? 78,
-              otherClubName: loan.fromClubName,
-              fee,
-            },
-            ...season.transfers,
-          ],
-        },
-      });
-      Alert.alert(
-        'Compra definitiva!',
-        `${loan.playerName} agora pertence em definitivo ao ${team.name}!`
-      );
     },
     [onCareerUpdated, season, team.id, team.name, userRoster]
   );
@@ -816,7 +482,7 @@ export function CareerHomeScreen({
     (kind: 'trainingCenter' | 'youthAcademy') => {
       const curLvl = userFacilities[kind];
       const cost = FACILITY_UPGRADE_COSTS[curLvl];
-      if (typeof cost !== 'number' || season.budget < cost || curLvl >= 10) {
+      if (typeof cost !== 'number' || commitments(season).available < cost || curLvl >= 10) {
         return;
       }
       const nextLvl = curLvl + 1;
@@ -829,7 +495,7 @@ export function CareerHomeScreen({
         ...careerRef.current,
         season: {
           ...season,
-          budget: Math.round((season.budget - cost) * 10) / 10,
+          budget: Math.round((season.budget - cost) * 1e6) / 1e6,
           clubFacilities: {
             ...season.clubFacilities,
             [team.id]: {
@@ -837,7 +503,7 @@ export function CareerHomeScreen({
               [kind]: nextLvl,
             },
           },
-          newsFeed: [
+          newsFeed: limitNews([
             {
               id: `news-fac-${kind}-${Date.now()}`, date:season.currentDateIso,
               round: season.currentRound,
@@ -852,7 +518,7 @@ export function CareerHomeScreen({
               }),
             },
             ...season.newsFeed,
-          ].slice(0, 30),
+          ],season.incomingOffers),
         },
       });
       Alert.alert(
@@ -921,19 +587,20 @@ export function CareerHomeScreen({
     [onCareerUpdated, syncedLineup]
   );
 
+  const restrictedIds=useMemo(()=>userRoster.filter(p=>p.restrictedClubs?.includes(opponentTeam.id)).map(p=>p.id),[userRoster,opponentTeam.id]);
   const hasLineupAlert = useMemo(() => {
     const blocked = new Set([
-      ...season.userSuspendedIds,
+      ...restrictedIds,...season.userSuspendedIds,
       ...Object.keys(season.userInjuries),
     ]);
     return syncedLineup.starters.some((p) => blocked.has(p.id));
-  }, [season.userSuspendedIds, season.userInjuries, syncedLineup.starters]);
+  }, [restrictedIds,season.userSuspendedIds, season.userInjuries, syncedLineup.starters]);
 
   const dmCount = Object.keys(season.userInjuries).length;
 
   const isCompact = width < 720;
 
-  const alerts = useMemo(()=>priorityAlerts(season),[season]);
+  const alerts = useMemo(()=>activeTab==='central' ? priorityAlerts(season) : [],[activeTab,season]);
   const unread = season.newsFeed.filter(n=>!n.read).length;
   const readNews = (id?:string) => {
     if (id) setSelectedNews(id);
@@ -946,7 +613,7 @@ export function CareerHomeScreen({
       setSimTarget(null);
     }
     if (tab==='noticias' && activeTab!=='noticias') {
-      const first=alerts.map(a=>season.newsFeed.find(n=>n.id===a.newsId && !n.read)).find(Boolean)
+      const first=priorityAlerts(season).map(a=>season.newsFeed.find(n=>n.id===a.newsId && !n.read)).find(Boolean)
         ?? season.newsFeed.find(n=>!n.read) ?? season.newsFeed[0];
       if (first) readNews(first.id);
     }
@@ -956,12 +623,13 @@ export function CareerHomeScreen({
   };
   const openNewsTarget = (tab:NewsDestination,playerId?:string)=>{
     setMarketPlayerId(playerId);
+    if(tab==='emprestimos'){setMarketTab(tab);setActiveTab('mercado');return;}
     if (playerId) {
-      setMarketTab('buscar');
+      setMarketTab(tab==='relatorios'?'relatorios':tab==='propostas'?'propostas':'buscar');
       setActiveTab('mercado');
       return;
     }
-    if (tab==='propostas' || tab==='olheiros' || tab==='historico') {
+    if (tab==='propostas' || tab==='relatorios' || tab==='olheiros' || tab==='historico') {
       setMarketTab(tab);
       setActiveTab('mercado');
     } else handleSelectTab(tab);
@@ -973,7 +641,7 @@ export function CareerHomeScreen({
       setSimTarget(null);
     }
     if (alert.newsId) readNews(alert.newsId);
-    if (alert.kind==='offer') openNewsTarget('propostas');
+    if (alert.kind==='offer') openNewsTarget('propostas',alert.id);
     else setActiveTab('noticias');
   };
 
@@ -1106,11 +774,7 @@ export function CareerHomeScreen({
                 {save.leagueName.toUpperCase()}
               </Text>
               <Text style={styles.sidebarYear}>{save.seasonYear}</Text>
-              <Pressable disabled={saveState!=='Não salvo'} onPress={retrySave} hitSlop={5}>
-                <Text style={[styles.sidebarLeague,{color:saveState==='Não salvo'?'#FB7185':saveState==='Salvo'?'#5CE1B8':'#94A3B8'}]}>
-                  {saveState==='Não salvo'?'Tentar salvar':saveState}
-                </Text>
-              </Pressable>
+              <SaveIndicator retrySave={retrySave}/>
             </View>
           </View>
           )}
@@ -1142,6 +806,7 @@ export function CareerHomeScreen({
                 opponentTeam={opponentTeam}
                 initialLineup={syncedLineup}
                 fullRoster={userRoster}
+                restrictedIds={restrictedIds}
                 suspendedIds={season.userSuspendedIds}
                 injuredIds={Object.keys(season.userInjuries)}
                 playerCondition={season.playerCondition}
@@ -1164,8 +829,8 @@ export function CareerHomeScreen({
                 },
               ]}
             >
-              <SquadView
-                wages={season.wages}
+              {listingPlayer?<LoanNegotiation season={season} listing player={listingPlayer} from={team.id} to={team.id} onUpdate={updateMarket} onClose={()=>setListing(undefined)}/>:<SquadView adjustment={loanAdjustment(season.activeLoans,team.id)}
+                wages={{...season.wages,limits:{...season.wages.limits,[team.id]:season.wages.limits[team.id]-commitments(season).wages-wageAdjustment(season)+loanAdjustment(season.activeLoans,team.id)}}}
                 date={season.currentDateIso}
                 onRenew={(id,years,salary)=>{
                   const next=renew(season,id,years,salary);
@@ -1176,7 +841,7 @@ export function CareerHomeScreen({
                 }}
                 team={team}
                 roster={userRoster}
-                budget={season.budget}
+                budget={commitments(season).available}
                 playerStats={season.playerStats}
                 playerCondition={season.playerCondition}
                 yellowCards={season.userYellowCards}
@@ -1184,6 +849,8 @@ export function CareerHomeScreen({
                 injuries={season.userInjuries}
                 transferListedIds={season.transferListedIds}
                 loanListedIds={season.loanListedIds}
+                saleOffers={season.incomingOffers}
+                onSalePolicy={(id,mode,price)=>updateMarket(setSalePolicy(season,id,mode,price))}
                 onListing={handleListing}
                 onRelease={(id,share)=>{
                   const next=releasePlayer(season,id,share);
@@ -1193,7 +860,7 @@ export function CareerHomeScreen({
                   }
                   onCareerUpdated({...careerRef.current,season:next});
                 }}
-              />
+              />}
             </View>
           ) : activeTab === 'mercado' ? (
             <View
@@ -1211,13 +878,12 @@ export function CareerHomeScreen({
               <MarketView initialTab={marketTab} initialPlayerId={marketPlayerId}
                 userTeam={team}
                 season={season}
-                onDealClosed={handleDealClosed}
-                onSignFreeAgent={handleSignFreeAgent}
+                onUpdateMarket={updateMarket}
                 onStartScoutPlayer={handleStartScoutPlayer}
                 onHireScout={handleHireScout}
                 onCreateAssignment={handleCreateAssignment}
                 onRespondIncomingOffer={handleRespondIncomingOffer}
-                onExerciseLoanOption={handleExerciseLoanOption}
+
               />
             </View>
           ) : activeTab === 'tabela' ? (
@@ -1307,7 +973,7 @@ export function CareerHomeScreen({
               <TrainingView
                 roster={userRoster}
                 trainingCenterLevel={userFacilities.trainingCenter}
-                budget={season.budget}
+                budget={commitments(season).available}
                 playerCondition={season.playerCondition}
                 injuries={season.userInjuries}
                 nextRestDays={season.nextRestDays}
@@ -1338,7 +1004,7 @@ export function CareerHomeScreen({
                 team={team}
                 year={season.year}
                 academyLevel={userFacilities.youthAcademy}
-                budget={season.budget}
+                budget={commitments(season).available}
                 youthAcademy={season.youthAcademy}
                 onPromoteYouth={handlePromoteYouth}
                 onUpgradeAcademy={() => handleUpgradeFacility('youthAcademy')}
@@ -1394,7 +1060,7 @@ export function CareerHomeScreen({
                 stadium={matchStadium}
                 round={season.currentRound}
                 homeLineup={matchLineup}
-                opponentRoster={matchDay.clubRosters[opponentTeam.id] ?? legacyCupRoster(opponentTeam.id, season.year)}
+                opponentRoster={eligible(matchDay.clubRosters[opponentTeam.id],team.id) ?? legacyCupRoster(opponentTeam.id, season.year)}
                 initialStamina={matchDay.playerCondition}
                 opponentStyle={AI_CLUB_STYLES[opponentTeam.id]}
                 homeMorale={season.teamMorale}
@@ -1495,7 +1161,7 @@ export function CareerHomeScreen({
                           <Text style={styles.cardKicker}>
                             {isCupMatchNext
                               ? `COPA DO BRASIL   /   ${season.pendingCupStage?.toUpperCase()} (MATA-MATA)`
-                              : season.currentRound > 38 ? 'PLAYOFF DE ACESSO · ' + (season.currentRound === 39 ? 'IDA' : 'VOLTA') : `PRÓXIMO JOGO   /   RODADA ${season.currentRound} DE 38`}
+                              : season.currentRound > 38 ? 'PLAYOFF DE ACESSO · ' + (season.currentRound === 39 ? 'IDA' : 'VOLTA') : `PRÓXIMO JOGO   /   RODADA ${season.currentRound} DE ${rounds(season.leagueName)}`}
                           </Text>
                         </View>
 

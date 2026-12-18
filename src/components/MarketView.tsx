@@ -1,4 +1,13 @@
-import { payroll, reais } from '../engine/contracts';
+import {LoanNegotiation,LoanCenter} from './LoanView';
+import {wageAdjustment} from '../engine/loanLedger';
+import { SaleView } from './SaleView';
+import { MarketFunds } from './MarketFunds';
+import { commitments } from '../engine/marketLedger';
+import { abandon,competitionLabel,ProposalLog } from './ProposalLog';
+import { MarketBrowser } from './MarketBrowser';
+import { defaults,Filters,BrowseTab } from '../engine/marketSearch';
+import { dismissScout,toggleInterest } from '../engine/scouting';
+import { contractDate, payroll, reais } from '../engine/contracts';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -7,30 +16,27 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {
-  computePlayerMarketValue,
   formatFacilityStars,
   formatMoneyBRL,
   RosterPlayer,
 } from '../engine/marketEngine';
 import { getTeamById, SeasonState } from '../engine/seasonEngine';
 import {
-  computeReleaseClause,
   getTransferWindowStatus,
   IncomingOffer,
-  isPlayerPubliclyKnown,
   isPlayerScouted,
-  LoanRecord,
-  matchesSectorFilter,
+
   Scout,
   ScoutAssignment,
 } from '../engine/transferMarketEngine';
 import { Team } from '../types/game';
 import { StarRating } from './Icons';
-import { ClosedDealPayload, NegotiationModal } from './NegotiationModal';
+import { NegotiationView } from './NegotiationView';
+import { proceeds } from '../engine/sales';
+import { currentTalk } from '../engine/negotiations';
 import { PlayerDetailModal, PlayerWithMeta } from './PlayerDetailModal';
 
 interface MarketViewProps {
@@ -38,8 +44,7 @@ interface MarketViewProps {
   initialPlayerId?:string;
   userTeam: Team;
   season: SeasonState;
-  onDealClosed: (deal: ClosedDealPayload) => boolean;
-  onSignFreeAgent: (player: RosterPlayer) => void;
+  onUpdateMarket: (next:SeasonState)=>void;
   onStartScoutPlayer: (player: RosterPlayer, scoutId: string) => void;
   onHireScout: (scout: Scout) => void;
   onCreateAssignment: (
@@ -48,40 +53,28 @@ interface MarketViewProps {
   ) => void;
   onRespondIncomingOffer: (
     offer: IncomingOffer,
-    action: 'accept' | 'counter' | 'reject'
+    action: 'accept' | 'reject'
   ) => void;
-  onExerciseLoanOption: (loan: LoanRecord) => void;
 }
 
-type MarketTab = 'buscar' | 'olheiros' | 'propostas' | 'livres' | 'historico';
+type MarketTab = BrowseTab | 'emprestimos' | 'olheiros' | 'propostas' | 'historico';
 type SectorFilter = 'TODOS' | 'GOL' | 'DEF' | 'MEI' | 'ATA';
-type AgeFilter = 'ANY' | 'U21' | 'U25' | '26P';
-type ValueFilter = 'ANY' | '15M' | '35M' | 'BUDGET';
-
-interface MarketListing {
-  player: RosterPlayer;
-  clubId: string;
-  clubName: string;
-  clubShort: string;
-  fee: number;
-  clause: number;
-}
-
 export function MarketView({
   initialTab = 'buscar',
   initialPlayerId,
   userTeam,
   season,
-  onDealClosed,
-  onSignFreeAgent,
+  onUpdateMarket,
   onStartScoutPlayer,
   onHireScout,
   onCreateAssignment,
   onRespondIncomingOffer,
-  onExerciseLoanOption,
 }: MarketViewProps) {
+  const [loanFocus,setLoanFocus]=useState<string>();
+  const [saleId,setSaleId]=useState(initialTab==='propostas'?initialPlayerId:undefined);
+  const [history,setHistory]=useState(false);
   const [subTab, setSubTab] = useState<MarketTab>(()=>
-    initialPlayerId && season.freeAgents.some(p=>p.id===initialPlayerId) ? 'livres' : initialTab);
+    initialTab!=='relatorios' && initialPlayerId && season.freeAgents.some(p=>p.id===initialPlayerId) ? 'livres' : initialTab);
   const [observed] = useState(()=>{
     if (!initialPlayerId) return;
     for (const roster of Object.values(season.clubRosters)) {
@@ -90,12 +83,9 @@ export function MarketView({
     }
   });
 
-  // Filtros de busca (lista só aparece após o jogador clicar em "Buscar"!)
-  const [query, setQuery] = useState(observed?.name??'');
-  const [sector, setSector] = useState<SectorFilter>('TODOS');
-  const [ageFilter, setAgeFilter] = useState<AgeFilter>('ANY');
-  const [valueFilter, setValueFilter] = useState<ValueFilter>('ANY');
-  const [hasSearched, setHasSearched] = useState(!!observed);
+  const [filters,setFilters]=useState<Record<BrowseTab,Filters>>(()=>({
+    buscar:{...defaults,query:observed?.name??''},relatorios:defaults,livres:{...defaults,query:season.freeAgents.find(p=>p.id===initialPlayerId)?.name??''}
+  }));
 
   // Modais
   const [selectedDetail, setSelectedDetail] = useState<PlayerWithMeta | null>(
@@ -105,7 +95,14 @@ export function MarketView({
     player: RosterPlayer;
     clubId: string;
     clubName: string;
-  } | null>(null);
+  } | null>(()=>{
+    if(!initialPlayerId) return null;
+    const seller=season.negotiations?.[initialPlayerId]?.seller??Object.keys(season.clubRosters).find(id=>season.clubRosters[id].some(q=>q.id===observed?.id))??'free-agent';
+    if(seller===userTeam.id)return null;
+    const player=(seller==='free-agent'?season.freeAgents:season.clubRosters[seller])?.find(q=>q.id===initialPlayerId);
+    if(!player||(!season.scoutReports[player.id]?.completed&&!currentTalk(season,player,seller)))return null;
+    return {player,clubId:seller,clubName:seller==='free-agent'?'Sem clube':getTeamById(seller).name};
+  });
 
   // Modal de Pedido de Relatório para Olheiro
   const [assignmentScout, setAssignmentScout] = useState<Scout | null>(null);
@@ -138,13 +135,17 @@ export function MarketView({
   const findFreeScout = (): Scout | undefined => {
     // Escolhe o melhor olheiro com vaga livre
     return [...season.hiredScouts]
-      .sort((a, b) => b.level - a.level)
+      .sort((a, b) => b.level - a.level || (scoutLoadMap[a.id]??0)-(scoutLoadMap[b.id]??0))
       .find((s) => (scoutLoadMap[s.id] ?? 0) < s.maxConcurrent);
   };
 
   const handleRequestScout = (player: RosterPlayer) => {
     if (season.scoutReports[player.id]) return;
     const free = findFreeScout();
+    if (!season.hiredScouts.length){
+      Alert.alert('Sem olheiros','Contrate um profissional na aba Olheiros.');
+      return;
+    }
     if (!free) {
       Alert.alert(
         'Todos os olheiros ocupados',
@@ -168,67 +169,11 @@ export function MarketView({
     return pool;
   }, [season.clubRosters, season.scoutReports, userTeam.id]);
 
-  const listings = useMemo<MarketListing[]>(() => {
-    if (!hasSearched) return [];
-    const q = query.trim().toLowerCase();
-    const out: MarketListing[] = [];
-
-    for (const [clubId, players] of Object.entries(season.clubRosters)) {
-      if (clubId === userTeam.id) continue;
-      const club = getTeamById(clubId);
-      for (const player of players) {
-        if (player.contract && player.contract.clubId!==clubId) continue;
-        if (!matchesSectorFilter(player.position, sector)) continue;
-        if (ageFilter === 'U21' && player.age > 21) continue;
-        if (ageFilter === 'U25' && player.age > 25) continue;
-        if (ageFilter === '26P' && player.age < 26) continue;
-        if (
-          q.length > 0 &&
-          !player.name.toLowerCase().includes(q) &&
-          !club.name.toLowerCase().includes(q)
-        ) {
-          continue;
-        }
-        const fee = computePlayerMarketValue(player);
-        const known = isPlayerScouted(player, season.scoutReports);
-        if (valueFilter === '15M' && known && fee > 15) continue;
-        if (valueFilter === '35M' && known && fee > 35) continue;
-        if (valueFilter === 'BUDGET' && known && fee > season.budget) continue;
-
-        out.push({
-          player,
-          clubId,
-          clubName: club.name,
-          clubShort: club.shortName,
-          fee,
-          clause: computeReleaseClause(player),
-        });
-      }
-    }
-
-    return out
-      .sort((a, b) => {
-        if (observed && query===observed.name && a.player.id!==b.player.id) {
-          if (a.player.id===observed.id) return -1;
-          if (b.player.id===observed.id) return 1;
-        }
-        const ak = isPlayerScouted(a.player, season.scoutReports) ? 1 : 0;
-        const bk = isPlayerScouted(b.player, season.scoutReports) ? 1 : 0;
-        if (ak !== bk) return bk - ak;
-        return b.player.ovr - a.player.ovr;
-      })
-      .slice(0, 60);
-  }, [
-    hasSearched,observed,
-    season.clubRosters,
-    season.scoutReports,
-    season.budget,
-    userTeam.id,
-    sector,
-    ageFilter,
-    valueFilter,
-    query,
-  ]);
+  const fire=(sc:Scout,busy:number,missions:number)=>{
+    Alert.alert('Demitir '+sc.name+'?',
+      'Você cancelará '+busy+' observação(ões) e '+missions+' missão(ões). Os relatórios entregues continuam válidos. Não há reembolso.',
+      [{text:'Voltar',style:'cancel'},{text:'Demitir',style:'destructive',onPress:()=>onUpdateMarket(dismissScout(season,sc.id))}]);
+  };
 
   const findPlayerById = (
     playerId: string,
@@ -244,7 +189,35 @@ export function MarketView({
     return { player: p, clubName: getTeamById(clubId).name };
   };
 
-  const pendingOffersCount = season.incomingOffers.length;
+  const loan=season.incomingOffers.find(o=>o.id===saleId&&o.loanTerms);
+  const loanPlayer=loan&&season.clubRosters[userTeam.id].find(p=>p.id===loan.playerId);
+  if(loan&&loanPlayer)return <LoanNegotiation key={loan.id} season={season} offer={loan} selectOffer={setSaleId} from={userTeam.id} to={loan.fromClubId} player={loanPlayer} onUpdate={onUpdateMarket} onClose={()=>setSaleId(undefined)} reject={()=>onRespondIncomingOffer(loan,'reject')}/>;
+  if(subTab==='emprestimos'&&loanFocus)return <LoanCenter season={season} focus={loanFocus} select={setLoanFocus} onUpdate={onUpdateMarket}/>;
+  const sale=season.incomingOffers.find(o=>o.id===saleId&&!o.isLoan);
+  const outgoing=sale&&season.clubRosters[userTeam.id].find(p=>p.id===sale.playerId);
+  if(sale&&outgoing)return <SaleView key={sale.id} season={season} offer={sale} player={outgoing}
+    onUpdate={onUpdateMarket} onSelect={setSaleId} onClose={()=>setSaleId(undefined)}/>;
+  if(negotiating) return <NegotiationView key={negotiating.player.id} season={season}
+    player={negotiating.player} seller={negotiating.clubId} clubName={negotiating.clubName}
+    onUpdate={onUpdateMarket} onClose={()=>setNegotiating(null)} />;
+
+  const activeTalks=subTab==='propostas'?Object.entries(season.negotiations??{}).flatMap(([id,t])=>{
+    if(t.until<season.currentDateIso||t.stage==='closed') return [];
+    const found=findPlayerById(id,t.seller);
+    return found?[{...found,clubId:t.seller,stage:t.stage,until:t.until}]:[];
+  }):[];
+  const talkLabels={
+    waiting:'Proposta · resposta em',confirm:'Confirmar até',
+    player:'Contrato até',club:'Proposta ao clube até',closed:'Encerrada até',
+  };
+  const missionsInProgress=season.scoutAssignments.filter(a=>!a.completed);
+  const funds=commitments(season);
+  const pendingOffersCount = season.incomingOffers.length+Object.values(season.negotiations??{}).filter(t=>t.stage!=='closed'&&t.until>=season.currentDateIso).length;
+  const watched=subTab==='propostas'?Object.entries(season.competitions??{}).flatMap(([id,r])=>{
+    if(season.negotiations?.[id]||!season.interestIds.includes(id))return [];
+    const target=findPlayerById(id,r.seller);
+    return target?[{...target,clubId:r.seller}]:[];
+  }):[];
 
   return (
     <View style={styles.root}>
@@ -274,14 +247,7 @@ export function MarketView({
           </View>
         </View>
 
-        <View style={styles.budgetPill}>
-          <Text style={styles.budgetLabel}>FOLHA LIVRE / MÊS</Text>
-          <Text style={styles.budgetVal}>{reais(season.wages.limits[userTeam.id]-payroll(season.clubRosters[userTeam.id]))}</Text>
-        </View>
-        <View style={styles.budgetPill}>
-          <Text style={styles.budgetLabel}>CAIXA</Text>
-          <Text style={styles.budgetVal}>{formatMoneyBRL(season.budget)}</Text>
-        </View>
+        <MarketFunds room={season.wages.limits[userTeam.id]-wageAdjustment(season)-payroll(season.clubRosters[userTeam.id])-funds.wages} available={funds.available} />
       </View>
 
       {/* Abas */}
@@ -289,16 +255,18 @@ export function MarketView({
         {(
           [
             { id: 'buscar', label: 'Buscar' },
-            { id: 'olheiros', label: `Olheiros (${season.hiredScouts.length})` },
+            { id:'relatorios',label:'Relatórios' },
+            { id: 'olheiros', label:'Olheiros' },
             {
               id: 'propostas',
               label:
                 pendingOffersCount > 0
-                  ? `Propostas (${pendingOffersCount})`
-                  : 'Propostas',
+                  ? `Negociações (${pendingOffersCount})`
+                  : 'Negociações',
             },
+            {id:'emprestimos',label:'Empréstimos'},
             { id: 'livres', label: `Livres (${season.freeAgents.length})` },
-            { id: 'historico', label: 'Histórico' },
+            { id: 'historico', label: 'Transferências' },
           ] as { id: MarketTab; label: string }[]
         ).map((t) => (
           <Pressable
@@ -307,7 +275,7 @@ export function MarketView({
             style={[styles.tabBtn, subTab === t.id && styles.tabBtnActive]}
           >
             <Text
-              style={[styles.tabTxt, subTab === t.id && styles.tabTxtActive]}
+              numberOfLines={1} adjustsFontSizeToFit style={[styles.tabTxt, subTab === t.id && styles.tabTxtActive]}
             >
               {t.label}
             </Text>
@@ -315,226 +283,15 @@ export function MarketView({
         ))}
       </View>
 
-      {/* ABA 1: BUSCAR (Formulário sob demanda — não exibe lista de cara!) */}
-      {subTab === 'buscar' && (
-        <View style={{ flex: 1, gap: 8, minHeight: 0 }}>
-          <View style={styles.searchCard}>
-            <View style={styles.searchTopRow}>
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Nome do jogador ou clube..."
-                placeholderTextColor="#64748B"
-                style={styles.searchInput}
-              />
-              <Pressable
-                onPress={() => setHasSearched(true)}
-                style={styles.searchActionBtn}
-              >
-                <Text style={styles.searchActionTxt}>Buscar</Text>
-              </Pressable>
-            </View>
+      {(subTab==='buscar'||subTab==='relatorios'||subTab==='livres')&&
+        <MarketBrowser key={subTab} season={season} tab={subTab} filters={filters[subTab]}
+          change={f=>setFilters({...filters,[subTab]:f})} onStar={id=>onUpdateMarket(toggleInterest(season,id))}
+          onScout={handleRequestScout} onOpen={setNegotiating} onDetail={setSelectedDetail}/>
+      }
 
-            <View style={styles.filterWrap}>
-              {(['TODOS', 'GOL', 'DEF', 'MEI', 'ATA'] as SectorFilter[]).map(
-                (s) => (
-                  <Pressable
-                    key={s}
-                    onPress={() => setSector(s)}
-                    style={[
-                      styles.filterChip,
-                      sector === s && styles.filterChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.filterChipTxt,
-                        sector === s && styles.filterChipTxtActive,
-                      ]}
-                    >
-                      {s}
-                    </Text>
-                  </Pressable>
-                )
-              )}
-
-              {(
-                [
-                  { id: 'ANY', lbl: 'Qualquer id.' },
-                  { id: 'U21', lbl: '≤21a' },
-                  { id: 'U25', lbl: '≤25a' },
-                  { id: '26P', lbl: '26+a' },
-                ] as { id: AgeFilter; lbl: string }[]
-              ).map((a) => (
-                <Pressable
-                  key={a.id}
-                  onPress={() => setAgeFilter(a.id)}
-                  style={[
-                    styles.filterChip,
-                    ageFilter === a.id && styles.filterChipActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipTxt,
-                      ageFilter === a.id && styles.filterChipTxtActive,
-                    ]}
-                  >
-                    {a.lbl}
-                  </Text>
-                </Pressable>
-              ))}
-
-              {(
-                [
-                  { id: 'ANY', lbl: 'Qualquer valor' },
-                  { id: '15M', lbl: '≤15M' },
-                  { id: '35M', lbl: '≤35M' },
-                  { id: 'BUDGET', lbl: 'Cabe no caixa' },
-                ] as { id: ValueFilter; lbl: string }[]
-              ).map((v) => (
-                <Pressable
-                  key={v.id}
-                  onPress={() => setValueFilter(v.id)}
-                  style={[
-                    styles.filterChip,
-                    valueFilter === v.id && styles.filterChipActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipTxt,
-                      valueFilter === v.id && styles.filterChipTxtActive,
-                    ]}
-                  >
-                    {v.lbl}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          {!hasSearched ? (
-            <View style={styles.emptyPrompt}>
-              <Text style={styles.emptyPromptTitle}>
-                Pesquisa de Jogadores & Scouting
-              </Text>
-              <Text style={styles.emptyPromptSub}>
-                Defina os filtros acima e toque em Buscar. Jogadores acima de 85
-                OVR já são conhecidos; demais atletas precisam de relatório de um
-                olheiro para revelar OVR, potencial e valor.
-              </Text>
-            </View>
-          ) : (
-            <ScrollView
-              style={styles.list}
-              contentContainerStyle={styles.listContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {listings.length === 0 ? (
-                <Text style={styles.empty}>
-                  Nenhum jogador encontrado para esses filtros.
-                </Text>
-              ) : (
-                listings.map((item) => {
-                  const rep = season.scoutReports[item.player.id];
-                  const isKnown = isPlayerScouted(
-                    item.player,
-                    season.scoutReports
-                  );
-                  const isScouting = Boolean(rep && !rep.completed);
-                  const famous = isPlayerPubliclyKnown(item.player);
-
-                  return (
-                    <View key={item.player.id} style={styles.row}>
-                      <View style={styles.posBadge}>
-                        <Text style={styles.posTxt}>{item.player.position}</Text>
-                      </View>
-
-                      <Pressable
-                        onPress={() => {
-                          if (!isKnown) {
-                            Alert.alert(
-                              'Jogador desconhecido',
-                              'Envie um olheiro para observar este jogador e revelar seus atributos e potencial.'
-                            );
-                            return;
-                          }
-                          setSelectedDetail({
-                            player: item.player,
-                            clubName: item.clubName,
-                          });
-                        }}
-                        style={styles.infoCol}
-                      >
-                        <Text style={styles.nameTxt} numberOfLines={1}>
-                          {item.player.name}
-                        </Text>
-                        <Text style={styles.metaTxt} numberOfLines={1}>
-                          {item.clubName} · {item.player.age} anos
-                          {rep?.completed
-                            ? ` · Pot. ${rep.estPotMin}–${rep.estPotMax}`
-                            : famous
-                            ? ' · Estrela conhecida'
-                            : ' · Não observado'}
-                        </Text>
-                      </Pressable>
-
-                      <View style={styles.ovrBox}>
-                        <Text
-                          style={[
-                            styles.ovrTxt,
-                            !isKnown && { color: '#64748B' },
-                          ]}
-                        >
-                          {isKnown ? item.player.ovr : '??'}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.feeTxt}>
-                        {isKnown ? formatMoneyBRL(item.fee) : '??'}
-                      </Text>
-
-                      {!isKnown ? (
-                        <Pressable
-                          disabled={isScouting}
-                          onPress={() => handleRequestScout(item.player)}
-                          style={[
-                            styles.scoutBtn,
-                            isScouting && styles.scoutBtnPending,
-                          ]}
-                        >
-                          <Text style={styles.scoutBtnTxt}>
-                            {isScouting ? `${rep.roundsLeft}r...` : 'Observar'}
-                          </Text>
-                        </Pressable>
-                      ) : (
-                        <Pressable
-                          onPress={() =>
-                            setNegotiating({
-                              player: item.player,
-                              clubId: item.clubId,
-                              clubName: item.clubName,
-                            })
-                          }
-                          style={styles.buyBtn}
-                        >
-                          <Text style={styles.buyBtnTxt}>Negociar</Text>
-                        </Pressable>
-                      )}
-                    </View>
-                  );
-                })
-              )}
-            </ScrollView>
-          )}
-        </View>
-      )}
-
-      {/* ABA 2: OLHEIROS (Contratar, Pedir Relatórios e Ver Descobertas) */}
+      {subTab==='emprestimos'&&<LoanCenter season={season} select={setLoanFocus} onUpdate={onUpdateMarket}/>}
       {subTab === 'olheiros' && (
         <View style={styles.twoCols}>
-          {/* Esquerda: Meus Olheiros + Relatórios Entregues */}
           <ScrollView
             style={styles.col}
             contentContainerStyle={{ gap: 8, paddingBottom: 14 }}
@@ -544,8 +301,10 @@ export function MarketView({
               <Text style={styles.sectionKicker}>
                 MEUS OLHEIROS ({season.hiredScouts.length})
               </Text>
+              {!season.hiredScouts.length&&<Text style={styles.emptySmall}>Contrate um olheiro para iniciar as observações.</Text>}
               {season.hiredScouts.map((sc) => {
                 const busy = scoutLoadMap[sc.id] ?? 0;
+                const missions=season.scoutAssignments.filter(a=>a.scoutId===sc.id&&!a.completed).length;
                 return (
                   <View key={sc.id} style={styles.scoutRow}>
                     <View style={{ flex: 1, gap: 2 }}>
@@ -558,18 +317,24 @@ export function MarketView({
                         }}
                       >
                         <StarRating level={sc.level} size={12} color="#FACC15" />
-                        <Text style={styles.metaTxt}>
+                        <Text style={[styles.metaTxt,{flex:1}]}>
                           {formatFacilityStars(sc.level)}★ · {busy}/
-                          {sc.maxConcurrent} em uso · {sc.roundsToScout}r
+                          {sc.maxConcurrent} em uso · {sc.daysToScout} dias · {missions} em busca
                         </Text>
                       </View>
                     </View>
+                    <View style={{gap:5}}>
                     <Pressable
+                      disabled={missions>=sc.maxConcurrent}
                       onPress={() => setAssignmentScout(sc)}
                       style={styles.scoutBtn}
                     >
-                      <Text style={styles.scoutBtnTxt}>Pedir Relatório</Text>
+                      <Text style={styles.scoutBtnTxt}>{missions>=sc.maxConcurrent?'Lotado':'Pedir relatório'}</Text>
                     </Pressable>
+                    <Pressable onPress={()=>fire(sc,busy,missions)} style={{alignItems:'center',padding:6}}>
+                      <Text style={[styles.scoutBtnTxt,{color:'#FDA4AF'}]}>Demitir</Text>
+                    </Pressable>
+                    </View>
                   </View>
                 );
               })}
@@ -577,81 +342,19 @@ export function MarketView({
 
             <View style={styles.sectionCard}>
               <Text style={styles.sectionKicker}>
-                PEDIDOS DE RELATÓRIO ({season.scoutAssignments.length})
+                MISSÕES EM ANDAMENTO ({missionsInProgress.length})
               </Text>
-              {season.scoutAssignments.length === 0 ? (
-                <Text style={styles.emptySmall}>
-                  Peça um relatório a um olheiro acima para receber indicações
-                  conforme OVR, idade e potencial.
-                </Text>
-              ) : (
-                season.scoutAssignments.map((asg) => (
-                  <View key={asg.id} style={styles.asgBox}>
-                    <View style={styles.asgHead}>
-                      <Text style={styles.asgTitle}>
-                        {asg.scoutName} ({formatFacilityStars(asg.scoutLevel)}★)
-                        · {asg.criteria.sector}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.asgStatus,
-                          asg.completed && { color: '#5CE1B8' },
-                        ]}
-                      >
-                        {asg.completed
-                          ? `${asg.foundPlayers.length} achado(s)`
-                          : `${asg.roundsLeft}r...`}
-                      </Text>
-                    </View>
-                    <Text style={styles.metaTxt}>
-                      Filtros: Idade ≤{asg.criteria.maxAge ?? '∞'} · OVR ≥
-                      {asg.criteria.minOvr ?? '—'} · Pot ≥
-                      {asg.criteria.minPotential ?? '—'}
-                    </Text>
-
-                    {asg.completed &&
-                      asg.foundPlayers.map((fp) => {
-                        const found = findPlayerById(fp.playerId, fp.clubId);
-                        if (!found) return null;
-                        return (
-                          <View key={fp.playerId} style={styles.foundRow}>
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.foundName} numberOfLines={1}>
-                                {found.player.position} · {found.player.name} (
-                                {found.player.age}a)
-                              </Text>
-                              <Text style={styles.metaTxt}>
-                                {found.clubName} · OVR {found.player.ovr} · Pot.{' '}
-                                {fp.estPotMin}–{fp.estPotMax}
-                              </Text>
-                            </View>
-                            {fp.clubId === 'free-agent' ? (
-                              <Pressable
-                                onPress={() => onSignFreeAgent(found.player)}
-                                style={styles.buyBtn}
-                              >
-                                <Text style={styles.buyBtnTxt}>Assinar</Text>
-                              </Pressable>
-                            ) : (
-                              <Pressable
-                                onPress={() =>
-                                  setNegotiating({
-                                    player: found.player,
-                                    clubId: fp.clubId,
-                                    clubName: found.clubName,
-                                  })
-                                }
-                                style={styles.buyBtn}
-                              >
-                                <Text style={styles.buyBtnTxt}>Negociar</Text>
-                              </Pressable>
-                            )}
-                          </View>
-                        );
-                      })}
-                  </View>
-                ))
-              )}
+              {!missionsInProgress.length&&<Text style={styles.emptySmall}>Peça um relatório para procurar jogadores por setor, idade, OVR e potencial.</Text>}
+              {missionsInProgress.map(a=><View key={a.id} style={styles.asgBox}>
+                <View style={styles.asgHead}>
+                  <Text style={styles.asgTitle}>{a.scoutName} · {a.criteria.sector}</Text>
+                  <Text style={styles.asgStatus}>{a.daysLeft} dia(s)</Text>
+                </View>
+                <Text style={styles.metaTxt}>Idade ≤ {a.criteria.maxAge??'—'} · OVR ≥ {a.criteria.minOvr??'—'} · POT ≥ {a.criteria.minPotential??'—'}</Text>
+              </View>)}
+              <Pressable style={styles.scoutBtn} onPress={()=>setSubTab('relatorios')}>
+                <Text style={styles.scoutBtnTxt}>Ver relatórios e interesses</Text>
+              </Pressable>
             </View>
           </ScrollView>
 
@@ -666,11 +369,11 @@ export function MarketView({
                 CONTRATAR OLHEIROS ({season.availableScouts.length})
               </Text>
               <Text style={styles.emptySmall}>
-                Olheiros melhores investigam mais jogadores ao mesmo tempo, mais
-                rápido e com faixa de potencial muito mais precisa.
+                Olheiros de nível mais alto analisam mais jogadores em menos dias.
+                Você pode contratar vários do mesmo nível.
               </Text>
               {season.availableScouts.map((sc) => {
-                const canAfford = season.budget >= sc.hireCost;
+                const canAfford = funds.available >= sc.hireCost;
                 return (
                   <View key={sc.id} style={styles.scoutRow}>
                     <View style={{ flex: 1, gap: 2 }}>
@@ -683,9 +386,8 @@ export function MarketView({
                         }}
                       >
                         <StarRating level={sc.level} size={12} color="#FACC15" />
-                        <Text style={styles.metaTxt}>
-                          {sc.maxConcurrent} simult. · {sc.roundsToScout}r · ±
-                          {sc.potentialSpread} pot
+                        <Text style={[styles.metaTxt,{flex:1}]}>
+                          {sc.maxConcurrent} simult. · {sc.daysToScout} dias · até {sc.assignmentYield} nomes
                         </Text>
                       </View>
                     </View>
@@ -724,11 +426,45 @@ export function MarketView({
 
       {/* ABA 3: PROPOSTAS RECEBIDAS + EMPRÉSTIMOS + PARCELAS */}
       {subTab === 'propostas' && (
-        <ScrollView
+        <View style={{flex:1,gap:8}}>
+          <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+            {[false,true].map(h=><Pressable key={String(h)} onPress={()=>setHistory(h)} style={{paddingVertical:8}}>
+              <Text style={[styles.sectionKicker,{color:history===h?'#5CE1B8':'#94A3B8'}]}>{h?'HISTÓRICO DE PROPOSTAS':'EM ANDAMENTO'}</Text>
+            </Pressable>)}
+            <Text style={[styles.metaTxt,{flex:1,textAlign:'right'}]}>Reservado · {reais(funds.cash*1e6)} + {reais(funds.wages)}/mês</Text>
+          </View>
+          {history?<ProposalLog events={season.proposalHistory}/>:<ScrollView
           style={styles.list}
           contentContainerStyle={{ gap: 10, paddingBottom: 14 }}
           showsVerticalScrollIndicator={false}
         >
+          {watched.length>0&&<View style={styles.sectionCard}>
+            <Text style={styles.sectionKicker}>NA SUA LISTA DE INTERESSES</Text>
+            {watched.map(t=><View key={t.player.id} style={styles.offerCard}>
+              <View style={{flex:1}}>
+                <Text style={styles.nameTxt}>{t.player.name} · {t.clubName}</Text>
+                <Text style={styles.metaTxt}>{competitionLabel(season,t.player.id)}</Text>
+              </View>
+              {season.scoutReports[t.player.id]?.completed?
+                <Pressable style={styles.buyBtn} onPress={()=>setNegotiating(t)}><Text style={styles.buyBtnTxt}>Negociar</Text></Pressable>:
+                season.scoutReports[t.player.id]?<Text style={styles.metaTxt}>Em observação</Text>:
+                <Pressable style={styles.scoutBtn} onPress={()=>handleRequestScout(t.player)}><Text style={styles.scoutBtnTxt}>Pedir relatório</Text></Pressable>}
+            </View>)}
+          </View>}
+          {activeTalks.length>0&&<View style={styles.sectionCard}>
+            <Text style={styles.sectionKicker}>EM NEGOCIAÇÃO ({activeTalks.length})</Text>
+            {activeTalks.map(t=><View key={t.player.id} style={styles.offerCard}>
+              <View style={{flex:1}}>
+                <Text style={styles.nameTxt}>{t.player.name} · {t.clubName}</Text>
+                <Text style={styles.metaTxt}>{talkLabels[t.stage]} {contractDate(t.until)}</Text>
+                {!!season.competitions?.[t.player.id]&&<Text style={[styles.metaTxt,{color:'#FCD34D'}]}>{competitionLabel(season,t.player.id)}</Text>}
+              </View>
+              <Pressable style={{padding:10}} onPress={()=>abandon(season,t.player.id,onUpdateMarket)}><Text style={[styles.metaTxt,{color:'#FDA4AF'}]}>Desistir</Text></Pressable>
+              <Pressable style={styles.buyBtn} onPress={()=>setNegotiating(t)}>
+                <Text style={styles.buyBtnTxt}>Retomar</Text>
+              </Pressable>
+            </View>)}
+          </View>}
           <View style={styles.sectionCard}>
             <Text style={styles.sectionKicker}>
               PROPOSTAS RECEBIDAS PELOS SEUS ATLETAS ({season.incomingOffers.length})
@@ -746,72 +482,44 @@ export function MarketView({
                       {off.playerName} ({off.playerPos} · OVR {off.playerOvr})
                     </Text>
                     <Text style={styles.metaTxt}>
-                      {off.fromClubName} · {off.isLoan ? 'Empréstimo até o fim da temporada · Salário integral pelo destino' : 'Compra'} · {' '}
+                      {off.fromClubName} · {off.loanTerms ? 'Até '+off.loanTerms.end.split('-').reverse().join('/')+' · '+off.loanTerms.share+'% · '+off.loanTerms.role : off.isLoan ? 'Empréstimo até o fim da temporada · Salário integral pelo destino' : 'Compra'} · {' '}
                       <Text style={{ color: '#5CE1B8', fontWeight: 'bold' }}>
                         {formatMoneyBRL(off.amount)}
                       </Text>
+                      {off.exchanges?.length?' + '+off.exchanges.map(x=>x.name).join(' e '):''}
                       {off.installments > 1
                         ? ` em ${off.installments}× parcelas`
                         : ' à vista'}
                     </Text>
                   </View>
-                  <View style={styles.offerActions}>
+                  {!off.isLoan && (() => {
+                    const p=season.clubRosters[userTeam.id].find(q=>q.id===off.playerId);
+                    return <View style={{flex:0.75}}>
+                      <Text style={styles.metaTxt}>{off.decisionOn?(off.clause?'Multa acionada':'Acordo contratual')+' · '+contractDate(off.decisionOn):off.expiresOn?'Até '+contractDate(off.expiresOn):'Em aberto'}</Text>
+                      {!!off.sellOn&&<Text style={styles.metaTxt}>Revenda {off.sellOn}%</Text>}
+                      {p&&(p.sellOn||off.exchanges?.length)&&<Text style={styles.metaTxt}>Líquido {formatMoneyBRL(proceeds(p,off).net)}</Text>}
+                    </View>;
+                  })()}
+                  {off.isLoan&&!off.loanTerms?<View style={styles.offerActions}>
                     <Pressable
                       onPress={() => onRespondIncomingOffer(off, 'accept')}
                       style={styles.buyBtn}
                     >
                       <Text style={styles.buyBtnTxt}>Aceitar</Text>
                     </Pressable>
-                    {!off.isLoan && !off.countered && (
-                      <Pressable
-                        onPress={() => onRespondIncomingOffer(off, 'counter')}
-                        style={styles.scoutBtn}
-                      >
-                        <Text style={styles.scoutBtnTxt}>+15%</Text>
-                      </Pressable>
-                    )}
                     <Pressable
                       onPress={() => onRespondIncomingOffer(off, 'reject')}
                       style={styles.rejectBtn}
                     >
                       <Text style={styles.rejectBtnTxt}>Recusar</Text>
                     </Pressable>
-                  </View>
+                  </View>:<Pressable style={styles.buyBtn} onPress={()=>setSaleId(off.id)}>
+                    <Text style={styles.buyBtnTxt}>{off.decisionOn?'Acompanhar':'Negociar'}</Text>
+                  </Pressable>}
                 </View>
               ))
             )}
           </View>
-
-          {season.activeLoans.length > 0 && (
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionKicker}>
-                EMPRÉSTIMOS ATIVOS ({season.activeLoans.length})
-              </Text>
-              {season.activeLoans.map((loan) => (
-                <View key={loan.id} style={styles.offerCard}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.nameTxt}>{loan.playerName}</Text>
-                    <Text style={styles.metaTxt}>
-                      {loan.fromClubId===userTeam.id ? 'Emprestado ao '+getTeamById(loan.toClubId).name : 'Emprestado pelo '+loan.fromClubName}
-                      {loan.buyOptionFee
-                        ? ` · Opção de compra: ${formatMoneyBRL(loan.buyOptionFee)}`
-                        : ' · Sem opção de compra'}
-                    </Text>
-                  </View>
-                  {loan.toClubId===userTeam.id && loan.buyOptionFee && (
-                    <Pressable
-                      onPress={() => onExerciseLoanOption(loan)}
-                      style={styles.buyBtn}
-                    >
-                      <Text style={styles.buyBtnTxt}>
-                        Comprar ({formatMoneyBRL(loan.buyOptionFee)})
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
 
           {season.installments.length > 0 && (
             <View style={styles.sectionCard}>
@@ -838,82 +546,8 @@ export function MarketView({
               ))}
             </View>
           )}
-        </ScrollView>
-      )}
-
-      {/* ABA 4: JOGADORES LIVRES (SEM CONTRATO) */}
-      {subTab === 'livres' && (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {season.freeAgents.length === 0 ? (
-            <Text style={styles.empty}>
-              Nenhum jogador livre disponível nesta temporada.
-            </Text>
-          ) : (
-            (initialPlayerId ? [...season.freeAgents].sort((a,b)=>
-              Number(b.id===initialPlayerId)-Number(a.id===initialPlayerId)) : season.freeAgents).map((fa) => {
-              const rep = season.scoutReports[fa.id];
-              const isKnown = isPlayerScouted(fa, season.scoutReports);
-              const isScouting = Boolean(rep && !rep.completed);
-
-              return (
-                <View key={fa.id} style={styles.row}>
-                  <View style={styles.posBadge}>
-                    <Text style={styles.posTxt}>{fa.position}</Text>
-                  </View>
-                  <View style={styles.infoCol}>
-                    <Text style={styles.nameTxt} numberOfLines={1}>
-                      {fa.name}
-                    </Text>
-                    <Text style={styles.metaTxt}>
-                      Sem clube · {fa.age} anos · {fa.nationality}
-                      {rep?.completed
-                        ? ` · Pot. ${rep.estPotMin}–${rep.estPotMax}`
-                        : ''}
-                    </Text>
-                  </View>
-                  <View style={styles.ovrBox}>
-                    <Text
-                      style={[
-                        styles.ovrTxt,
-                        !isKnown && { color: '#64748B' },
-                      ]}
-                    >
-                      {isKnown ? fa.ovr : '??'}
-                    </Text>
-                  </View>
-                  <Text style={[styles.feeTxt, { color: '#5CE1B8' }]}>
-                    Grátis
-                  </Text>
-                  {!isKnown ? (
-                    <Pressable
-                      disabled={isScouting}
-                      onPress={() => handleRequestScout(fa)}
-                      style={[
-                        styles.scoutBtn,
-                        isScouting && styles.scoutBtnPending,
-                      ]}
-                    >
-                      <Text style={styles.scoutBtnTxt}>
-                        {isScouting ? `${rep.roundsLeft}r...` : 'Observar'}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      onPress={() => onSignFreeAgent(fa)}
-                      style={styles.buyBtn}
-                    >
-                      <Text style={styles.buyBtnTxt}>Assinar</Text>
-                    </Pressable>
-                  )}
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
+        </ScrollView>}
+        </View>
       )}
 
       {/* ABA 5: HISTÓRICO */}
@@ -942,7 +576,7 @@ export function MarketView({
                       tr.type === 'buy' ? styles.typeBuyTxt : styles.typeSellTxt,
                     ]}
                   >
-                    {tr.id.startsWith('tr-ai-') ? 'LIGA' : tr.type === 'buy' ? 'COMPRA' : 'VENDA'}
+                    {tr.exchangeFor?'TROCA':tr.id.startsWith('tr-ai-') ? 'LIGA' : tr.type === 'buy' ? 'COMPRA' : 'VENDA'}
                   </Text>
                 </View>
                 <View style={styles.infoCol}>
@@ -951,10 +585,11 @@ export function MarketView({
                   </Text>
                   <Text style={styles.metaTxt}>
                     Rodada {tr.round} · {tr.otherClubName}
-                    {tr.buyerId && tr.id.startsWith('tr-ai-') ? ' → ' + getTeamById(tr.buyerId).name : ''}
+                    {tr.exchangeFor?' · Por '+tr.exchangeFor:tr.exchangeNames?.length?' · + '+tr.exchangeNames.join(' e '):''}
+                    {tr.buyerId && (tr.id.startsWith('tr-ai-')||tr.id.startsWith('ai-swap-')) ? ' → ' + getTeamById(tr.buyerId).name : ''}
                   </Text>
                 </View>
-                <Text style={styles.feeTxt}>{formatMoneyBRL(tr.fee)}</Text>
+                <Text style={styles.feeTxt}>{tr.exchangeFor?'Troca':formatMoneyBRL(tr.fee)}</Text>
               </View>
             ))
           )}
@@ -971,7 +606,7 @@ export function MarketView({
         onRequestClose={() => setAssignmentScout(null)}
       >
         <View style={styles.overlay}>
-          <View style={styles.modalCard}>
+          <ScrollView style={{maxHeight:"100%",width:"100%",maxWidth:460}} contentContainerStyle={styles.modalCard}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle}>
                 Pedir Relatório · {assignmentScout?.name}
@@ -982,10 +617,7 @@ export function MarketView({
             </View>
             <Text style={styles.emptySmall}>
               Entrega até {assignmentScout?.assignmentYield} atletas em{' '}
-              {assignmentScout?.roundsToScout} rodada(s).
-              {assignmentScout && assignmentScout.level <= 3
-                ? ' (Olheiro ≤1.5★ pode incluir atletas com faixa imprecisa)'
-                : ''}
+              {assignmentScout?.daysToScout} dias. Todos os indicados cumprem os filtros.
             </Text>
 
             <Text style={styles.sectionKicker}>SETOR</Text>
@@ -1099,26 +731,9 @@ export function MarketView({
                 Enviar Olheiro em Missão
               </Text>
             </Pressable>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
-
-      {/* Modal de Negociação */}
-      {negotiating && <NegotiationModal
-        key={negotiating.player.id}
-        buyerId={userTeam.id}
-        visible={Boolean(negotiating)}
-        player={negotiating?.player ?? null}
-        fromClubId={negotiating?.clubId ?? ''}
-        fromClubName={negotiating?.clubName ?? ''}
-        sellerRoster={
-          negotiating ? season.clubRosters[negotiating.clubId] ?? [] : []
-        }
-        budget={season.budget}
-        windowOpen={windowStatus.isOpen}
-        onDealClosed={onDealClosed}
-        onClose={() => setNegotiating(null)}
-      />}
 
       {/* Modal de Detalhes + Comparação */}
       <PlayerDetailModal
@@ -1174,26 +789,6 @@ const styles = StyleSheet.create({
   },
   windowTxtOpen: { color: '#5CE1B8' },
   windowTxtClosed: { color: '#FCA5A5' },
-  budgetPill: {
-    backgroundColor: '#162436',
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: 'rgba(92, 225, 184, 0.35)',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    alignItems: 'flex-end',
-  },
-  budgetLabel: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 8.5,
-    letterSpacing: 0.9,
-  },
-  budgetVal: {
-    color: '#5CE1B8',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 13.5,
-  },
   tabSwitch: {
     flexDirection: 'row',
     backgroundColor: '#131F30',
@@ -1205,6 +800,7 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
+    justifyContent:"center",minHeight:32,
     alignItems: 'center',
     paddingVertical: 5,
     borderRadius: 6,
@@ -1219,30 +815,6 @@ const styles = StyleSheet.create({
   },
   tabTxtActive: {
     color: '#0A111B',
-  },
-  searchCard: {
-    backgroundColor: '#131F30',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    padding: 10,
-    gap: 8,
-  },
-  searchTopRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    backgroundColor: '#0C1524',
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.09)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 12,
   },
   searchActionBtn: {
     backgroundColor: '#6EE7B7',
@@ -1281,29 +853,6 @@ const styles = StyleSheet.create({
   filterChipTxtActive: {
     color: '#5CE1B8',
   },
-  emptyPrompt: {
-    flex: 1,
-    backgroundColor: '#131F30',
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-    gap: 6,
-  },
-  emptyPromptTitle: {
-    color: '#F8FAFC',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 14,
-  },
-  emptyPromptSub: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_400Regular',
-    fontSize: 11.5,
-    textAlign: 'center',
-    maxWidth: 420,
-  },
   list: { flex: 1 },
   listContent: { gap: 5, paddingBottom: 14 },
   empty: {
@@ -1329,18 +878,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
-  posBadge: {
-    width: 36,
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 4,
-    paddingVertical: 2,
-  },
-  posTxt: {
-    color: '#CBD5E1',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9.5,
-  },
   infoCol: { flex: 1, minWidth: 0 },
   nameTxt: {
     color: '#F8FAFC',
@@ -1351,12 +888,6 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     fontFamily: 'Outfit_400Regular',
     fontSize: 10,
-  },
-  ovrBox: { width: 32, alignItems: 'center' },
-  ovrTxt: {
-    color: '#5CE1B8',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 13,
   },
   feeTxt: {
     width: 62,
@@ -1386,9 +917,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     paddingHorizontal: 9,
     paddingVertical: 5,
-  },
-  scoutBtnPending: {
-    opacity: 0.6,
   },
   scoutBtnTxt: {
     color: '#38BDF8',
@@ -1458,20 +986,6 @@ const styles = StyleSheet.create({
     color: '#FACC15',
     fontFamily: 'Outfit_800ExtraBold',
     fontSize: 10,
-  },
-  foundRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
-    paddingTop: 6,
-    marginTop: 4,
-  },
-  foundName: {
-    color: '#E2E8F0',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 11,
   },
   offerCard: {
     flexDirection: 'row',

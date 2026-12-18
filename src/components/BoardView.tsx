@@ -1,3 +1,4 @@
+import { rounds } from '../data/world';
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoneyBRL } from '../engine/marketEngine';
@@ -137,7 +138,7 @@ export function BoardView({ team, season }: BoardViewProps) {
             <Text style={styles.objectiveSub}>
               Posição atual na {season.leagueName}: {currentPos}º lugar · Alvo: até{' '}
               {season.seasonObjective.targetMaxPos}º · Rodada{' '}
-              {Math.min(38,season.currentRound)}/38
+              {Math.min(rounds(season.leagueName),season.currentRound)}/{rounds(season.leagueName)}
             </Text>
           </View>
 
@@ -235,8 +236,7 @@ export function BoardView({ team, season }: BoardViewProps) {
               </Text>
             </View>
             <Text style={styles.finNote}>
-              Premiações: Copa do Brasil paga por fase avançada; Brasileirão
-              paga ao final da 38ª rodada.
+              A liga paga a premiação no fim da temporada. A Copa do Brasil paga por fase avançada.
             </Text>
           </View>
         </ScrollView>

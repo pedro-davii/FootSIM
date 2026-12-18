@@ -12,9 +12,11 @@ import {
   Outfit_900Black,
 } from '@expo-google-fonts/outfit';
 import { MainMenuScreen } from './src/screens/MainMenuScreen';
-import { CareerHomeScreen } from './src/screens/CareerHomeScreen';
+import { CareerHomeScreen, SaveStateContext } from './src/screens/CareerHomeScreen';
 import { Team } from './src/types/game';
 import { saveCareer, StoredCareer } from './src/storage/careerStorage';
+
+const CareerScreen = React.memo(CareerHomeScreen);
 
 interface ActiveCareerSession {
   team: Team;
@@ -90,6 +92,10 @@ export default function App() {
     }
   }, [flush]);
 
+  const backToMenu = useCallback(async () => {
+    if (await flush() && !pending.current) setActiveSession(null);
+  }, [flush]);
+
   if (!fontsLoaded) {
     return (
       <View style={styles.loading}>
@@ -102,16 +108,15 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="light" hidden />
       {activeSession ? (
-        <CareerHomeScreen
-          team={activeSession.team}
-          career={activeSession.career}
-          saveState={saveState}
-          retrySave={flush}
-          onCareerUpdated={handleCareerUpdated}
-          onBackToMenu={async () => {
-            if (await flush() && !pending.current) setActiveSession(null);
-          }}
-        />
+        <SaveStateContext.Provider value={saveState}>
+          <CareerScreen
+            team={activeSession.team}
+            career={activeSession.career}
+            retrySave={flush}
+            onCareerUpdated={handleCareerUpdated}
+            onBackToMenu={backToMenu}
+          />
+        </SaveStateContext.Provider>
       ) : (
         <MainMenuScreen
           onContinueCareer={(team, career) =>

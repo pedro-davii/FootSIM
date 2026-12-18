@@ -32,7 +32,10 @@ interface SquadViewProps extends ContractControls {
   suspendedIds: string[];
   injuries: Record<string, PlayerInjuryInfo>;
   transferListedIds?: string[];
+  saleOffers: import('../engine/transferMarketEngine').IncomingOffer[];
+  onSalePolicy:(id:string,mode:'list'|'block'|'normal',price?:number)=>void;
   comparePool?: PlayerWithMeta[];
+  adjustment?:number;
   loanListedIds?: string[];
   onListing: (id:string,loan:boolean)=>void;
   onRelease: (id:string,share:SettlementShare)=>void;
@@ -84,15 +87,15 @@ export function SquadView({
   yellowCards,
   suspendedIds,
   injuries,
-  transferListedIds = [],
+  transferListedIds = [],saleOffers,onSalePolicy,
   comparePool,
-  loanListedIds = [],
+  adjustment=0,loanListedIds = [],
   onListing,
   onRelease,
 }: SquadViewProps) {
   const [contracts, setContracts] = useState(true);
   const tableWidth = contracts ? 598 : 538;
-  const total = useMemo(() => payroll(roster), [roster]);
+  const total = useMemo(() => payroll(roster)+adjustment, [roster,adjustment]);
   const limit = wages.limits[team.id];
   const percentUsed = Math.min(100, 100*total/Math.max(limit,1));
   const deadline = Date.parse(date) + 60 * 86400000;
@@ -369,18 +372,20 @@ export function SquadView({
                 const expanded = contracts && expandedId===p.id;
                 const sale = listedSet.has(p.id);
                 const loan = loanListedIds.includes(p.id);
+                const pending=saleOffers.some(o=>o.playerId===p.id&&!o.isLoan&&o.decisionOn);
+                const negotiating=saleOffers.some(o=>o.playerId===p.id&&!o.isLoan);
                 return (
                   <View ref={expanded ? expandedRow : undefined} style={expanded && styles.expanded}
                     onLayout={expanded ? revealMenu : undefined}>
                     <PlayerRow p={p} contracts={contracts} expanded={expanded}
-                      isLoan={!!isLoan} sale={sale} loan={loan} isSusp={suspendedSet.has(p.id)}
+                      isLoan={!!isLoan} negotiating={negotiating} sale={sale} loan={loan} isSusp={suspendedSet.has(p.id)}
                       injury={injuries[p.id]} yellows={yellowCards[p.id] ?? 0}
                       expiring={expiring.has(p.id)} stats={playerStats[p.id]}
                       cond={playerCondition[p.id] ?? 100} onOpen={openPlayer}/>
                     {expanded && (
                       <View>
-                        {isLoan || !c ? <Text style={styles.sub}>Contrato sob controle do clube de origem.</Text> :
-                          <ContractMenu player={p} date={date} budget={budget} sale={sale} loan={loan}
+                        {pending?<Text style={styles.sub}>Aguardando acordo contratual. Acompanhe em Mercado › Negociações.</Text>:isLoan || !c ? <Text style={styles.sub}>Empréstimo em vigor. Acompanhe em Mercado › Empréstimos.</Text> :
+                          <ContractMenu onSalePolicy={onSalePolicy} player={p} date={date} budget={budget} sale={sale} loan={loan}
                             onRenew={()=>setNegotiatingId(p.id)} onListing={onListing} onRelease={onRelease}/>}
                       </View>
                     )}
@@ -405,12 +410,12 @@ function averageRating(stats?:PlayerSeasonStat) {
 
 // Ao alternar o menu, somente as linhas que mudaram precisam redesenhar os indicadores.
 const PlayerRow = React.memo(function PlayerRow({
-  p,contracts,expanded,isLoan,sale,loan,isSusp,injury,yellows,expiring,stats,cond,onOpen,
+  p,contracts,expanded,isLoan,negotiating,sale,loan,isSusp,injury,yellows,expiring,stats,cond,onOpen,
 }: {
   p:RosterPlayer;
   contracts:boolean;
   expanded:boolean;
-  isLoan:boolean;
+  isLoan:boolean; negotiating:boolean;
   sale:boolean;
   loan:boolean;
   isSusp:boolean;
@@ -451,7 +456,7 @@ const PlayerRow = React.memo(function PlayerRow({
         <View style={styles.playerInfo}>
           <Text style={styles.nameTxt} numberOfLines={1}>{!contracts && p.number != null ? '#'+p.number+'  ' : ''}{p.name}</Text>
           {contracts && c && <Text style={styles.role} numberOfLines={1}>
-            {isLoan ? 'Emprestado' : sale ? 'À venda' : loan ? 'Para empréstimo' : c.role}
+            {isLoan ? 'Emprestado' : negotiating?'Em negociação':c.requestedMove?'Pediu para sair':c.blocked?'Indisponível':sale ? 'À venda' : loan ? 'Para empréstimo' : c.role}
           </Text>}
         </View>
         {injury && (
