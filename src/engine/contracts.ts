@@ -299,6 +299,50 @@ export function acceptOutgoingLoan(s:SeasonState,offerId:string,clubName:string)
     transferListedIds:s.transferListedIds.filter(pid=>pid!==id)};
 }
 
+export function contractExpiryMilestoneNotice(
+  s: SeasonState,
+  dateIso: string,
+  userRoster: RosterPlayer[] = s.clubRosters[s.userTeamId] ?? []
+): SeasonState['newsFeed'][number] | null {
+  const yearStr = dateIso.slice(0, 4);
+  const seasonEnd = `${yearStr}-12-31`;
+  const midStart = `${yearStr}-06-25`;
+  const midEnd = `${yearStr}-07-15`;
+  const endStart = `${yearStr}-11-01`;
+
+  let stage: 'midyear' | 'endyear' | null = null;
+  if (dateIso >= midStart && dateIso <= midEnd) stage = 'midyear';
+  else if (dateIso >= endStart && dateIso <= seasonEnd) stage = 'endyear';
+  if (!stage) return null;
+
+  const id = `expiring-${stage}-${yearStr}`;
+  if (s.newsFeed.some((n) => n.id === id)) return null;
+
+  const soon = userRoster.filter(
+    (p) =>
+      p.contract?.clubId === s.userTeamId &&
+      p.contract.expires >= dateIso &&
+      p.contract.expires <= seasonEnd
+  );
+  if (!soon.length) return null;
+
+  return {
+    id,
+    date: dateIso,
+    round: s.currentRound,
+    category: 'contracts',
+    ...buildContractStory({
+      kind: 'expiring',
+      stage,
+      players: soon.map((p) => ({
+        name: p.name,
+        expiresFormatted: contractDate(p.contract!.expires),
+      })),
+      clubId: s.userTeamId,
+    }),
+  };
+}
+
 export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonState {
   const w=s.wages;
   const months=through.slice(0,4)===String(s.year) ? +through.slice(5,7)-1 : 12;
@@ -352,15 +396,9 @@ export function settleContracts(s:SeasonState, through=s.currentDateIso):SeasonS
     const left=w.limits[s.userTeamId]-wageAdjustment(s)-payroll(clubRosters[s.userTeamId]);
     notices.push({id:'wages-'+through,date:through,round:s.currentRound,category:'contracts',
       ...buildContractStory({kind:'wages',totalPaid:cost*due,roomLeft:left,clubId:s.userTeamId})});
-    const soon=clubRosters[s.userTeamId].filter(p=>p.contract?.clubId===s.userTeamId &&
-      Date.parse(p.contract.expires)-Date.parse(through)<60*86400000);
-    if (soon.length) notices.unshift({id:'expiring-'+through,date:through,round:s.currentRound,category:'contracts',
-      ...buildContractStory({
-        kind:'expiring',
-        players:soon.map(p=>({name:p.name,expiresFormatted:contractDate(p.contract!.expires)})),
-        clubId:s.userTeamId,
-      })});
   }
+  const milestone = contractExpiryMilestoneNotice(s, through, clubRosters[s.userTeamId]);
+  if (milestone) notices.unshift(milestone);
   if (released.length) notices.unshift({id:'contracts-'+through,date:through,round:s.currentRound,category:'contracts',
     ...buildContractStory({kind:'expired',names:released.map(p=>p.name),clubId:s.userTeamId})});
   return {...s,clubRosters,wages:{...w,paid,months:Math.max(w.months,months),nextExpiry:expiry(clubRosters)},

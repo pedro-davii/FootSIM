@@ -39,12 +39,12 @@ export function CupView({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TrophyIcon size={16} color="#FACC15" />
               <Text style={styles.sub}>
-                Campeão: {championTeam.name}
+                {cup.name} · Campeão: {championTeam.name}
               </Text>
             </View>
           ) : (
-            <Text style={styles.sub}>{cup.userEliminated ? 'Eliminado' : !entry ? 'Não classificado' :
-              'Entrada · ' + entry}  ·  {cup.stage}</Text>
+            <Text style={styles.sub}>{cup.name} · {cup.userEliminated ? 'Eliminado' : !entry ? 'Não classificado' :
+              'Entrada · ' + entry} · {cup.stage}</Text>
           )}
 
           {pendingCupStage && (

@@ -1,18 +1,25 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { reais } from '../engine/contracts';
-import { formatMoneyBRL } from '../engine/marketEngine';
+import { formatLeagueMoney, formatLeagueSalary } from '../data/world';
 
-export function MarketFunds({ room, available }: { room: number; available: number }) {
+export function MarketFunds({
+  room,
+  available,
+  leagueName,
+}: {
+  room: number;
+  available: number;
+  leagueName?: string;
+}) {
   return (
     <View style={styles.funds}>
       <View style={styles.budgetPill}>
         <Text style={styles.budgetLabel}>FOLHA LIVRE / MÊS</Text>
-        <Text style={styles.budgetVal}>{reais(room)}</Text>
+        <Text style={styles.budgetVal}>{formatLeagueSalary(room, leagueName)}</Text>
       </View>
       <View style={styles.budgetPill}>
         <Text style={styles.budgetLabel}>CAIXA LIVRE</Text>
-        <Text style={styles.budgetVal}>{formatMoneyBRL(available)}</Text>
+        <Text style={styles.budgetVal}>{formatLeagueMoney(available, leagueName)}</Text>
       </View>
     </View>
   );

@@ -1073,11 +1073,14 @@ test('jogadores envelhecem na data exata do aniversário sem duplicar na virada 
   const onBirthday=engine.advanceOneDay(before);
   assert.equal(onBirthday.nextSeason.clubRosters[id].find(p=>p.id===target.id).age,baseAge+1);
   // Na virada de dez/Y para jan/(Y+1), quem já fez aniversário em maio NÃO soma outro ano.
-  const endOfYear={...onBirthday.nextSeason,currentDateIso:y+'-12-10',isFinished:true};
+  const endOfYear={...onBirthday.nextSeason,currentDateIso:y+'-12-10',isFinished:true,
+    standings:s.standings.map(r=>({...r,played:38})),
+    otherStandings:s.otherStandings.map(r=>({...r,played:38}))};
   const nextYear=engine.startNextSeason(endOfYear);
   assert.equal(nextYear.clubRosters[id].find(p=>p.id===target.id).age,baseAge+1);
   assert.ok(nextYear.careerHistory[0].leagueChampionId);
-  assert.ok(nextYear.careerHistory[0].otherLeagueChampionId);
+  assert.equal(nextYear.careerHistory[0].otherLeagueChampionId,endOfYear.otherStandings[0].clubId);
+  assert.equal(nextYear.careerHistory[0].champions['Premier League'],undefined);
 });
 
 test('notícias de janela, definição matemática e clássico usam portais com identidade própria',()=>{
@@ -1331,7 +1334,7 @@ test('relatório libera proposta imediata sem e-mail ou pausa extra',()=>{
 
 test('no fechamento da janela, recusa, multa e contrato podem ocorrer no mesmo dia',()=>{
   const {s,p,seller,bid,info}=negotiationFixture();
-  const date=s.year+'-03-14';
+  const date=s.year+'-03-03';
   const last={...s,currentDateIso:date};
   const send=(state,stage,terms)=>deals.submitBid(state,p.id,seller,{stage,terms});
   const refused=send(last,'club',{...bid,fee:.1}).season;
@@ -1345,7 +1348,7 @@ test('no fechamento da janela, recusa, multa e contrato podem ocorrer no mesmo d
   const signed=send(ready,'confirm');
   assert.ok(signed.done);
   assert.equal(signed.season.currentDateIso,date);
-  assert.ok(send({...last,currentDateIso:s.year+'-03-15'},'club',bid).error);
+  assert.ok(send({...last,currentDateIso:s.year+'-03-04'},'club',bid).error);
 });
 
 test('proposta já enviada em save antigo mantém o prazo e valida o vendedor',()=>{
@@ -1563,9 +1566,9 @@ test('lista de interesses gera alerta sem proposta do usuário e o prazo respeit
   }
   assert.ok(state.competitions[p.id]);
   assert.equal(state.negotiations?.[p.id],undefined);
-  assert.equal(races.deadline('2027-03-13'),'2027-03-14');
-  assert.equal(races.deadline('2027-08-14'),'2027-08-14');
-  assert.equal(races.deadline('2027-08-14',true),'2027-08-17');
+  assert.equal(races.deadline('2027-03-02'),'2027-03-03');
+  assert.equal(races.deadline('2027-09-02'),'2027-09-02');
+  assert.equal(races.deadline('2027-09-02',true),'2027-09-05');
 });
 
 const sales=require('../src/engine/sales.ts');
@@ -1669,7 +1672,7 @@ test('bloqueio, preço pedido e oferta baixa sem punição',()=>{
 test('prazo acelerado, falta de orçamento e opção alternativa do comprador',()=>{
  const {s,offers,buyers,p}=saleFixture();
  s.incomingOffers=[offers[0]];
- const last=sales.respondSale({...s,currentDateIso:s.year+'-03-14'},offers[0].id,'accept');
+ const last=sales.respondSale({...s,currentDateIso:s.year+'-03-03'},offers[0].id,'accept');
  assert.equal(last.incomingOffers.length,0);
  const broke=sales.respondSale({...s,aiBudgets:{...s.aiBudgets,[buyers[0]]:0}},offers[0].id,'accept');
  assert.equal(broke.incomingOffers.length,0);
@@ -1686,7 +1689,7 @@ test('prazo acelerado, falta de orçamento e opção alternativa do comprador',(
 
 test('último dia da janela permite autorizar dois compradores antes da decisão',()=>{
  const {s,p,offers}=saleFixture();
- s.currentDateIso=s.year+'-08-14';
+ s.currentDateIso=s.year+'-09-02';
  const first=sales.respondSale(s,offers[0].id,'accept');
  assert.equal(first.incomingOffers[0].decisionOn,s.currentDateIso);
  assert.equal(first.transfers.length,0);
@@ -2001,4 +2004,189 @@ test('IA fecha troca entre clubes, mantém o usuário de fora e protege atletas 
  assert.equal(result.budgets[id],s.aiBudgets[id]);
  const pendingOffers=[{fromClubId:other.sellerId,amount:1,exchanges:[{id:other.playerId}]}];
  for(let i=0;i<10;i++)assert.ok(!market.simulateAiToAiTransfers({...options,pendingOffers}).newTransfers.some(t=>t.playerId===other.playerId));
+});
+
+test('temporada europeia segue calendário real (ago-mai), Winterpause na Bundesliga e seasonLabel YYYY/YY',()=>{
+  const world=require('../src/data/world.ts');
+  const pl=engine.createSeason('arsenal',2027);
+  assert.equal(pl.leagueName,'Premier League');
+  assert.equal(pl.currentDateIso,'2027-08-11');
+  assert.equal(engine.getRoundDateIso(1,2027,'Premier League'),'2027-08-15');
+  assert.equal(engine.getRoundDateIso(38,2027,'Premier League'),'2028-05-22');
+  assert.equal(world.seasonLabel(2027,'Premier League'),'2027/28');
+  assert.equal(world.seasonLabel(2027,'Série A'),'2027');
+
+  const buli=engine.createSeason('bayern-de-munique',2027);
+  assert.equal(buli.leagueName,'Bundesliga');
+  assert.equal(engine.getRoundDateIso(1,2027,'Bundesliga'),'2027-08-22');
+  const r17=engine.getRoundDateIso(17,2027,'Bundesliga');
+  const r18=engine.getRoundDateIso(18,2027,'Bundesliga');
+  assert.ok(r17.startsWith('2027-12-'), `expected R17 in Dec, got ${r17}`);
+  assert.ok(r18.startsWith('2028-01-'), `expected R18 in Jan after Winterpause, got ${r18}`);
+  assert.ok(engine.diffDaysIso(r17,r18)>=18, 'Winterpause should span >= 18 days');
+  assert.equal(engine.getRoundDateIso(34,2027,'Bundesliga'),'2028-05-15');
+});
+
+test('copas nacionais europeias (FA Cup, Copa del Rey, DFB-Pokal) são jogáveis pelo usuário',()=>{
+  const pl=engine.createSeason('arsenal',2027);
+  assert.equal(pl.cup.name,'FA Cup');
+  assert.equal(pl.cup.userEliminated,false);
+  assert.equal(pl.cup.stage,'Preliminar');
+
+  const laLiga=engine.createSeason('barcelona',2027);
+  assert.equal(laLiga.cup.name,'Copa del Rey');
+  assert.equal(laLiga.cup.userEliminated,false);
+  assert.ok(laLiga.cup.stageOrder.includes('Semifinal · ida'));
+  assert.ok(laLiga.cup.stageOrder.includes('Semifinal · volta'));
+
+  const buli=engine.createSeason('bayern-de-munique',2027);
+  assert.equal(buli.cup.name,'DFB-Pokal');
+  assert.equal(buli.cup.userEliminated,false);
+  assert.equal(buli.cup.matches.filter(m=>m.stage==='Preliminar').length,2);
+});
+
+test('janelas de transferências reais no Brasil (CBF) e na Europa (UEFA)',()=>{
+  const tm=require('../src/engine/transferMarketEngine.ts');
+  // Brasil: 03/01-03/03 e 10/07-02/09
+  assert.equal(tm.getTransferWindowStatus(1,2027,'2027-01-02','Série A').isOpen,false);
+  assert.equal(tm.getTransferWindowStatus(1,2027,'2027-01-03','Série A').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(5,2027,'2027-03-03','Série A').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(5,2027,'2027-03-04','Série A').isOpen,false);
+  assert.equal(tm.getTransferWindowStatus(18,2027,'2027-07-10','Série A').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(24,2027,'2027-09-02','Série A').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(24,2027,'2027-09-03','Série A').isOpen,false);
+  // Europa: 01/01-31/01 e 15/06-31/08
+  assert.equal(tm.getTransferWindowStatus(1,2027,'2027-08-31','Premier League').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(2,2027,'2027-09-01','Premier League').isOpen,false);
+  assert.equal(tm.getTransferWindowStatus(18,2027,'2028-01-15','Premier League').isOpen,true);
+  assert.equal(tm.getTransferWindowStatus(20,2027,'2028-02-01','Premier League').isOpen,false);
+  assert.equal(tm.getTransferWindowStatus(38,2027,'2028-06-15','La Liga').isOpen,true);
+  assert.equal(races.deadline('2028-01-30',false,'Premier League'),'2028-01-31');
+});
+
+test('calendário avança continuamente dia a dia na virada de dezembro para janeiro sem travar',()=>{
+  const s=engine.createSeason('flamengo',2027);
+  let cur={...s,isFinished:true,pendingCupStage:null,currentRound:38,currentDateIso:'2027-12-29'};
+  const dates=[];
+  for(let i=0;i<10;i++){
+    const step=engine.advanceOneDay(cur);
+    cur=step.nextSeason;
+    dates.push(cur.currentDateIso);
+  }
+  assert.equal(dates[0],'2027-12-30');
+  assert.equal(dates[1],'2027-12-31');
+  assert.equal(dates[2],'2028-01-01');
+  assert.equal(dates[7],'2028-01-06');
+  // Para exatamente no início da pré-temporada seguinte (2028-01-06)
+  assert.equal(dates[9],'2028-01-06');
+  const next=engine.startNextSeason(cur);
+  assert.equal(next.currentDateIso,'2028-01-06');
+});
+
+test('ambientação europeia: clássicos, moedas regionais e portais europeus',()=>{
+  const world=require('../src/data/world.ts');
+  const news=require('../src/engine/news.ts');
+  assert.equal(news.getDerbyName('barcelona','real-madrid'),'El Clásico');
+  assert.equal(news.getDerbyName('bayern-de-munique','borussia-dortmund'),'Der Klassiker');
+  assert.equal(news.getDerbyName('arsenal','tottenham'),'North London Derby');
+  assert.ok(world.formatLeagueMoney(25,'Premier League').startsWith('£'));
+  assert.ok(world.formatLeagueMoney(25,'La Liga').startsWith('€'));
+  assert.ok(world.formatLeagueMoney(25,'Série A').startsWith('R$'));
+  const story=news.buildMatchStory({
+    userTeamName:'Arsenal',userTeamId:'arsenal',opponentName:'Tottenham',opponentShort:'TOT',
+    opponentId:'tottenham',isHome:true,result:'V',score:'3-1',userGoals:3,oppGoals:1,
+    goalScorers:['Saka 12\''],round:5,position:1,points:15,leagueName:'Premier League'
+  });
+  assert.ok(['Sky Sports','BBC Sport','The Athletic','ESPN'].includes(story.source), `unexpected source: ${story.source}`);
+});
+
+test('ligas paralelas aguardam sua próxima abertura real sem pré-simular rodadas aleatórias',()=>{
+  const div=require('../src/engine/divisions.ts');
+  // 1. Carreira na Europa começando em 11/08/2027: Brasileirão aguarda janeiro/2028 (0 jogos em 2027)
+  const pl=engine.createSeason('arsenal',2027);
+  assert.equal(pl.currentDateIso,'2027-08-11');
+  assert.equal(pl.standings[0].played,0);
+  assert.equal(div.leagueData(pl,'La Liga').standings[0].played,0);
+  const brA=div.leagueData(pl,'Série A');
+  const brB=div.leagueData(pl,'Série B');
+  assert.equal(brA.year,2028);
+  assert.equal(brA.standings[0].played,0);
+  assert.equal(brB.year,2028);
+  assert.equal(brB.standings[0].played,0);
+
+  // Em 10/01/2028 (data real da R1 do Brasileirão 2028), Série A e Série B começam automaticamente!
+  let janPl={...pl,currentDateIso:'2028-01-09',currentRound:21};
+  janPl=engine.advanceOneDay(janPl).nextSeason; // 2028-01-10
+  assert.equal(janPl.year,2027);
+  assert.equal(div.leagueData(janPl,'Série A').year,2028);
+  assert.equal(div.leagueData(janPl,'Série A').standings[0].played,1);
+  assert.equal(div.leagueData(janPl,'Série B').standings[0].played,1);
+
+  // 2. Carreira no Brasil começando em 06/01/2027: Europa aguarda agosto/2027 (2027/28, 0 jogos em jan)
+  const br=engine.createSeason('flamengo',2027);
+  assert.equal(br.currentDateIso,'2027-01-06');
+  assert.equal(br.standings[0].played,0);
+  assert.equal(div.leagueData(br,'Série B').standings[0].played,0);
+  const euPL=div.leagueData(br,'Premier League');
+  const euBuli=div.leagueData(br,'Bundesliga');
+  assert.equal(euPL.year,2027);
+  assert.equal(euPL.standings[0].played,0);
+  assert.equal(euBuli.year,2027);
+  assert.equal(euBuli.standings[0].played,0);
+
+  // Em 15/08/2027 (data real da R1 da PL/La Liga 2027/28), Europa abre oficialmente!
+  let augBr={...br,currentDateIso:'2027-08-14',currentRound:26};
+  augBr=engine.advanceOneDay(augBr).nextSeason; // 2027-08-15
+  assert.equal(div.leagueData(augBr,'Premier League').standings[0].played,1);
+  assert.equal(div.leagueData(augBr,'La Liga').standings[0].played,1);
+  assert.equal(div.leagueData(augBr,'Bundesliga').standings[0].played,0); // Bundesliga abre em 22/08
+});
+
+test('playoffs paralelos não somam pontos e quatro clubes sobem no Brasil durante a temporada inglesa',()=>{
+  const {leagueData,completedLeague,promoted}=require('../src/engine/divisions.ts');
+  const pl=engine.createSeason('arsenal',2028);
+  // A carreira começou um ano antes, com as ligas brasileiras abertas em janeiro.
+  const s={...pl,currentDateIso:'2028-12-29',currentRound:21,otherLeagueYear:2028,
+    parallel:{...pl.parallel,'Série B':{...pl.parallel['Série B'],year:2028}}};
+  const dec=engine.advanceOneDay(s).nextSeason;
+  const lower=leagueData(dec,'Série B');
+  assert.ok(lower.standings.every(r=>r.played===38));
+  assert.equal(lower.fixtures.filter(f=>f.round>38&&f.played).length,4);
+  const up=promoted(lower.standings,lower.fixtures);
+  assert.equal(up.length,4);
+  const jan=engine.advanceOneDay({...dec,currentDateIso:'2028-12-31'}).nextSeason;
+  assert.equal(jan.otherLeagueYear,2029);
+  assert.deepEqual(new Set(jan.otherStandings.map(r=>r.clubId)),new Set([...dec.otherStandings.slice(0,16).map(r=>r.clubId),...up]));
+  assert.equal(completedLeague(jan,'Série A').id,dec.otherStandings[0].clubId);
+  assert.equal(completedLeague(jan,'Série B').year,2028);
+  assert.equal(completedLeague(jan,'La Liga'),undefined);
+});
+test('dias sem jogos preservam as tabelas e a migração inclui os clubes europeus sem substituir o elenco salvo',()=>{
+  const s=fresh();
+  const old={...s,parallel:undefined,clubRosters:Object.fromEntries(Object.entries(s.clubRosters).filter(([id])=>!require('../src/data/world.ts').europeLeague(id)))};
+  const loaded=engine.ensureSeasonExtras(old);
+  assert.equal(Object.keys(loaded.clubRosters).length,98);
+  assert.deepEqual(loaded.clubRosters[id].map(p=>p.id),s.clubRosters[id].map(p=>p.id));
+  const next=engine.advanceOneDay(loaded).nextSeason;
+  assert.equal(next.parallel,loaded.parallel);
+});
+test('virada europeia conserva os campeões nas três ligas e não premia o líder parcial do Brasil',()=>{
+  const {buildBestSquadFromRoster}=require('../src/data/squadMock.ts');
+  for(const team of ['arsenal','barcelona','bayern-de-munique']){
+    let s=engine.createSeason(team);
+    for(let n=0;!s.isFinished||s.pendingCupStage;n++){
+      assert.ok(n<55);
+      const squad=buildBestSquadFromRoster(s.clubRosters[team],s.playerCondition);
+      s=engine.simulateSingleNextMatch(s,{...squad,formation:'4-3-3',tacticalStyle:'Equilibrado'}).nextSeason;
+    }
+    assert.ok(s.cup.championId,team);
+    assert.ok(s.standings.every(r=>r.played===(s.leagueName==='Bundesliga'?34:38)));
+    const next=engine.startNextSeason(s);
+    const entry=next.careerHistory[0];
+    assert.deepEqual(Object.keys(entry.champions).sort(),['Bundesliga','La Liga','Premier League']);
+    assert.equal(entry.champions[s.leagueName],s.standings[0].clubId);
+    assert.equal(next.otherLeagueYear,2028);
+    assert.ok(next.otherStandings[0].played>s.otherStandings[0].played);
+    assert.equal(next.leagueName,s.leagueName);
+  }
 });

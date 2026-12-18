@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { SeasonState } from '../engine/seasonEngine';
+import { isEuropeanLeague, nationalCupName, seasonLabel } from '../data/world';
 import { Team } from '../types/game';
 import { TeamCrest } from './TeamCrest';
 
@@ -130,30 +131,37 @@ function CupTrophySvg({ unlocked, size = 76 }: { unlocked: boolean; size?: numbe
 }
 
 export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
+  const leagueTitle = isEuropeanLeague(season.leagueName)
+    ? season.leagueName
+    : 'Campeonato Brasileiro';
+  const cupTitle = season.cup.name || nationalCupName(season.leagueName);
+
   const { leagueYears, cupYears } = useMemo(() => {
-    const lYears: number[] = [];
-    const cYears: number[] = [];
+    const lYears: string[] = [];
+    const cYears: string[] = [];
 
     for (const h of season.careerHistory) {
+      const lbl = seasonLabel(h.year, h.leagueName);
       if (h.trophies.some((t) => t.startsWith('Brasileirão') || (!!h.leagueName && t.startsWith(h.leagueName)))) {
-        lYears.push(h.year);
+        lYears.push(lbl);
       }
-      if (h.trophies.some((t) => t.startsWith('Copa do Brasil'))) {
-        cYears.push(h.year);
+      if (h.trophies.some((t) => t.startsWith('Copa do Brasil') || t.startsWith('FA Cup') || t.startsWith('Copa del Rey') || t.startsWith('DFB-Pokal'))) {
+        cYears.push(lbl);
       }
     }
 
     // Também inclui Copa já vencida na temporada atual em andamento!
+    const curLabel = seasonLabel(season.year, season.leagueName);
     if (
       season.cup.stage === 'Encerrada' &&
       season.cup.championId === team.id &&
-      !cYears.includes(season.year)
+      !cYears.includes(curLabel)
     ) {
-      cYears.unshift(season.year);
+      cYears.unshift(curLabel);
     }
 
     return { leagueYears: lYears, cupYears: cYears };
-  }, [season.careerHistory, season.cup, season.year, team.id]);
+  }, [season.careerHistory, season.cup, season.year, season.leagueName, team.id]);
 
   const totalTrophies = leagueYears.length + cupYears.length;
 
@@ -191,7 +199,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
             ]}
           >
             <LeagueTrophySvg unlocked={leagueYears.length > 0} size={82} />
-            <Text style={styles.trophyName}>Campeonato Brasileiro</Text>
+            <Text style={styles.trophyName}>{leagueTitle}</Text>
             <Text
               style={[
                 styles.trophyCount,
@@ -214,7 +222,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
             ]}
           >
             <CupTrophySvg unlocked={cupYears.length > 0} size={82} />
-            <Text style={styles.trophyName}>Copa do Brasil</Text>
+            <Text style={styles.trophyName}>{cupTitle}</Text>
             <Text
               style={[
                 styles.trophyCount,
@@ -242,7 +250,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
 
           {season.careerHistory.length === 0 ? (
             <Text style={styles.emptyTxt}>
-              Sua primeira temporada ({season.year}) está em andamento. Ao
+              Sua primeira temporada ({seasonLabel(season.year, season.leagueName)}) está em andamento. Ao
               encerrar a temporada, sua campanha e taças ficarão eternizadas
               aqui!
             </Text>
@@ -253,7 +261,7 @@ export function TrophyRoomView({ team, season }: TrophyRoomViewProps) {
                 return (
                   <View key={h.year} style={styles.historyRow}>
                     <View style={styles.yearBadge}>
-                      <Text style={styles.yearTxt}>{h.year}</Text>
+                      <Text style={styles.yearTxt}>{seasonLabel(h.year, h.leagueName)}</Text>
                     </View>
 
                     <View style={styles.histMain}>

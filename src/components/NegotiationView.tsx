@@ -65,7 +65,7 @@ export function NegotiationView({ season: s, player: p, seller, clubName, onUpda
   const blocked = closed && (playerStage || draft.mode !== 'clause');
   const terms = talk?.club ?? draft;
   const loan = terms.mode === 'loan';
-  const open = free || getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen;
+  const open = free || getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen;
   const funds = commitments(s, p.id);
   const payrollRoom = s.wages.limits[s.userTeamId] - wageAdjustment(s) - payroll(s.clubRosters[s.userTeamId]);
   const room = payrollRoom - funds.wages;

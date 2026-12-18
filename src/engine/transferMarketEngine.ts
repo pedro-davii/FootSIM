@@ -1,3 +1,4 @@
+import { isEuropeanLeague } from '../data/world';
 import { getDerbyName } from './news';
 import { payroll, salaryAsk, sign, signPart } from './contracts';
 import { Team } from '../types/game';
@@ -136,46 +137,102 @@ export interface TransferWindowStatus {
 }
 
 /**
- * Mapeia a rodada (1..38) para uma data real no calendário anual:
- * R1 = 10 JAN -> R38 = 06 DEZ (~9 dias por rodada).
- * Assim as janelas reais (01 JAN–14 MAR e 14 JUL–14 AGO) funcionam por DATA!
+ * Mapeia a rodada para uma data real no calendário da liga:
+ * - Brasil (Série A / B): R1 = 10 Jan -> R38 = 06 Dez (ano civil YYYY)
+ * - Premier League / La Liga (38 rodadas): R1 = 15 Ago YYYY -> R38 = 23 Mai (YYYY+1)
+ * - Bundesliga (34 rodadas): R1 = 22 Ago YYYY -> R17 = 19 Dez (Winterpause) -> R18 = 10 Jan -> R34 = 16 Mai (YYYY+1)
  */
-export function getSeasonDateForRound(round: number, year: number): Date {
-  const start = new Date(year, 0, 10); // 10 de Janeiro
+export function getSeasonDateForRound(
+  round: number,
+  year: number,
+  leagueName?: string
+): Date {
+  if (leagueName === 'Bundesliga') {
+    const clamped = Math.max(1, round);
+    if (clamped <= 17) {
+      const start = new Date(year, 7, 22, 12, 0, 0); // 22 Ago
+      start.setDate(start.getDate() + Math.round(((clamped - 1) * 119) / 16));
+      return start;
+    }
+    const resume = new Date(year + 1, 0, 10, 12, 0, 0); // 10 Jan após Winterpause
+    resume.setDate(resume.getDate() + Math.round(((clamped - 18) * 126) / 16));
+    return resume;
+  }
+  if (isEuropeanLeague(leagueName)) {
+    const start = new Date(year, 7, 15, 12, 0, 0); // 15 Ago
+    const offsetDays = Math.round((Math.max(0, round - 1) * 281) / 37);
+    start.setDate(start.getDate() + offsetDays);
+    return start;
+  }
+  const start = new Date(year, 0, 10, 12, 0, 0); // 10 de Janeiro
   const offsetDays = Math.max(0, round - 1) * 9;
   start.setDate(start.getDate() + offsetDays);
   return start;
 }
 
 /**
- * Janelas oficiais por DATA:
- * - 1ª Janela: 01 de Janeiro até 14 de Março
- * - 2ª Janela: 14 de Julho até 14 de Agosto
+ * Janelas oficiais por DATA real:
+ * - Brasil (CBF): 03 Jan – 03 Mar e 10 Jul – 02 Set
+ * - Europa (PL / La Liga / Bundesliga): 01 Jan – 31 Jan e 15 Jun – 31 Ago
  */
-export function getTransferWindowStatusForDate(d: Date): TransferWindowStatus {
+export function getTransferWindowStatusForDate(
+  d: Date,
+  leagueName?: string
+): TransferWindowStatus {
   const year = d.getFullYear();
-  const m = d.getMonth() + 1; // 1..12
+  const m = d.getMonth() + 1;
   const day = d.getDate();
-  const md = m * 100 + day; // ex: 314 = 14 MAR, 714 = 14 JUL, 814 = 14 AGO
+  const md = m * 100 + day;
 
-  if (md >= 101 && md <= 314) {
+  if (isEuropeanLeague(leagueName)) {
+    if (md >= 101 && md <= 131) {
+      return {
+        isOpen: true,
+        label: 'Janela de Inverno (01 Jan – 31 Jan)',
+        nextWindowLabel: 'Fecha em 31 Jan',
+        dateObj: d,
+      };
+    }
+    if (md >= 615 && md <= 831) {
+      return {
+        isOpen: true,
+        label: 'Janela de Verão (15 Jun – 31 Ago)',
+        nextWindowLabel: 'Fecha em 31 Ago',
+        dateObj: d,
+      };
+    }
+    const nextLabel =
+      md < 615 ? 'Reabre em 15 Jun' : `Reabre em 01 Jan ${year + 1}`;
     return {
-      isOpen: true,
-      label: 'Janela Aberta (01 Jan – 14 Mar)',
-      nextWindowLabel: 'Fecha em 14 Mar',
+      isOpen: false,
+      label: 'Janela Fechada',
+      nextWindowLabel: nextLabel,
       dateObj: d,
     };
   }
-  if (md >= 714 && md <= 814) {
+
+  if (md >= 103 && md <= 303) {
     return {
       isOpen: true,
-      label: 'Janela Aberta (14 Jul – 14 Ago)',
-      nextWindowLabel: 'Fecha em 14 Ago',
+      label: 'Janela Aberta (03 Jan – 03 Mar)',
+      nextWindowLabel: 'Fecha em 03 Mar',
+      dateObj: d,
+    };
+  }
+  if (md >= 710 && md <= 902) {
+    return {
+      isOpen: true,
+      label: 'Janela Aberta (10 Jul – 02 Set)',
+      nextWindowLabel: 'Fecha em 02 Set',
       dateObj: d,
     };
   }
   const nextLabel =
-    md < 714 ? 'Reabre em 14 Jul' : `Reabre em 01 Jan ${year + 1}`;
+    md < 103
+      ? 'Reabre em 03 Jan'
+      : md < 710
+      ? 'Reabre em 10 Jul'
+      : `Reabre em 03 Jan ${year + 1}`;
   return {
     isOpen: false,
     label: 'Janela Fechada',
@@ -184,19 +241,29 @@ export function getTransferWindowStatusForDate(d: Date): TransferWindowStatus {
   };
 }
 
+export function transferWindowCloseIso(dateIso: string, leagueName?: string): string {
+  const year = dateIso.slice(0, 4);
+  const md = Number(dateIso.slice(5, 7)) * 100 + Number(dateIso.slice(8, 10));
+  if (isEuropeanLeague(leagueName)) {
+    return md < 600 ? `${year}-01-31` : `${year}-08-31`;
+  }
+  return md < 700 ? `${year}-03-03` : `${year}-09-02`;
+}
+
 export function getTransferWindowStatus(
   round: number,
   year: number,
-  currentDateIso?: string
+  currentDateIso?: string,
+  leagueName?: string
 ): TransferWindowStatus {
   let d: Date;
   if (currentDateIso && /^\d{4}-\d{2}-\d{2}$/.test(currentDateIso)) {
     const [y, mo, da] = currentDateIso.split('-').map(Number);
     d = new Date(y, mo - 1, da, 12, 0, 0);
   } else {
-    d = getSeasonDateForRound(round, year);
+    d = getSeasonDateForRound(round, year, leagueName);
   }
-  return getTransferWindowStatusForDate(d);
+  return getTransferWindowStatusForDate(d, leagueName);
 }
 
 function hashStr(str: string): number {

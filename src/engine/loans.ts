@@ -14,7 +14,7 @@ import { money, ending, parentLoan, forwarded, wage, wageAdjustment, futureCash 
 import { addDaysIso } from './calendarDates';
 
 const name = (id: string) => getTeamById(id).name;
-const open = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen;
+const open = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen;
 const tenth = (x: number) => Math.round(x * 10) / 10;
 const rank = (r: LoanTerms['role']) => roles.indexOf(r);
 export const targets = { Essencial: 75, Titular: 60, Rotação: 35, Reserva: 15, Promessa: 10 };

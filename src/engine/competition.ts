@@ -8,7 +8,7 @@ import type { PersonalTerms } from './negotiations';
 import { limitNews } from './news';
 import { negotiationProfile, respondPlayer, roles } from './playerTerms';
 import type { SeasonState } from './seasonEngine';
-import { computeReleaseClause, getTransferWindowStatus, profile, recruitment } from './transferMarketEngine';
+import { computeReleaseClause, getTransferWindowStatus, profile, recruitment, transferWindowCloseIso } from './transferMarketEngine';
 
 export interface RivalBid {
   buyer: string;
@@ -29,10 +29,10 @@ function roll(key: string) {
   return (h >>> 0) / 4294967296;
 }
 const windowKey = (s: SeasonState) => s.year + (s.currentDateIso.slice(5, 7) < '07' ? '-1' : '-2');
-const isOpen = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen;
-export function deadline(date: string, free = false) {
+const isOpen = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen;
+export function deadline(date: string, free = false, leagueName?: string) {
   const until = addDaysIso(date, 3);
-  const last = date.slice(0, 4) + (date.slice(5, 7) < '07' ? '-03-14' : '-08-14');
+  const last = transferWindowCloseIso(date, leagueName);
   return free || until < last ? until : last;
 }
 const price = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -115,7 +115,7 @@ export function findCompetition(s: SeasonState, p: RosterPlayer, seller: string)
   const bids = candidates
     .sort((a, b) => b.fee - a.fee || b.interest - a.interest)
     .slice(0, roll(key + 'two') < 0.28 ? 2 : 1);
-  return { seller, playerName: p.name, bids, until: deadline(s.currentDateIso) };
+  return { seller, playerName: p.name, bids, until: deadline(s.currentDateIso, false, s.leagueName) };
 }
 
 export function utility(p: RosterPlayer, terms: PersonalTerms, interest: number, personality: string) {

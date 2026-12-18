@@ -1,5 +1,13 @@
-import {europeanTeams,europeLeague,rounds,leagues,calendarRound} from '../data/world';
-import {WORLD,LeagueData,leagueData} from './divisions';
+import {
+  europeanTeams,
+  europeLeague,
+  rounds,
+  leagues,
+  isEuropeanLeague,
+  nationalCupName,
+  seasonLabel,
+  activeSeasonYearForDate,
+} from '../data/world';
 import {aiExchangePlanner} from './aiExchanges';
 import {loanStep,settleLoans,trackLoans,loanTraining} from './loans';
 import {eligible,futureCash,wageAdjustment} from './loanLedger';
@@ -9,7 +17,7 @@ import { inExchange,incomingHistory } from './marketLedger';
 import { expireReports, replenish, reportDates } from './scouting';
 import { addDaysIso,parseDateIso,toDateIso } from './calendarDates';
 import { deliverReplies } from './negotiations';
-import { setupContracts, settleContracts, Payroll } from './contracts';
+import { setupContracts, settleContracts, contractExpiryMilestoneNotice, Payroll } from './contracts';
 import {
   buildBoardStory,
   buildClinchStory,
@@ -33,7 +41,7 @@ import {
 } from './news';
 import { AI_CLUB_STYLES } from './matchBalance';
 import { resolveLineup } from './lineup';
-import { CLUBS, getTeamById, legacyCupRoster, nextTopFlight, playoffFixtures, SERIE_A_TEAMS, SERIE_B_TEAMS } from './divisions';
+import { WORLD, LeagueData, leagueData, completedLeague, CLUBS, getTeamById, legacyCupRoster, nextTopFlight, playoffFixtures, SERIE_A_TEAMS, SERIE_B_TEAMS } from './divisions';
 import { buildBestSquadFromRoster } from '../data/squadMock';
 import { Team } from '../types/game';
 import { MatchState, TeamLineupConfig } from '../types/match';
@@ -81,7 +89,7 @@ import {
   simulateAiToAiTransfers,
 } from './transferMarketEngine';
 import {
-  createCup, repairCup, cupStages, eligibleStage, isFirstLeg,
+  createCup, createEuropeanCup, repairCup, cupStages, eligibleStage, isFirstLeg,
   CUP_SCHEDULE_AFTER_ROUND,
   CupStage,
   CupState,
@@ -144,6 +152,7 @@ export interface SeasonHistoryEntry {
   leagueChampion: string;
   leagueChampionId?: string;
   champions?:Record<string,string>;
+  championYears?:Record<string,number>;
   otherLeagueName?: string;
   otherLeagueChampion?: string;
   otherLeagueChampionId?: string;
@@ -217,6 +226,8 @@ export interface SeasonState {
   currentDateIso: string;
   isFinished: boolean;
   parallel?:Record<string,LeagueData>;
+  otherLeagueYear?: number;
+  otherLastChampionId?: string;
   otherFixtures: Fixture[];
   otherStandings: StandingEntry[];
   fixtures: Fixture[];
@@ -469,26 +480,290 @@ function objectiveFor(roster: RosterPlayer[], league: string) {
     : { label: 'Metade superior da Série B', targetMaxPos: 10 };
 }
 
-function buildParallel(own:string,second:string[],playedThrough=0,rosters?:SeasonState['clubRosters']){
-  const result:Record<string,LeagueData>={};
-  for(const name of leagues){
-    if(name===own||name==='Série A'||(name==='Série B'&&own==='Série A'))continue;
-    const ids=name==='Série B'?second:europeanTeams.filter(t=>t.league===name).map(t=>t.id);
-    const fixtures=generateDoubleRoundRobin(ids);
-    const rows=new Map(initialTable(ids).map(r=>[r.clubId,r]));
-    if(rosters&&playedThrough>0){
-      const inputs=new Map(ids.map(id=>[id,createMatchTeamInput(getTeamById(id),buildBestSquadFromRoster(rosters[id]))]));
-      for(const f of fixtures){
-        if(calendarRound(f.round,name)>playedThrough)break;
-        const {score}=simulateFullMatch(inputs.get(f.homeTeamId)!,inputs.get(f.awayTeamId)!);
-        Object.assign(f,{played:true,homeGoals:score.home,awayGoals:score.away});
-        applyMatchToStandings(rows,f.homeTeamId,f.awayTeamId,score.home,score.away);
-      }
+function leagueClubIds(name: string, second: string[]): string[] {
+  if (name === 'Série B') return second;
+  if (name === 'Série A') return CLUBS.map((t) => t.id).filter((id) => !second.includes(id));
+  return europeanTeams.filter((t) => t.league === name).map((t) => t.id);
+}
+
+function clubStrength(clubId: string, rosters: SeasonState['clubRosters']): number {
+  const list = rosters[clubId];
+  if (!list || list.length === 0) return 72;
+  const top = [...list].sort((a, b) => b.ovr - a.ovr).slice(0, 11);
+  return top.reduce((sum, p) => sum + p.ovr, 0) / top.length;
+}
+
+function quickSimulateScore(homeOvr: number, awayOvr: number): { home: number; away: number } {
+  const diff = (homeOvr - awayOvr + 2.2) / 14;
+  const homeLambda = Math.max(0.35, Math.min(3.4, 1.32 + diff * 0.72));
+  const awayLambda = Math.max(0.28, Math.min(3.1, 1.05 - diff * 0.62));
+  const samplePoisson = (lambda: number) => {
+    const L = Math.exp(-lambda);
+    let k = 0;
+    let p = 1;
+    do {
+      k += 1;
+      p *= Math.random();
+    } while (p > L && k < 8);
+    return k - 1;
+  };
+  return { home: samplePoisson(homeLambda), away: samplePoisson(awayLambda) };
+}
+
+function simulateLeagueThroughDate(
+  league: LeagueData,
+  leagueName: string,
+  upToDateIso: string,
+  rosters: SeasonState['clubRosters'],
+  includeBoundary = true
+): LeagueData {
+  const leagueYear = league.year ?? activeSeasonYearForDate(upToDateIso, leagueName);
+  // A tabela de jogos é cronológica. Calcula a data uma vez por rodada pendente.
+  const due=new Set<number>();
+  for(const f of league.fixtures){
+    if(f.played||due.has(f.round))continue;
+    const day=getRoundDateIso(f.round,leagueYear,leagueName);
+    if(includeBoundary ? day>upToDateIso : day>=upToDateIso)break;
+    due.add(f.round);
+  }
+  if (!due.size) {
+    return league.year === leagueYear ? league : { ...league, year: leagueYear };
+  }
+  const rows = new Map(league.standings.map((r) => [r.clubId, { ...r }]));
+  const strengths = new Map<string, number>();
+  const getStr = (clubId: string) => {
+    let v = strengths.get(clubId);
+    if (v === undefined) {
+      v = clubStrength(clubId, rosters);
+      strengths.set(clubId, v);
     }
-    result[name]={fixtures,standings:sortStandings([...rows.values()],fixtures)};
+    return v;
+  };
+  const nextFixtures = league.fixtures.map((f) => {
+    if (f.played || !due.has(f.round)) return f;
+    const score = quickSimulateScore(getStr(f.homeTeamId), getStr(f.awayTeamId));
+    if(f.round<=38)applyMatchToStandings(rows, f.homeTeamId, f.awayTeamId, score.home, score.away);
+    return { ...f, played: true, homeGoals: score.home, awayGoals: score.away };
+  });
+  return {
+    ...league,
+    year: leagueYear,
+    fixtures: nextFixtures,
+    standings: sortStandings([...rows.values()], nextFixtures),
+  };
+}
+
+function finishRemainingFixtures(
+  league: LeagueData,
+  rosters: SeasonState['clubRosters']
+): LeagueData {
+  if (!league.fixtures.some((f) => !f.played)) return league;
+  const rows = new Map(league.standings.map((r) => [r.clubId, { ...r }]));
+  const strengths = new Map<string, number>();
+  const getStr = (clubId: string) => {
+    let v = strengths.get(clubId);
+    if (v === undefined) {
+      v = clubStrength(clubId, rosters);
+      strengths.set(clubId, v);
+    }
+    return v;
+  };
+  const nextFixtures = league.fixtures.map((f) => {
+    if (f.played) return f;
+    const score = quickSimulateScore(getStr(f.homeTeamId), getStr(f.awayTeamId));
+    if(f.round<=38)applyMatchToStandings(rows, f.homeTeamId, f.awayTeamId, score.home, score.away);
+    return { ...f, played: true, homeGoals: score.home, awayGoals: score.away };
+  });
+  return {
+    ...league,
+    fixtures: nextFixtures,
+    standings: sortStandings([...rows.values()], nextFixtures),
+  };
+}
+
+function freshLeagueData(ids: string[], year: number, lastChampionId?: string): LeagueData {
+  return {
+    year,
+    lastChampionId,
+    fixtures: generateDoubleRoundRobin(ids),
+    standings: sortStandings(initialTable(ids)),
+  };
+}
+
+function initialParallelYear(startDateIso: string, leagueName: string): number {
+  const activeYear = activeSeasonYearForDate(startDateIso, leagueName);
+  // Se a temporada atual dessa liga já teria começado antes do início da carreira,
+  // aguarda a próxima abertura real (ex: Brasileirão começa em jan/2028 numa carreira europeia 2027/28;
+  // Europa começa em ago/2027 numa carreira brasileira 2027) sem pré-simular rodadas aleatórias.
+  return getRoundDateIso(1, activeYear, leagueName) < startDateIso ? activeYear + 1 : activeYear;
+}
+
+function buildParallelByDate(
+  own: string,
+  second: string[],
+  startDateIso: string,
+  rosters: SeasonState['clubRosters']
+): Record<string, LeagueData> {
+  const result: Record<string, LeagueData> = {};
+  for (const name of leagues) {
+    if (name === own || name === 'Série A' || (name === 'Série B' && own === 'Série A')) continue;
+    const ids = leagueClubIds(name, second);
+    // A abertura alemã acontece depois da primeira rodada inglesa e espanhola.
+    const year=isEuropeanLeague(own)&&isEuropeanLeague(name)
+      ?activeSeasonYearForDate(startDateIso,name):initialParallelYear(startDateIso,name);
+    result[name]=simulateLeagueThroughDate(freshLeagueData(ids,year),name,startDateIso,rosters);
   }
   return result;
 }
+
+function syncParallelLeaguesToDate(s: SeasonState, upToDateIso: string): SeasonState {
+  const userInEurope = isEuropeanLeague(s.leagueName);
+  let nextParallel = s.parallel ?? {};
+  let parallelChanged = false;
+  let nextOtherFixtures = s.otherFixtures;
+  let nextOtherStandings = s.otherStandings;
+  let nextOtherYear = s.otherLeagueYear;
+  let otherChanged = false;
+  let otherChampion=s.otherLastChampionId;
+
+  // 1. Quando o usuário joga na Europa, Série A (other*) e Série B (parallel['Série B'])
+  //    seguem o calendário real brasileiro (jan -> dez), inclusive virando de ano em 01/01!
+  if (userInEurope) {
+    const brYear = s.otherLeagueYear ?? activeSeasonYearForDate(s.currentDateIso, 'Série A');
+    const expectedBrYear = activeSeasonYearForDate(upToDateIso, 'Série A');
+    let serieA: LeagueData = {
+      year: brYear,
+      fixtures: s.otherFixtures,
+      standings: s.otherStandings,
+    };
+    let serieB: LeagueData | undefined = nextParallel['Série B'];
+
+    const simA = simulateLeagueThroughDate(serieA, 'Série A', upToDateIso, s.clubRosters, true);
+    if (simA !== serieA) {
+      serieA = simA;
+      otherChanged = true;
+    }
+    if (serieB) {
+      let simB = simulateLeagueThroughDate(
+        serieB.year ? serieB : { ...serieB, year:brYear },
+        'Série B',
+        upToDateIso,
+        s.clubRosters,
+        true
+      );
+      // Gera playoffs da Série B quando a 38ª rodada termina
+      if (
+        simB.standings[0]?.played === 38 &&
+        !simB.fixtures.some((f) => f.round === 39)
+      ) {
+        const legs = playoffFixtures(simB.standings);
+        simB = simulateLeagueThroughDate(
+          { ...simB, fixtures: [...simB.fixtures, ...legs] },
+          'Série B',
+          upToDateIso,
+          s.clubRosters,
+          true
+        );
+      }
+      if (simB !== serieB) {
+        serieB = simB;
+        parallelChanged = true;
+      }
+    }
+
+    if (expectedBrYear > brYear) {
+      serieA = finishRemainingFixtures(serieA, s.clubRosters);
+      if (serieB) {
+        serieB = finishRemainingFixtures(serieB, s.clubRosters);
+        if (!serieB.fixtures.some((f) => f.round === 39)) {
+          serieB = finishRemainingFixtures(
+            { ...serieB, fixtures: [...serieB.fixtures, ...playoffFixtures(serieB.standings)] },
+            s.clubRosters
+          );
+        }
+      }
+      otherChampion=serieA.standings[0]?.clubId;
+      const nextAIds = nextTopFlight({
+        ...s,
+        isFinished:true,
+        otherFixtures: serieA.fixtures,
+        otherStandings: serieA.standings,
+        parallel: serieB ? { ...nextParallel, 'Série B': serieB } : nextParallel,
+      });
+      const nextBIds = CLUBS.map((t) => t.id).filter((id) => !nextAIds.includes(id));
+      serieA = simulateLeagueThroughDate(
+        freshLeagueData(nextAIds, expectedBrYear, serieA.standings[0]?.clubId),
+        'Série A',
+        upToDateIso,
+        s.clubRosters,
+        true
+      );
+      if (serieB) {
+        serieB = simulateLeagueThroughDate(
+          freshLeagueData(nextBIds, expectedBrYear, serieB.standings[0]?.clubId),
+          'Série B',
+          upToDateIso,
+          s.clubRosters,
+          true
+        );
+        parallelChanged = true;
+      }
+      otherChanged = true;
+    }
+
+    if (otherChanged) {
+      nextOtherFixtures = serieA.fixtures;
+      nextOtherStandings = serieA.standings;
+      nextOtherYear = serieA.year;
+    }
+    if (serieB && serieB !== nextParallel['Série B']) {
+      nextParallel = { ...nextParallel, 'Série B': serieB };
+      parallelChanged = true;
+    }
+  }
+
+  // 2. Ligas europeias paralelas (PL, La Liga, Bundesliga) seguem calendário real ago -> mai
+  //    e viram de temporada em 01/07 independentemente do calendário do usuário!
+  for (const [name, data] of Object.entries(nextParallel)) {
+    if (!isEuropeanLeague(name)) continue;
+    const lYear = userInEurope && data.year===s.year+1 && !data.standings[0]?.played ? s.year : data.year ?? activeSeasonYearForDate(s.currentDateIso, name);
+    const expectedYear = activeSeasonYearForDate(upToDateIso, name);
+    let updated = simulateLeagueThroughDate(
+      data.year===lYear ? data : { ...data, year:lYear },
+      name,
+      upToDateIso,
+      s.clubRosters,
+      true
+    );
+    if (expectedYear > lYear) {
+      const finished = finishRemainingFixtures(updated, s.clubRosters);
+      const ids = europeanTeams.filter((t) => t.league === name).map((t) => t.id);
+      updated = simulateLeagueThroughDate(
+        freshLeagueData(ids, expectedYear, finished.standings[0]?.clubId),
+        name,
+        upToDateIso,
+        s.clubRosters,
+        true
+      );
+    }
+    if (updated !== data) {
+      if (!parallelChanged) nextParallel = { ...nextParallel };
+      nextParallel[name] = updated;
+      parallelChanged = true;
+    }
+  }
+
+  if (!parallelChanged && !otherChanged) return s;
+  return {
+    ...s,
+    parallel: nextParallel,
+    otherFixtures: nextOtherFixtures,
+    otherStandings: nextOtherStandings,
+    otherLeagueYear: nextOtherYear,
+    otherLastChampionId:otherChampion,
+  };
+}
+
 export function createSeason(userTeamId: string, year = 2027,
   first = SERIE_A_TEAMS.map(t => t.id), bestRemaining: string[] = []): SeasonState {
   const second = CLUBS.map(t => t.id).filter(id => !first.includes(id));
@@ -504,20 +779,25 @@ export function createSeason(userTeamId: string, year = 2027,
   const userRoster = clubRosters[userTeamId] ?? [];
   const userFac = clubFacilities[userTeamId] ?? { trainingCenter: 2, youthAcademy: 2 };
   const budget = computeInitialBudget(userRoster);
-  const cup = createCup(first.map(getTeamById), userTeamId, year, bestRemaining);
-  if(europe)cup.userEliminated=true;
+  const cup = europe
+    ? createEuropeanCup(europe, own, year)
+    : createCup(first.map(getTeamById), userTeamId, year, bestRemaining);
   const seasonObjective = objectiveFor(userRoster, leagueName);
   const { hiredScouts, availableScouts } = createInitialScouts();
   const freeAgents = generateFreeAgents(year, 14);
 
-  const startDateIso = addDaysIso(getRoundDateIso(1, year), -4);
+  const startDateIso = addDaysIso(getRoundDateIso(1, year, leagueName), -4);
+  const otherLeagueName = leagueName === 'Série A' ? 'Série B' : 'Série A';
+  const otherLeagueYear = initialParallelYear(startDateIso, otherLeagueName);
+  const otherData = freshLeagueData(other, otherLeagueYear);
 
   return {
     year,
     leagueName,
-    parallel:buildParallel(leagueName,second),
-    otherFixtures: generateDoubleRoundRobin(other),
-    otherStandings: sortStandings(initialTable(other)),
+    parallel: buildParallelByDate(leagueName, second, startDateIso,clubRosters),
+    otherLeagueYear: otherData.year,
+    otherFixtures: otherData.fixtures,
+    otherStandings: otherData.standings,
     userTeamId,
     currentRound: 1,
     currentDateIso: startDateIso,
@@ -663,8 +943,8 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
   };
   const initScouts = createInitialScouts();
   const fallbackDateIso = season.pendingCupStage
-    ? getCupStageDateIso(season.pendingCupStage, season.year)
-    : getRoundDateIso(calendarRound(season.currentRound,season.leagueName), season.year);
+    ? getCupStageDateIso(season.pendingCupStage, season.year, season.leagueName)
+    : getRoundDateIso(season.currentRound, season.year, season.leagueName);
   const currentDateIso = /^\d{4}-\d{2}-\d{2}$/.test(season.currentDateIso)
     ? season.currentDateIso : fallbackDateIso;
   const migrated = setupContracts(clubRosters,currentDateIso,true,undefined,season.activeLoans);
@@ -672,7 +952,7 @@ export function ensureSeasonExtras(season: SeasonState): SeasonState {
     ...season,
     currentDateIso,
     clubRosters:migrated.clubRosters,
-    parallel:season.parallel??buildParallel(season.leagueName,[],season.isFinished?38:Math.min(38,season.currentRound-1),migrated.clubRosters),
+    parallel:season.parallel??buildParallelByDate(season.leagueName,SERIE_B_TEAMS.map(t=>t.id),currentDateIso,migrated.clubRosters),
     wages:season.wages?{...season.wages,limits:{...migrated.wages.limits,...season.wages.limits},paid:{...migrated.wages.paid,...season.wages.paid},nextExpiry:[migrated.wages.nextExpiry,season.wages.nextExpiry].sort()[0]}:migrated.wages,
     ...other,
     aiBudgets: { ...annualBudgets(clubRosters), ...season.aiBudgets },
@@ -985,7 +1265,7 @@ function advanceCalendarDates(
   toIso: string
 ): SeasonState {
   if (toIso <= fromIso) return s;
-  s=loanStep(deliverReplies(advanceSales(advanceScouting(s,diffDaysIso(fromIso,toIso)))));
+  s=syncParallelLeaguesToDate(loanStep(deliverReplies(advanceSales(advanceScouting(s,diffDaysIso(fromIso,toIso))))), toIso);
   let days:string[]|undefined;
   if (Date.parse(toIso)-Date.parse(fromIso)===86400000) {
     days=[toIso.slice(5)];
@@ -1015,11 +1295,12 @@ function windowTransitionNews(
   prevIso: string,
   nextIso: string,
   round: number,
-  existing: NewsItem[]
+  existing: NewsItem[],
+  leagueName?: string
 ): NewsItem | null {
   if (!prevIso || !nextIso || nextIso <= prevIso) return null;
-  const prevWin = getTransferWindowStatus(round, Number(prevIso.slice(0, 4)), prevIso);
-  const nextWin = getTransferWindowStatus(round, Number(nextIso.slice(0, 4)), nextIso);
+  const prevWin = getTransferWindowStatus(round, Number(prevIso.slice(0, 4)), prevIso, leagueName);
+  const nextWin = getTransferWindowStatus(round, Number(nextIso.slice(0, 4)), nextIso, leagueName);
   if (prevWin.isOpen === nextWin.isOpen) return null;
   const id = `news-win-${nextWin.isOpen ? 'open' : 'close'}-${nextIso.slice(0, 7)}`;
   if (existing.some((n) => n.id === id)) return null;
@@ -1034,6 +1315,7 @@ function windowTransitionNews(
       windowLabel: nextWin.label,
       nextWindowLabel: nextWin.nextWindowLabel,
       dateIso: nextIso,
+      leagueName,
     }),
   };
 }
@@ -1046,8 +1328,8 @@ function restWithoutPayroll(s: SeasonState): SeasonState {
   const date = addDaysIso(s.currentDateIso, 1);
   const stage = s.cup.stage;
   if (!getUserCupMatch(s.cup, s.userTeamId) && stage !== 'Encerrada' &&
-      s.currentDateIso === getCupStageDateIso(stage, s.year)) {
-    const result = playCupStage(s.cup, CLUBS, s.userTeamId, undefined,
+      s.currentDateIso === getCupStageDateIso(stage, s.year, s.leagueName)) {
+    const result = playCupStage(s.cup, WORLD, s.userTeamId, undefined,
       undefined, s.clubRosters, s.playerCondition, s.aiMorale);
     const stats = { ...s.cupPlayerStats };
     for (const id in stats) stats[id] = { ...stats[id] };
@@ -1082,7 +1364,7 @@ function createDynamicClubInput(team: Team, season: SeasonState,opponent:string)
 
 export interface CalendarScheduleItem {
   id: string;
-  competition: 'Brasileirão' | 'Copa do Brasil';
+  competition: string;
   label: string;
   dateLabel: string;
   /** Data exata no calendário (YYYY-MM-DD) */
@@ -1136,26 +1418,33 @@ function roundName(round: number) {
   return round > 38 ? 'Playoff · ' + (round === 39 ? 'ida' : 'volta') : 'Rodada ' + round;
 }
 
-export function getRoundDateIso(round: number, year: number): string {
-  return toDateIso(getSeasonDateForRound(round, year));
+export function getRoundDateIso(round: number, year: number, leagueName?: string): string {
+  return toDateIso(getSeasonDateForRound(round, year, leagueName));
 }
 
 export function getCupStageDateIso(
   stage: Exclude<CupStage, 'Encerrada'>,
-  year: number
+  year: number,
+  leagueName?: string
 ): string {
   const afterRound = CUP_SCHEDULE_AFTER_ROUND[stage] ?? 8;
-  return addDaysIso(getRoundDateIso(afterRound, year), 4);
+  return addDaysIso(getRoundDateIso(afterRound, year, leagueName), 4);
+}
+
+export function getNextSeasonStartIso(
+  season: Pick<SeasonState, 'year' | 'leagueName'>
+): string {
+  return addDaysIso(getRoundDateIso(1, season.year + 1, season.leagueName), -4);
 }
 
 type MatchSchedule = Pick<SeasonState,'pendingCupStage'|'year'|'currentRound'|'isFinished'>&{leagueName?:string};
 
 export function getNextMatchDateIso(season: MatchSchedule): string | null {
   if (season.pendingCupStage) {
-    return getCupStageDateIso(season.pendingCupStage, season.year);
+    return getCupStageDateIso(season.pendingCupStage, season.year, season.leagueName);
   }
   if (season.isFinished) return null;
-  return getRoundDateIso(calendarRound(season.currentRound,season.leagueName), season.year);
+  return getRoundDateIso(season.currentRound, season.year, season.leagueName);
 }
 
 export function isMatchDay(season: SeasonState): boolean {
@@ -1173,7 +1462,7 @@ export function getDaysUntilNextMatch(season: SeasonState): number {
 export interface CalendarDayMatch {
   id: string;
   dateIso: string;
-  competition: 'Brasileirão' | 'Copa do Brasil';
+  competition: string;
   label: string;
   round?: number;
   cupStage?: Exclude<CupStage, 'Encerrada'>;
@@ -1200,8 +1489,10 @@ export function getFullSeasonCalendarEvents(
 export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'|'cup'|'userTeamId'>) {
   const map: Record<string, CalendarDayMatch> = {};
   const nextMatchIso = getNextMatchDateIso(safe);
+  const leagueComp = isEuropeanLeague(safe.leagueName) ? (safe.leagueName ?? 'Brasileirão') : 'Brasileirão';
+  const cupComp = safe.cup.name || nationalCupName(safe.leagueName);
 
-  // 1. Todas as 38 rodadas do Brasileirão
+  // 1. Todas as rodadas da liga
   for (const f of safe.fixtures) {
     if (f.homeTeamId !== safe.userTeamId && f.awayTeamId !== safe.userTeamId) {
       continue;
@@ -1209,7 +1500,7 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
     const isHome = f.homeTeamId === safe.userTeamId;
     const opp = getTeamById(isHome ? f.awayTeamId : f.homeTeamId);
     const host = getTeamById(f.homeTeamId);
-    const dateIso = getRoundDateIso(calendarRound(f.round,safe.leagueName),safe.year);
+    const dateIso = getRoundDateIso(f.round, safe.year, safe.leagueName);
     let scoreLabel: string | undefined;
     let result: 'V' | 'E' | 'D' | undefined;
     if (f.played) {
@@ -1221,7 +1512,7 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
     map[dateIso] = {
       id: f.id,
       dateIso,
-      competition: 'Brasileirão',
+      competition: leagueComp,
       label: roundName(f.round),
       round: f.round,
       opponentId: opp.id,
@@ -1235,11 +1526,11 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
     };
   }
 
-  // 2. Jogos da Copa do Brasil (passados + futuros enquanto não eliminado)
+  // 2. Jogos da Copa Nacional (passados + futuros enquanto não eliminado)
   const stages = cupStages(safe.cup);
   for (const stage of stages) {
     if (!eligibleStage(safe.cup, safe.userTeamId, stage)) continue;
-    const dateIso = getCupStageDateIso(stage, safe.year);
+    const dateIso = getCupStageDateIso(stage, safe.year, safe.leagueName);
     const cupMatch = safe.cup.matches.find(
       (m) =>
         m.stage === stage &&
@@ -1266,7 +1557,7 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
       map[dateIso] = {
         id: cupMatch.id,
         dateIso,
-        competition: 'Copa do Brasil',
+        competition: cupComp,
         label: stage,
         cupStage: stage,
         opponentId: opp.id,
@@ -1284,7 +1575,7 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
         map[dateIso] = {
           id: `cal-cup-tbd-${stage}`,
           dateIso,
-          competition: 'Copa do Brasil',
+          competition: cupComp,
           label: stage,
           cupStage: stage,
           opponentName: 'A definir',
@@ -1301,7 +1592,7 @@ export function calendarEvents(safe: MatchSchedule & Pick<SeasonState,'fixtures'
 }
 
 /**
- * Retorna os próximos compromissos intercalando Brasileirão e Copa do Brasil!
+ * Retorna os próximos compromissos intercalando liga e copa nacional!
  */
 export function getInterleavedUpcomingSchedule(
   season: SeasonState,
@@ -1310,6 +1601,8 @@ export function getInterleavedUpcomingSchedule(
 ): CalendarScheduleItem[] {
   const safe = ensureSeasonExtras(season);
   const items: CalendarScheduleItem[] = [];
+  const leagueComp = isEuropeanLeague(safe.leagueName) ? safe.leagueName : 'Brasileirão';
+  const cupComp = safe.cup.name || nationalCupName(safe.leagueName);
 
   // Quando includeCurrent = true (tela de Calendário), inclui o próximo jogo oficial no topo
   if (includeCurrent && !safe.isFinished) {
@@ -1323,10 +1616,10 @@ export function getInterleavedUpcomingSchedule(
         : undefined;
       const opp = oppId ? getTeamById(oppId) : undefined;
       const hostTeam = cupMatch ? getTeamById(cupMatch.homeTeamId) : getTeamById(safe.userTeamId);
-      const cupDateIso = getCupStageDateIso(safe.pendingCupStage, safe.year);
+      const cupDateIso = getCupStageDateIso(safe.pendingCupStage, safe.year, safe.leagueName);
       items.push({
         id: `cal-cup-now-${safe.pendingCupStage}`,
-        competition: 'Copa do Brasil',
+        competition: cupComp,
         label: safe.pendingCupStage,
         dateLabel: formatDateIsoShort(cupDateIso),
         dateIso: cupDateIso,
@@ -1344,10 +1637,10 @@ export function getInterleavedUpcomingSchedule(
         const isHome = curFix.homeTeamId === safe.userTeamId;
         const opp = getTeamById(isHome ? curFix.awayTeamId : curFix.homeTeamId);
         const hostTeam = getTeamById(curFix.homeTeamId);
-        const rDateIso = getRoundDateIso(calendarRound(curFix.round,safe.leagueName),safe.year);
+        const rDateIso = getRoundDateIso(curFix.round, safe.year, safe.leagueName);
         items.push({
           id: curFix.id,
-          competition: 'Brasileirão',
+          competition: leagueComp,
           label: roundName(curFix.round),
           dateLabel: formatDateIsoShort(rDateIso),
           dateIso: rDateIso,
@@ -1379,10 +1672,10 @@ export function getInterleavedUpcomingSchedule(
       const hostTeam = getTeamById(fix.homeTeamId);
       const previous = getCupStageForRound(r-1,safe.cup);
       const prevWasCup = previous && eligibleStage(safe.cup,safe.userTeamId,previous) && !safe.cup.userEliminated;
-      const rDateIso = getRoundDateIso(calendarRound(r,safe.leagueName),safe.year);
+      const rDateIso = getRoundDateIso(r, safe.year, safe.leagueName);
       items.push({
         id: fix.id,
-        competition: 'Brasileirão',
+        competition: leagueComp,
         label: roundName(r),
         dateLabel: formatDateIsoShort(rDateIso),
         dateIso: rDateIso,
@@ -1395,7 +1688,7 @@ export function getInterleavedUpcomingSchedule(
       });
     }
 
-    // Intercala fase da Copa do Brasil após rodadas 8, 16, 24 e 32
+    // Intercala fase da Copa Nacional
     const cupStageAfter = getCupStageForRound(r, safe.cup);
     if (
       cupStageAfter && eligibleStage(safe.cup, safe.userTeamId, cupStageAfter) &&
@@ -1416,10 +1709,10 @@ export function getInterleavedUpcomingSchedule(
         : undefined;
       const oppName = oppId ? getTeamById(oppId).name : 'A definir';
       const hostTeam = cupMatch ? getTeamById(cupMatch.homeTeamId) : undefined;
-      const cupDateIso = getCupStageDateIso(cupStageAfter, safe.year);
+      const cupDateIso = getCupStageDateIso(cupStageAfter, safe.year, safe.leagueName);
       items.push({
         id: `cal-cup-${cupStageAfter}`,
-        competition: 'Copa do Brasil',
+        competition: cupComp,
         label: cupStageAfter,
         dateLabel: formatDateIsoShort(cupDateIso),
         dateIso: cupDateIso,
@@ -1436,15 +1729,15 @@ export function getInterleavedUpcomingSchedule(
   return items;
 }
 
-export function getRoundDateLabel(round: number, year: number): string {
-  const start = getSeasonDateForRound(round, year);
+export function getRoundDateLabel(round: number, year: number, leagueName?: string): string {
+  const start = getSeasonDateForRound(round, year, leagueName);
   const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
   const days = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-  return `${days[start.getDay()]} ${String(start.getDate()).padStart(2, '0')} ${months[start.getMonth()]} ${year}`;
+  return `${days[start.getDay()]} ${String(start.getDate()).padStart(2, '0')} ${months[start.getMonth()]} ${start.getFullYear()}`;
 }
 
-export function getRoundShortDate(round: number, year: number): string {
-  const start = getSeasonDateForRound(round, year);
+export function getRoundShortDate(round: number, year: number, leagueName?: string): string {
+  const start = getSeasonDateForRound(round, year, leagueName);
   const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
   return `${String(start.getDate()).padStart(2, '0')} ${months[start.getMonth()]}`;
 }
@@ -1658,21 +1951,20 @@ export function completeCurrentRound(
     season.standings.map((s) => [s.clubId, { ...s }])
   );
   const maxRound=rounds(season.leagueName);
-  const worldRound=calendarRound(round,season.leagueName);
-  const previous=calendarRound(round-1,season.leagueName);
+  const userInEurope = isEuropeanLeague(season.leagueName);
   const due:Fixture[]=[];
-  const advanceFixtures=(fixtures:Fixture[],name:string)=>fixtures.map(f=>{
-    const day=calendarRound(f.round,name);
-    if(day<=previous||day>worldRound||f.played)return f;
-    const game={...f};due.push(game);return game;
-  });
-  const otherFixtures=advanceFixtures(season.otherFixtures,'Série A');
-  const parallel:Record<string,LeagueData>={};
-  for(const [name,league] of Object.entries(season.parallel??{})){
-    for(const row of league.standings)standingsMap.set(row.clubId,{...row});
-    parallel[name]={fixtures:advanceFixtures(league.fixtures,name),standings:league.standings};
+  const otherFixtures = userInEurope
+    ? season.otherFixtures
+    : season.otherFixtures.map((f) => {
+        if (f.round !== round || f.played) return f;
+        const game = { ...f };
+        due.push(game);
+        return game;
+      });
+  const parallel: Record<string, LeagueData> = season.parallel ?? {};
+  if (!userInEurope) {
+    for (const row of season.otherStandings) standingsMap.set(row.clubId, { ...row });
   }
-  for (const row of season.otherStandings) standingsMap.set(row.clubId, { ...row });
   function countCards(f: Fixture, state: MatchState) {
     for (const side of ['home','away'] as const) {
       const row = standingsMap.get(side === 'home' ? f.homeTeamId : f.awayTeamId)!;
@@ -1803,11 +2095,12 @@ export function completeCurrentRound(
     }
   }
 
-  for(const league of Object.values(parallel))league.standings=sortStandings(league.standings.map(r=>standingsMap.get(r.clubId)!),league.fixtures);
   const isFinished=round>=maxRound;
   const safeSeason = {...safeBase,activeLoans};
   const sortedStandings = sortStandings(season.standings.map(r => standingsMap.get(r.clubId)!), nextFixtures);
-  const otherStandings = sortStandings(season.otherStandings.map(r => standingsMap.get(r.clubId)!), otherFixtures);
+  const otherStandings = userInEurope
+    ? season.otherStandings
+    : sortStandings(season.otherStandings.map(r => standingsMap.get(r.clubId)!), otherFixtures);
 
   // Não há premiação por vitória de rodada no Brasileirão:
   // a premiação da liga vem apenas no encerramento (38ª rodada) conforme a posição final!
@@ -2038,7 +2331,8 @@ export function completeCurrentRound(
         isFirstLeg(pendingCupStage),
         season.userTeamId,
         cupOppId,
-        cupOppId ? getTeamById(cupOppId).name : undefined
+        cupOppId ? getTeamById(cupOppId).name : undefined,
+        safeSeason.cup.name || nationalCupName(safeSeason.leagueName)
       ),
     });
   }
@@ -2169,8 +2463,8 @@ export function completeCurrentRound(
   }
 
   // 4. Janela de transferências (por DATA real!): propostas da IA + mercado IA x IA
-  const nextDateIso = addDaysIso(getRoundDateIso(worldRound,safeSeason.year), 1);
-  const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year, nextDateIso);
+  const nextDateIso = addDaysIso(getRoundDateIso(round, safeSeason.year, safeSeason.leagueName), 1);
+  const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year, nextDateIso, safeSeason.leagueName);
   const borrowedIds = new Set(safeSeason.activeLoans.map(l => l.playerId));
   let nextIncomingOffers = safeSeason.incomingOffers.filter(o => !!o.loanTerms||!borrowedIds.has(o.playerId));
   let finalRosters = nextClubRosters;
@@ -2218,7 +2512,7 @@ export function completeCurrentRound(
     for(let i=0;i<2;i++){
       const newOffer=i===0?first:first&&!first.isLoan&&!first.clause&&Math.random()<.35?generate(first.playerId):null;
       if(!newOffer)break;
-      if(!newOffer.isLoan)newOffer.expiresOn=saleDeadline(nextDateIso);
+      if(!newOffer.isLoan)newOffer.expiresOn=saleDeadline(nextDateIso, false, safeSeason.leagueName);
       nextIncomingOffers = [newOffer, ...nextIncomingOffers];
       const interest=saleInterest(safeSeason,nextRoster.find(p=>p.id===newOffer.playerId)!,newOffer.fromClubId);
       newNews.unshift({
@@ -2301,14 +2595,14 @@ export function completeCurrentRound(
     nextIncomingOffers = nextIncomingOffers.filter(o=>!!o.decisionOn);
   }
 
-  const winNotice = windowTransitionNews(safeSeason.currentDateIso, nextDateIso, round, safeSeason.newsFeed);
+  const winNotice = windowTransitionNews(safeSeason.currentDateIso, nextDateIso, round, safeSeason.newsFeed, safeSeason.leagueName);
   if (winNotice) newNews.push(winNotice);
   const nextNewsFeed = limitNews([...newNews.map(n=>({...n,date:n.date ?? nextDateIso})), ...safeSeason.newsFeed], nextIncomingOffers);
   const upcomingMatchIso = pendingCupStage
-    ? getCupStageDateIso(pendingCupStage, safeSeason.year)
+    ? getCupStageDateIso(pendingCupStage, safeSeason.year, safeSeason.leagueName)
     : isFinished
     ? null
-    : getRoundDateIso(calendarRound(nextRoundNum,season.leagueName),safeSeason.year);
+    : getRoundDateIso(nextRoundNum, safeSeason.year, safeSeason.leagueName);
   const computedRestDays = upcomingMatchIso
     ? Math.max(0, diffDaysIso(nextDateIso, upcomingMatchIso))
     : 0;
@@ -2344,7 +2638,7 @@ export function completeCurrentRound(
     proposalHistory:incomingHistory(safeSeason,nextIncomingOffers,nextDateIso),
     installments: nextInstallments,
   }, safeSeason.currentDateIso, nextDateIso);
-  return settleContracts(isFinished ? schedulePlayoffs(completed) : completed);
+  return settleContracts(isFinished && !userInEurope ? schedulePlayoffs(completed) : completed);
 }
 
 /**
@@ -2368,7 +2662,7 @@ export function completePendingCupMatch(
     aiFinalStamina,
   } = playCupStage(
     safe.cup,
-    CLUBS,
+    WORLD,
     safe.userTeamId,
     userMatchState,
     penalties,
@@ -2411,6 +2705,7 @@ export function completePendingCupMatch(
   const cupOppId = cupMatch
     ? (cupMatch.homeTeamId === safe.userTeamId ? cupMatch.awayTeamId : cupMatch.homeTeamId)
     : undefined;
+  const cupName = safe.cup.name || nationalCupName(safe.leagueName);
   const cupNews: NewsItem = {
     id: `news-cup-${safe.pendingCupStage}-${Date.now()}`,
     round: safe.currentRound,
@@ -2419,20 +2714,21 @@ export function completePendingCupMatch(
       stage: safe.pendingCupStage ?? safe.cup.stage,
       firstLeg,
       advanced,
-      summary: userMatchSummary || 'Confronto encerrado na Copa do Brasil.',
+      summary: userMatchSummary || `Confronto encerrado na ${cupName}.`,
       prize: userPrize,
       userTeamId: safe.userTeamId,
       opponentId: cupOppId,
+      cupName,
     }),
   };
 
   const playedCupDateIso = safe.pendingCupStage
-    ? getCupStageDateIso(safe.pendingCupStage, safe.year)
+    ? getCupStageDateIso(safe.pendingCupStage, safe.year, safe.leagueName)
     : safe.currentDateIso;
   const nextDateIso = addDaysIso(playedCupDateIso, 1);
   const nextLeagueDateIso = safe.isFinished
     ? null
-    : getRoundDateIso(safe.currentRound, safe.year);
+    : getRoundDateIso(safe.currentRound, safe.year, safe.leagueName);
   const computedRestDays = nextLeagueDateIso
     ? Math.max(0, diffDaysIso(nextDateIso, nextLeagueDateIso))
     : 0;
@@ -2460,7 +2756,7 @@ export function completePendingCupMatch(
 
 export interface SingleSimMatchSummary {
   id: string;
-  competition: 'Brasileirão' | 'Copa do Brasil';
+  competition: string;
   label: string;
   homeTeamId: string;
   awayTeamId: string;
@@ -2531,7 +2827,7 @@ export function simulateSingleNextMatch(
       nextSeason: res.nextSeason,
       match: {
         id: `sim-cup-${stage}-${Date.now()}`,
-        competition: 'Copa do Brasil',
+        competition: cur.cup.name || nationalCupName(cur.leagueName),
         label: stage,
         homeTeamId: cupMatch.homeTeamId,
         awayTeamId: cupMatch.awayTeamId,
@@ -2592,7 +2888,7 @@ export function simulateSingleNextMatch(
     nextSeason,
     match: {
       id: `sim-r${rNum}-${Date.now()}`,
-      competition: 'Brasileirão',
+      competition: isEuropeanLeague(cur.leagueName) ? cur.leagueName : 'Brasileirão',
       label: roundName(rNum),
       homeTeamId: curFix.homeTeamId,
       awayTeamId: curFix.awayTeamId,
@@ -2619,9 +2915,14 @@ export interface AdvanceDayResult {
 export function advanceOneDay(season: SeasonState): AdvanceDayResult {
   const safe = ensureSeasonExtras(season);
   const nextMatchIso = getNextMatchDateIso(safe);
+  const nextSeasonStart = getNextSeasonStartIso(safe);
+  const inOffseason = safe.isFinished && !safe.pendingCupStage;
 
-  // Já é dia de jogo (ou temporada encerrada): não pula a partida
-  if ((nextMatchIso && safe.currentDateIso >= nextMatchIso) || (safe.isFinished && !safe.pendingCupStage)) {
+  // Já é dia de jogo (ou chegou na data de início da próxima temporada): para
+  if (
+    (nextMatchIso && safe.currentDateIso >= nextMatchIso) ||
+    (inOffseason && safe.currentDateIso >= nextSeasonStart)
+  ) {
     return {
       nextSeason: safe,
       dateIso: safe.currentDateIso,
@@ -2675,19 +2976,31 @@ export function advanceOneDay(season: SeasonState): AdvanceDayResult {
     }
   }
 
-  const winNotice = windowTransitionNews(safe.currentDateIso, nextDateIso, safe.currentRound, nextNewsFeed);
+  const winNotice = windowTransitionNews(safe.currentDateIso, nextDateIso, safe.currentRound, nextNewsFeed, safe.leagueName);
   if (winNotice) {
     nextNewsFeed = limitNews([winNotice, ...nextNewsFeed],rested.incomingOffers);
     dayNotes.push(winNotice.title);
   }
 
+  const expiryNotice = contractExpiryMilestoneNotice(
+    { ...rested, newsFeed: nextNewsFeed },
+    nextDateIso,
+    nextClubRosters[safe.userTeamId]
+  );
+  if (expiryNotice) {
+    nextNewsFeed = limitNews([expiryNotice, ...nextNewsFeed], rested.incomingOffers);
+    dayNotes.push(expiryNotice.title);
+  }
+
   const daysLeft = nextMatchIso
     ? Math.max(0, diffDaysIso(nextDateIso, nextMatchIso))
+    : inOffseason
+    ? Math.max(0, diffDaysIso(nextDateIso, nextSeasonStart))
     : 0;
   const reachedMatchDay = Boolean(nextMatchIso && nextDateIso >= nextMatchIso);
 
   const incomingOffers=rested.incomingOffers.length &&
-      !getTransferWindowStatus(rested.currentRound, rested.year, nextDateIso).isOpen
+      !getTransferWindowStatus(rested.currentRound, rested.year, nextDateIso, rested.leagueName).isOpen
       ? [] : rested.incomingOffers;
   const nextSeason: SeasonState = {
     ...rested,
@@ -2711,7 +3024,10 @@ export function hasReachedDateTarget(
   season: SeasonState,
   targetDateIso: string
 ): boolean {
-  if (season.isFinished && !season.pendingCupStage) return true;
+  if (season.isFinished && !season.pendingCupStage) {
+    const nextSeasonStart = getNextSeasonStartIso(season);
+    return season.currentDateIso >= targetDateIso || season.currentDateIso >= nextSeasonStart;
+  }
   return season.currentDateIso >= targetDateIso;
 }
 
@@ -2919,20 +3235,29 @@ export function getMostCarded(
  * - Registro na Sala de Troféus / Histórico da Carreira
  */
 export function startNextSeason(prevSeason: SeasonState): SeasonState {
-  const safe = settleContracts(settleLoans(ensureSeasonExtras(prevSeason),prevSeason.year+'-12-31'),(prevSeason.year+1)+'-01-01');
+  const isEu = isEuropeanLeague(prevSeason.leagueName);
+  const loanSettleDate = isEu ? `${prevSeason.year + 1}-06-30` : `${prevSeason.year}-12-31`;
+  const contractSettleDate = isEu ? `${prevSeason.year + 1}-07-01` : `${prevSeason.year + 1}-01-01`;
+  const safe = settleContracts(settleLoans(ensureSeasonExtras(prevSeason), loanSettleDate), contractSettleDate);
   const nextYear = safe.year + 1;
   const userId = safe.userTeamId;
 
   const finalPos =
     safe.standings.findIndex((s) => s.clubId === userId) + 1 || 10;
   const userStanding = safe.standings.find((s) => s.clubId === userId);
+  const completed=leagues.flatMap(name=>{
+    const result=completedLeague(safe,name);
+    return result?[{name,...result}]:[];
+  });
+  const otherWinner=completed.find(c=>c.name===(safe.leagueName==='Série A'?'Série B':'Série A'));
   const leagueChamp = safe.standings[0]?.clubName ?? '—';
   const wonLeague = safe.standings[0]?.clubId === userId;
   const wonCup = safe.cup.championId === userId;
 
+  const sLabel = seasonLabel(safe.year, safe.leagueName);
   const trophies: string[] = [];
-  if (wonLeague) trophies.push(`${europeLeague(userId)?'':'Brasileirão '}${safe.leagueName} ${safe.year}`);
-  if (wonCup) trophies.push(`Copa do Brasil ${safe.year}`);
+  if (wonLeague) trophies.push(`${isEu ? '' : 'Brasileirão '}${safe.leagueName} ${sLabel}`);
+  if (wonCup) trophies.push(`${safe.cup.name || nationalCupName(safe.leagueName)} ${sLabel}`);
 
   const elimination = safe.cup.matches.find(m =>
     m.played && m.winnerId && m.winnerId !== userId &&
@@ -2961,10 +3286,11 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
     leaguePoints: userStanding?.points ?? 0,
     leagueChampion: leagueChamp,
     leagueChampionId: safe.standings[0]?.clubId,
-    champions:Object.fromEntries(leagues.map(name=>[name,leagueData(safe,name).standings[0]?.clubId])),
+    champions:Object.fromEntries(completed.map(c=>[c.name,c.id])),
+    championYears:Object.fromEntries(completed.map(c=>[c.name,c.year])),
     otherLeagueName: safe.leagueName === 'Série A' ? 'Série B' : 'Série A',
-    otherLeagueChampion: safe.otherStandings[0]?.clubName,
-    otherLeagueChampionId: safe.otherStandings[0]?.clubId,
+    otherLeagueChampion: otherWinner?getTeamById(otherWinner.id).name:undefined,
+    otherLeagueChampionId: otherWinner?.id,
     cupCampaign,
     cupChampion: safe.cup.championId ? getTeamById(safe.cup.championId).name : undefined,
     cupChampionId: safe.cup.championId,
@@ -3012,13 +3338,14 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
   }
 
   const ownedRosters = { ...safe.clubRosters };
-  const nextStartIso = addDaysIso(getRoundDateIso(1, nextYear), -4);
+  const nextStartIso = addDaysIso(getRoundDateIso(1, nextYear, safe.leagueName), -4);
+  const effectiveStartIso = safe.currentDateIso > nextStartIso ? safe.currentDateIso : nextStartIso;
   for (const [clubId, players] of Object.entries(ownedRosters)) {
     const aged: RosterPlayer[] = [];
     for (const p of players) {
       // Envelhece conforme a data real de nascimento; fallback +1 apenas para saves sem birthDate.
       const birthdayDelta = p.birthDate
-        ? birthdaysBetween(p.birthDate, safe.currentDateIso, nextStartIso)
+        ? birthdaysBetween(p.birthDate, safe.currentDateIso, effectiveStartIso)
         : 1;
       const nextAge = p.age + birthdayDelta;
       const retireProb =
@@ -3104,12 +3431,33 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
     });
   }
 
-  return deliverReplies(advanceScouting({
+  // Preserva ligas paralelas que estão no meio da própria temporada (ex: Brasil em agosto ou Europa em janeiro)
+  // e sincroniza até o início da nova temporada do usuário!
+  const preservedParallel: Record<string, LeagueData> = { ...(freshBase.parallel ?? {}) };
+  if (safe.parallel) {
+    for (const [name, data] of Object.entries(safe.parallel)) {
+      if (name === freshBase.leagueName) continue;
+      if (isEu || isEuropeanLeague(name)) {
+        preservedParallel[name] = data;
+      }
+    }
+  }
+  const rolled = deliverReplies(advanceScouting({
     ...freshBase,
+    currentDateIso: effectiveStartIso,
+    parallel: preservedParallel,
+    ...(isEu
+      ? {
+          otherLeagueYear: safe.otherLeagueYear,
+          otherLastChampionId:safe.otherLastChampionId,
+          otherFixtures: safe.otherFixtures,
+          otherStandings: safe.otherStandings,
+        }
+      : {}),
     negotiations:safe.negotiations,
     proposalHistory:safe.proposalHistory,
     budget: safe.budget,
-    ...setupContracts(nextRosters,freshBase.currentDateIso,false,safe.wages,safe.activeLoans),
+    ...setupContracts(nextRosters,effectiveStartIso,false,safe.wages,safe.activeLoans),
     aiBudgets: Object.fromEntries(Object.entries(annualBudgets(nextRosters, unspent)).map(([id,n])=>[id,n+futureCash(safe,id)])),
     previousForm: performanceScores(safe.playerStats),
     previousSeller: Object.fromEntries(safe.transfers.flatMap(tr =>
@@ -3139,8 +3487,17 @@ export function startNextSeason(prevSeason: SeasonState): SeasonState {
       ...inst,
       nextDueRound: Math.max(2, inst.nextDueRound - rounds(safe.leagueName)),
     })),
-    newsFeed: limitNews([...news.map(n=>({...n,date:freshBase.currentDateIso})), ...safe.newsFeed], []),
-  },diffDaysIso(safe.currentDateIso,freshBase.currentDateIso)));
+    newsFeed: limitNews([...news.map(n=>({...n,date:effectiveStartIso})), ...safe.newsFeed], []),
+  },Math.max(0, diffDaysIso(safe.currentDateIso,effectiveStartIso))));
+  const next=syncParallelLeaguesToDate(rolled,effectiveStartIso);
+  // A Alemanha pode terminar antes das outras ligas europeias.
+  for(const [name,data] of Object.entries(next.parallel??{})){
+    if(data.lastChampionId && data.year===nextYear && isEuropeanLeague(name)){
+      historyEntry.champions![name]=data.lastChampionId;
+      historyEntry.championYears![name]=nextYear-1;
+    }
+  }
+  return next;
 }
 
 export function movementLabel(s: SeasonState) {
@@ -3169,7 +3526,7 @@ function finishPlayoffLeg(s: SeasonState, user: MatchState, stamina = {}, injuri
   }
   addRatings(stats,ratings);
   const done = s.currentRound === 40;
-  const nextPlayoffDate = addDaysIso(getRoundDateIso(s.currentRound,s.year),1);
+  const nextPlayoffDate = addDaysIso(getRoundDateIso(s.currentRound,s.year,s.leagueName),1);
   return settleContracts(advanceCalendarDates({ ...s,activeLoans, fixtures, playerStats:stats, lastRoundResults:legs, isFinished:done,
     currentRound:40, currentDateIso:nextPlayoffDate,
     nextRestDays:done ? 0 : 8, playerCondition:recoverOvernight(s,played),

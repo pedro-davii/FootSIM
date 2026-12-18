@@ -24,7 +24,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "sync-db": "node scripts/sync-db.mjs"
+    "sync-db": "node scripts/sync-db.mjs",
+    "lint": "expo lint"
   },
   "private": true
 }

@@ -9,6 +9,7 @@ import {
   calendarEvents,
   getMonthNamePt,
   getNextMatchDateIso,
+  getNextSeasonStartIso,
   getTeamById,
   hasReachedDateTarget,
   isMatchDay,
@@ -20,6 +21,7 @@ import {
 } from '../engine/seasonEngine';
 import { priorityAlerts, PriorityAlert } from '../engine/news';
 import { getTransferWindowStatusForDate } from '../engine/transferMarketEngine';
+import { isEuropeanLeague, nationalCupName, seasonLabel } from '../data/world';
 import { Team } from '../types/game';
 import { TeamLineupConfig } from '../types/match';
 import { PriorityNotices } from './PriorityNotices';
@@ -287,7 +289,7 @@ const CalendarCell=React.memo(function CalendarCell({
   onSelect:(iso:string)=>void;
 }) {
   const dayNum = Number(iso.slice(8, 10));
-  const isCup = ev?.competition === 'Copa do Brasil';
+  const isCup = Boolean(ev?.cupStage);
   const oppTeam = ev?.opponentId ? getTeamById(ev.opponentId) : null;
 
 
@@ -412,10 +414,10 @@ export function CalendarView({
   const viewYear=active?.year ?? todayDate.getFullYear();
   const viewMonth0=active?.month ?? todayDate.getMonth();
   const selectedIso=active?.selected ?? todayIso;
-  const {fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished}=season;
+  const {fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished,leagueName}=season;
   const eventsByDate = useMemo(
-    () => calendarEvents({fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished}),
-    [fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished]
+    () => calendarEvents({fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished,leagueName}),
+    [fixtures,cup,userTeamId,year,currentRound,pendingCupStage,isFinished,leagueName]
   );
 
   const weeks = useMemo(
@@ -424,6 +426,9 @@ export function CalendarView({
   );
 
   const nextMatchIso = useMemo(() => getNextMatchDateIso(season), [season]);
+  const nextSeasonStartIso = useMemo(() => getNextSeasonStartIso(season), [season]);
+  const inOffseason = season.isFinished && !season.pendingCupStage;
+  const offseasonDaysLeft = inOffseason ? Math.max(0, diffDaysIso(todayIso, nextSeasonStartIso)) : 0;
   const nextMatchEvent = nextMatchIso ? eventsByDate[nextMatchIso] : undefined;
   const matchDayToday = isMatchDay(season);
   const daysToNext = getDaysUntilNextMatch(season);
@@ -431,13 +436,15 @@ export function CalendarView({
   const selectedEvent: CalendarDayMatch | undefined = eventsByDate[selectedIso];
   const selectedDiffDays = diffDaysIso(todayIso, selectedIso);
   const selectedWindowStatus = useMemo(
-    () => getTransferWindowStatusForDate(parseDateIso(selectedIso)),
-    [selectedIso]
+    () => getTransferWindowStatusForDate(parseDateIso(selectedIso), season.leagueName),
+    [selectedIso, season.leagueName]
   );
 
+  const minYear = season.year;
+  const maxYear = season.year + 1;
   const changeMonth=(offset:number)=>{
     const d=new Date(viewYear,viewMonth0+offset,1,12);
-    if (d.getFullYear()!==season.year) return;
+    if (d.getFullYear()<minYear || d.getFullYear()>maxYear) return;
     setCursor({day:todayIso,year:d.getFullYear(),month:d.getMonth(),selected:selectedIso});
   };
   const handlePrevMonth=()=>changeMonth(-1);
@@ -490,11 +497,11 @@ export function CalendarView({
     const open = new Set<string>();
     for (const week of weeks) {
       for (const iso of week) {
-        if (iso && getTransferWindowStatusForDate(parseDateIso(iso)).isOpen) open.add(iso);
+        if (iso && getTransferWindowStatusForDate(parseDateIso(iso), season.leagueName).isOpen) open.add(iso);
       }
     }
     return open;
-  }, [weeks]);
+  }, [weeks, season.leagueName]);
 
   return (
     <View style={styles.root}>
@@ -512,10 +519,10 @@ export function CalendarView({
         <View style={styles.monthNav}>
           <Pressable
             onPress={handlePrevMonth}
-            disabled={viewYear <= season.year && viewMonth0 === 0}
+            disabled={viewYear <= minYear && viewMonth0 === 0}
             style={({ pressed }) => [
               styles.navArrow,
-              viewYear <= season.year && viewMonth0 === 0 && styles.navDisabled,
+              viewYear <= minYear && viewMonth0 === 0 && styles.navDisabled,
               pressed && styles.pressed,
             ]}
           >
@@ -528,10 +535,10 @@ export function CalendarView({
 
           <Pressable
             onPress={handleNextMonth}
-            disabled={viewYear >= season.year && viewMonth0 === 11}
+            disabled={viewYear >= maxYear && viewMonth0 === 11}
             style={({ pressed }) => [
               styles.navArrow,
-              viewYear >= season.year && viewMonth0 === 11 && styles.navDisabled,
+              viewYear >= maxYear && viewMonth0 === 11 && styles.navDisabled,
               pressed && styles.pressed,
             ]}
           >
@@ -595,7 +602,7 @@ export function CalendarView({
             </View>
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: '#FACC15' }]} />
-              <Text style={styles.legendTxt}>Copa do Brasil</Text>
+              <Text style={styles.legendTxt}>{season.cup.name || nationalCupName(season.leagueName)}</Text>
             </View>
             <View style={styles.legendItem}>
               <Text style={styles.legendCode}>C/F</Text>
@@ -603,7 +610,11 @@ export function CalendarView({
             </View>
             <View style={styles.legendItem}>
               <View style={styles.windowKey} />
-              <Text style={styles.windowLegend}>Transferências · 01/01–14/03 e 14/07–14/08</Text>
+              <Text style={styles.windowLegend}>
+                {isEuropeanLeague(season.leagueName)
+                  ? 'Transferências · 01/01–31/01 e 15/06–31/08'
+                  : 'Transferências · 03/01–03/03 e 10/07–02/09'}
+              </Text>
             </View>
           </View>
         </View>
@@ -637,7 +648,7 @@ export function CalendarView({
               <View
                 style={[
                   styles.compPill,
-                  selectedEvent.competition === 'Copa do Brasil'
+                  selectedEvent.cupStage
                     ? styles.compPillCup
                     : styles.compPillLeague,
                 ]}
@@ -645,7 +656,7 @@ export function CalendarView({
                 <Text
                   style={[
                     styles.compPillTxt,
-                    selectedEvent.competition === 'Copa do Brasil'
+                    selectedEvent.cupStage
                       ? { color: '#FACC15' }
                       : { color: '#5CE1B8' },
                   ]}
@@ -751,7 +762,7 @@ export function CalendarView({
                 </View>
               )}
 
-              {selectedDiffDays > 0 && !season.isFinished && (
+              {selectedDiffDays > 0 && (!inOffseason || selectedIso <= nextSeasonStartIso) && (
                 <Pressable
                   onPress={handleSimToSelected}
                   style={({ pressed }) => [
@@ -769,10 +780,40 @@ export function CalendarView({
 
           {/* Barra inferior: Avançar 1 dia ou ir direto para o jogo de hoje */}
           <View style={styles.detailFooter}>
-            {season.isFinished && !season.pendingCupStage ? (
+            {inOffseason && offseasonDaysLeft === 0 ? (
               <Text style={styles.finishedHint}>
-                Temporada {season.year} encerrada.
+                Pré-temporada {seasonLabel(season.year + 1, season.leagueName)} pronta · Inicie na Central.
               </Text>
+            ) : inOffseason ? (
+              <View style={styles.quickDayRow}>
+                <Pressable
+                  onPress={onAdvanceOneDay}
+                  style={({ pressed }) => [
+                    styles.advanceDayBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.advanceDayTxt}>+1 Dia</Text>
+                </Pressable>
+                {offseasonDaysLeft > 1 && (
+                  <Pressable
+                    onPress={() =>
+                      onSimulateUntilDate({
+                        targetDateIso: nextSeasonStartIso,
+                        title: `Pré-temporada (${formatDateIsoShort(nextSeasonStartIso)})`,
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.skipToMatchBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.skipToMatchTxt}>
+                      Pré-temp. ({offseasonDaysLeft}d) →
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             ) : matchDayToday ? (
               <Pressable
                 onPress={onGoToMatch}

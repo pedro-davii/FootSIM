@@ -1,4 +1,4 @@
-import {europeanTeams} from '../data/world';
+import {europeanTeams, rounds} from '../data/world';
 import first from '../data/teams.json';
 import second from '../data/serieB.json';
 import type { Team } from '../types/game';
@@ -9,11 +9,21 @@ export const SERIE_A_TEAMS = first as Team[];
 export const SERIE_B_TEAMS = second as Team[];
 export const CLUBS = [...SERIE_A_TEAMS, ...SERIE_B_TEAMS];
 export const WORLD=[...CLUBS,...europeanTeams];
-export type LeagueData={fixtures:Fixture[];standings:StandingEntry[]};
+export type LeagueData={fixtures:Fixture[];standings:StandingEntry[];year?:number;lastChampionId?:string};
 export function leagueData(s:SeasonState,name:string):LeagueData{
- if(name===s.leagueName)return {standings:s.standings,fixtures:s.fixtures};
- if(name===(s.leagueName==='Série A'?'Série B':'Série A'))return {standings:s.otherStandings,fixtures:s.otherFixtures};
+ if(name===s.leagueName)return {standings:s.standings,fixtures:s.fixtures,year:s.year};
+ if(name===(s.leagueName==='Série A'?'Série B':'Série A'))return {standings:s.otherStandings,fixtures:s.otherFixtures,year:s.otherLeagueYear??s.year,lastChampionId:s.otherLastChampionId};
  return s.parallel?.[name]??{fixtures:[],standings:[]};
+}
+// A temporada do usuário pode acabar enquanto outra liga ainda está em andamento.
+export function completedLeague(s:SeasonState,name:string) {
+  const data=leagueData(s,name);
+  const year=data.year??s.year;
+  const winner=data.standings[0];
+  if(winner && data.standings.every(r=>r.played>=rounds(name))) {
+    return {id:winner.clubId,year,points:winner.points};
+  }
+  if(data.lastChampionId)return {id:data.lastChampionId,year:year-1};
 }
 const registry = new Map(WORLD.map(t => [t.id,t]));
 const undecided: Team = {

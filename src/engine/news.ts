@@ -23,7 +23,7 @@ export type NewsSection = typeof sections[number];
 
 export const topics = {
   match: {label:'Campeonato', section:'Jogos', color:'#93C5FD', action:'Ver tabela', tab:'tabela'},
-  cup: {label:'Copa do Brasil', section:'Jogos', color:'#FACC15', action:'Ver calendário', tab:'calendario'},
+  cup: {label:'Copa Nacional', section:'Jogos', color:'#FACC15', action:'Ver calendário', tab:'calendario'},
   training: {label:'Treino', section:'Clube', color:'#67E8F9', action:'Ver treino', tab:'treino'},
   board: {label:'Diretoria', section:'Clube', color:'#C4B5FD', action:'Ver diretoria', tab:'diretoria'},
   injury: {label:'Departamento médico', section:'Clube', color:'#FDBA74', action:'Ajustar escalação', tab:'tatica'},
@@ -117,10 +117,11 @@ export function priorityAlerts(s:SeasonState,previous?:SeasonState):PriorityAler
 export type OutletId = 'ge' | 'uol' | 'espn' | 'cazetv' | 'lance' | 'tnt';
 
 export interface NewsOutlet {
-  id: OutletId;
+  id: OutletId | 'sky' | 'bbc' | 'athletic' | 'marca' | 'as' | 'kicker' | 'bild';
   name: string;
   badge: string;
   color: string;
+  voice?: OutletId;
 }
 
 export const NEWS_OUTLETS: readonly NewsOutlet[] = [
@@ -132,13 +133,42 @@ export const NEWS_OUTLETS: readonly NewsOutlet[] = [
   { id: 'tnt', name: 'TNT Sports', badge: 'TNT', color: '#FB923C' },
 ];
 
-const OUTLET_BY_NAME = new Map(NEWS_OUTLETS.map(o => [o.name.toLowerCase(), o]));
+export const EUROPEAN_OUTLETS: readonly NewsOutlet[] = [
+  { id: 'sky', name: 'Sky Sports', badge: 'SKY', color: '#0EA5E9', voice: 'espn' },
+  { id: 'bbc', name: 'BBC Sport', badge: 'BBC', color: '#FACC15', voice: 'ge' },
+  { id: 'athletic', name: 'The Athletic', badge: 'ATH', color: '#E2E8F0', voice: 'uol' },
+  { id: 'marca', name: 'Marca', badge: 'MARCA', color: '#EF4444', voice: 'lance' },
+  { id: 'as', name: 'Diario AS', badge: 'AS', color: '#F97316', voice: 'tnt' },
+  { id: 'kicker', name: 'Kicker', badge: 'KCK', color: '#DC2626', voice: 'ge' },
+  { id: 'bild', name: 'Bild Sport', badge: 'BILD', color: '#FB7185', voice: 'cazetv' },
+];
 
-function pickOutlet(seed: string, preferred?: readonly OutletId[]): NewsOutlet {
+const ALL_OUTLETS: readonly NewsOutlet[] = [...NEWS_OUTLETS, ...EUROPEAN_OUTLETS];
+const OUTLET_BY_NAME = new Map(ALL_OUTLETS.map(o => [o.name.toLowerCase(), o]));
+
+const LEAGUE_OUTLET_IDS: Record<string, readonly NewsOutlet['id'][]> = {
+  'Premier League': ['sky', 'bbc', 'athletic', 'espn'],
+  'La Liga': ['marca', 'as', 'espn', 'athletic'],
+  'Bundesliga': ['kicker', 'bild', 'sky', 'espn'],
+};
+
+function pickOutlet(seed: string, preferred?: readonly OutletId[], leagueName?: string): NewsOutlet {
+  if (leagueName && LEAGUE_OUTLET_IDS[leagueName]) {
+    const ids = LEAGUE_OUTLET_IDS[leagueName];
+    const euPool = ALL_OUTLETS.filter(o => ids.includes(o.id));
+    if (euPool.length) return pick(seed, euPool);
+  }
   const pool = preferred?.length
-    ? NEWS_OUTLETS.filter(o => preferred.includes(o.id))
+    ? NEWS_OUTLETS.filter(o => preferred.includes(o.id as OutletId))
     : NEWS_OUTLETS;
   return pick(seed, pool.length ? pool : NEWS_OUTLETS);
+}
+
+function leagueFromCup(cupName?: string): string | undefined {
+  if (cupName === 'FA Cup') return 'Premier League';
+  if (cupName === 'Copa del Rey') return 'La Liga';
+  if (cupName === 'DFB-Pokal') return 'Bundesliga';
+  return undefined;
 }
 
 export function newsOutlet(item: Pick<NewsItem, 'id' | 'source' | 'category'>): NewsOutlet | undefined {
@@ -167,7 +197,8 @@ function pick<T>(seed:string, options:readonly T[]):T {
 }
 
 function pickByOutlet<T>(seed: string, outlet: NewsOutlet, map: Record<OutletId, readonly T[]>): T {
-  return pick(`${seed}-${outlet.id}-v`, map[outlet.id]);
+  const voice: OutletId = outlet.voice ?? (outlet.id as OutletId);
+  return pick(`${seed}-${outlet.id}-v`, map[voice] ?? map.ge);
 }
 
 function fmtMillions(value:number):string {
@@ -953,7 +984,7 @@ export function buildMatchStory(input:{
     isHome, result, score, userGoals, oppGoals, round, leagueName, points, position, goalScorers,
   } = input;
   const seed = `match-${round}-${userTeamId}-${opponentShort}-${score}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance'], leagueName);
   const diff = Math.abs(userGoals - oppGoals);
   const venue = isHome ? 'em casa' : 'fora de casa';
   const clubIds = opponentId
@@ -1367,7 +1398,7 @@ export function buildRoundSpotlightStory(input:{
   const score = `${homeGoals}-${awayGoals}`;
   const diff = Math.abs(homeGoals - awayGoals);
   const seed = `spot-${round}-${homeId}-${awayId}-${score}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt'], leagueName);
   const homeWon = homeGoals > awayGoals;
   const awayWon = awayGoals > homeGoals;
   const winner = homeWon ? homeName : awayName;
@@ -1491,7 +1522,7 @@ export function buildStreakStory(input:{
 }):BuiltStory {
   const {clubName, clubId, kind, count, position, leagueName, round} = input;
   const seed = `streak-${kind}-${clubId}-${round}-${count}`;
-  const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv', 'lance', 'tnt']);
+  const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv', 'lance', 'tnt'], leagueName);
   const hot = kind === 'hot';
 
   const copy = hot
@@ -1573,7 +1604,7 @@ export function buildTopScorerStory(input:{
 }):BuiltStory {
   const {playerName, clubName, clubId, goals, matches, runnerUpName, runnerUpGoals, leagueName, round} = input;
   const seed = `top-${round}-${clubId}-${playerName}-${goals}`;
-  const outlet = pickOutlet(seed, ['ge', 'espn', 'cazetv', 'lance', 'tnt', 'uol']);
+  const outlet = pickOutlet(seed, ['ge', 'espn', 'cazetv', 'lance', 'tnt', 'uol'], leagueName);
   const avg = (goals / Math.max(1, matches)).toFixed(2).replace('.', ',');
   const chase = runnerUpName && runnerUpGoals !== undefined
     ? `Na perseguição direta aparece ${runnerUpName}, com ${runnerUpGoals} ${runnerUpGoals === 1 ? 'gol' : 'gols'}.`
@@ -1616,35 +1647,35 @@ export function buildTopScorerStory(input:{
   };
 }
 
-export function buildCupPreviewStory(stage:string, isFirst:boolean, userTeamId:string, opponentId?:string, opponentName?:string):BuiltStory {
+export function buildCupPreviewStory(stage:string, isFirst:boolean, userTeamId:string, opponentId?:string, opponentName?:string, cupName = 'Copa do Brasil'):BuiltStory {
   const clubIds = opponentId ? [userTeamId, opponentId] : [userTeamId];
   const seed = `cup-prev-${stage}-${userTeamId}-${opponentId ?? ''}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance'], leagueFromCup(cupName));
   const opp = opponentName ? ` contra o ${opponentName}` : '';
   const copy = pickByOutlet(seed, outlet, {
     ge: [{
-      title: `Copa do Brasil: ${stage}${opp} abre semana decisiva no clube`,
-      p1: `O foco se volta para a Copa do Brasil com o duelo da fase ${stage}${opp}.`,
+      title: `${cupName}: ${stage}${opp} abre semana decisiva no clube`,
+      p1: `O foco se volta para a ${cupName} com o duelo da fase ${stage}${opp}.`,
     }],
     uol: [{
-      title: `Clima de decisão: clube vira a chave para a Copa do Brasil (${stage})`,
+      title: `Clima de decisão: clube vira a chave para a ${cupName} (${stage})`,
       p1: `Com premiação alta e peso esportivo em jogo, o clube concentra forças no confronto da fase ${stage}${opp}.`,
     }],
     espn: [{
-      title: `Pré-jogo Copa do Brasil: tudo pronto para a fase ${stage}${opp}`,
-      p1: `A comissão técnica ajusta os últimos detalhes táticos para o encontro da fase ${stage}${opp} pela Copa do Brasil.`,
+      title: `Pré-jogo ${cupName}: tudo pronto para a fase ${stage}${opp}`,
+      p1: `A comissão técnica ajusta os últimos detalhes táticos para o encontro da fase ${stage}${opp} pela ${cupName}.`,
     }],
     cazetv: [{
-      title: `CHEIRO DE MATA-MATA! Semana de Copa do Brasil (${stage}) promete pegar fogo`,
-      p1: `Esquece o resto por um segundo: chegou a hora da Copa do Brasil! A fase ${stage}${opp} promete clima quente dentro e fora de campo.`,
+      title: `CHEIRO DE MATA-MATA! Semana de ${cupName} (${stage}) promete pegar fogo`,
+      p1: `Esquece o resto por um segundo: chegou a hora da ${cupName}! A fase ${stage}${opp} promete clima quente dentro e fora de campo.`,
     }],
     lance: [{
-      title: `HORA DA VERDADE! Copa do Brasil agita bastidores para a fase ${stage}`,
+      title: `HORA DA VERDADE! ${cupName} agita bastidores para a fase ${stage}`,
       p1: `Atenção total no mata-mata nacional: o clube encara a fase ${stage}${opp} de olho na vaga e na premiação.`,
     }],
     tnt: [{
       title: `NOITE DE COPA À VISTA! Fase ${stage}${opp} coloca tudo em jogo`,
-      p1: `O torneio mais democrático e emocionante do país volta ao centro das atenções com a fase ${stage}${opp}.`,
+      p1: `O torneio mais democrático e emocionante volta ao centro das atenções com a fase ${stage}${opp} da ${cupName}.`,
     }],
   });
   return {
@@ -1677,30 +1708,31 @@ export function buildCupResultStory(input:{
   prize: number;
   userTeamId: string;
   opponentId?: string;
+  cupName?: string;
 }):BuiltStory {
-  const {stage, firstLeg, advanced, summary, prize, userTeamId, opponentId} = input;
+  const {stage, firstLeg, advanced, summary, prize, userTeamId, opponentId, cupName = 'Copa do Brasil'} = input;
   const clubIds = opponentId ? [userTeamId, opponentId] : [userTeamId];
   const seed = `cup-res-${stage}-${userTeamId}-${opponentId ?? ''}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'tnt', 'lance'], leagueFromCup(cupName));
   const title = firstLeg
     ? (outlet.id === 'cazetv'
-        ? `PRIMEIRO ROUND FECHADO! Tudo aberto pra volta na Copa do Brasil (${stage})`
-        : `Ida concluída na Copa do Brasil (${stage}): definição fica para a volta`)
+        ? `PRIMEIRO ROUND FECHADO! Tudo aberto pra volta na ${cupName} (${stage})`
+        : `Ida concluída na ${cupName} (${stage}): definição fica para a volta`)
     : advanced
     ? pickByOutlet(seed, outlet, {
-        ge: [`Classificado: equipe avança na Copa do Brasil (${stage})`],
-        uol: [`Vaga garantida e caixa reforçado: clube avança na Copa do Brasil (${stage})`],
-        espn: [`Classificação confirmada na Copa do Brasil (${stage})`],
-        cazetv: [`PASSOU DE FASE! Torcida faz a festa com classificação na Copa do Brasil (${stage})`],
-        lance: [`VAGA CARIMBADA! Equipe avança na Copa do Brasil (${stage})`],
-        tnt: [`CLASSIFICAÇÃO ÉPICA! Equipe segue viva na Copa do Brasil (${stage})`],
+        ge: [`Classificado: equipe avança na ${cupName} (${stage})`],
+        uol: [`Vaga garantida e caixa reforçado: clube avança na ${cupName} (${stage})`],
+        espn: [`Classificação confirmada na ${cupName} (${stage})`],
+        cazetv: [`PASSOU DE FASE! Torcida faz a festa com classificação na ${cupName} (${stage})`],
+        lance: [`VAGA CARIMBADA! Equipe avança na ${cupName} (${stage})`],
+        tnt: [`CLASSIFICAÇÃO ÉPICA! Equipe segue viva na ${cupName} (${stage})`],
       })
     : pickByOutlet(seed, outlet, {
-        ge: [`Eliminado: campanha termina na Copa do Brasil (${stage})`],
-        uol: [`Queda na Copa do Brasil (${stage}) frustra planejamento e aumenta pressão`],
-        espn: [`Fim de linha na Copa do Brasil (${stage})`],
+        ge: [`Eliminado: campanha termina na ${cupName} (${stage})`],
+        uol: [`Queda na ${cupName} (${stage}) frustra planejamento e aumenta pressão`],
+        espn: [`Fim de linha na ${cupName} (${stage})`],
         cazetv: [`FIM DO SONHO NA COPA! Equipe cai na fase ${stage} e foca no campeonato`],
-        lance: [`ELIMINADO! Campanha na Copa do Brasil se encerra na fase ${stage}`],
+        lance: [`ELIMINADO! Campanha na ${cupName} se encerra na fase ${stage}`],
         tnt: [`ADEUS À COPA! Equipe cai na fase ${stage} em noite dramática`],
       });
   const facts: NewsFact[] = [
@@ -1709,7 +1741,7 @@ export function buildCupResultStory(input:{
     ...(prize > 0 ? [{label:'PREMIAÇÃO', value:fmtMillions(prize)}] : []),
   ];
   return {
-    kicker: firstLeg ? 'COPA DO BRASIL · IDA' : advanced ? 'CLASSIFICAÇÃO NA COPA' : 'FIM DA LINHA NA COPA',
+    kicker: firstLeg ? `${cupName.toUpperCase()} · IDA` : advanced ? 'CLASSIFICAÇÃO NA COPA' : 'FIM DA LINHA NA COPA',
     source: outlet.name,
     clubIds,
     facts,
@@ -1720,7 +1752,7 @@ export function buildCupResultStory(input:{
       ? (prize > 0 ? `Classificação garantida com premiação de ${fmtMillionsFull(prize)} nos cofres.` : 'Equipe segue viva na briga pelo título nacional.')
       : 'Equipe se despede do mata-mata e volta atenções para os pontos corridos.',
     body: [
-      summary || 'Confronto encerrado na Copa do Brasil.',
+      summary || `Confronto encerrado na ${cupName}.`,
       prize > 0
         ? `Pela campanha na fase, o clube embolsa uma premiação de ${fmtMillionsFull(prize)}, valor já creditado no orçamento da temporada.`
         : firstLeg
@@ -1902,7 +1934,7 @@ export function buildContractStory(input:
   | {kind:'counter'|'refused'; playerName:string; message:string; untilFormatted:string; clubId:string; counter?:number; years?:number}
   | {kind:'released'; playerName:string; cost:number; clubId:string}
   | {kind:'wages'; totalPaid:number; roomLeft:number; clubId:string}
-  | {kind:'expiring'; players:{name:string; expiresFormatted:string}[]; clubId:string}
+  | {kind:'expiring'; players:{name:string; expiresFormatted:string}[]; clubId:string; stage?:'midyear'|'endyear'}
   | {kind:'expired'; names:string[]; clubId:string}
 ):BuiltStory {
   if (input.kind === 'renewed') {
@@ -2022,18 +2054,54 @@ export function buildContractStory(input:
   }
 
   if (input.kind === 'expiring') {
+    const count = input.players.length;
+    const listStr = input.players.map(p => `${p.name} (${p.expiresFormatted})`).join(', ');
+    if (input.stage === 'midyear') {
+      return {
+        kicker: 'CONTRATOS · PRÉ-JANELA',
+        source: 'Departamento Jurídico',
+        clubIds: [input.clubId],
+        facts: [
+          {label:'VENCEM NO FIM DO ANO', value:`${count} ${count===1?'atleta':'atletas'}`},
+          {label:'MOMENTO', value:'Pré-janela de julho'},
+        ],
+        title: `Mercado do meio do ano chegando: ${count} ${count===1?'contrato vence':'contratos vencem'} no fim da temporada`,
+        subtitle: 'Renove ou negocie antes da abertura da janela para evitar perder jogadores de graça.',
+        body: [
+          `Com a aproximação da janela de transferências do meio do ano, o departamento jurídico alertou sobre ${count} ${count===1?'vínculo que se encerra':'vínculos que se encerram'} ao fim desta temporada: ${listStr}.`,
+          'Acesse Elenco › Contratos para iniciar renovações ou planejar vendas antes da abertura do mercado.',
+        ].join('\n\n'),
+      };
+    }
+    if (input.stage === 'endyear') {
+      return {
+        kicker: 'ÚLTIMO AVISO · FIM DO ANO',
+        source: 'Departamento Jurídico',
+        clubIds: [input.clubId],
+        facts: [
+          {label:'EM VENCIMENTO', value:`${count} ${count===1?'atleta':'atletas'}`},
+          {label:'PRAZO', value:'Fim da temporada'},
+        ],
+        title: `Último aviso de fim de ano: ${count} ${count===1?'contrato vence':'contratos vencem'} em dezembro`,
+        subtitle: 'Sem renovação até o encerramento do vínculo, os atletas deixarão o clube gratuitamente.',
+        body: [
+          `Na reta final da temporada, ainda há ${count} ${count===1?'contrato prestes a vencer':'contratos prestes a vencer'} no fim do ano: ${listStr}.`,
+          'Toque no nome do atleta em Elenco › Contratos para renovar imediatamente antes da virada de temporada.',
+        ].join('\n\n'),
+      };
+    }
     return {
       kicker: 'ALERTA DE CONTRATOS',
       source: 'Departamento Jurídico',
       clubIds: [input.clubId],
       facts: [
-        {label:'EM VENCIMENTO', value:`${input.players.length} ${input.players.length===1?'atleta':'atletas'}`},
-        {label:'JANELA', value:'Próximos 60 dias'},
+        {label:'EM VENCIMENTO', value:`${count} ${count===1?'atleta':'atletas'}`},
+        {label:'JANELA', value:'Fim da temporada'},
       ],
-      title: `Atenção no elenco: ${input.players.length} ${input.players.length===1?'contrato vence':'contratos vencem'} nos próximos 60 dias`,
+      title: `Atenção no elenco: ${count} ${count===1?'contrato vence':'contratos vencem'} ao fim da temporada`,
       subtitle: 'Sem renovação, atletas deixarão o clube gratuitamente ao término do vínculo.',
       body: [
-        `O departamento jurídico sinalizou os vínculos próximos do encerramento nos próximos 60 dias: ${input.players.map(p => `${p.name} (${p.expiresFormatted})`).join(', ')}.`,
+        `O departamento jurídico sinalizou os vínculos próximos do encerramento: ${listStr}.`,
         'Toque no nome do atleta em Elenco › Contratos para abrir negociação de renovação antes do vencimento.',
       ].join('\n\n'),
     };
@@ -2075,7 +2143,7 @@ export function buildBoardStory(input:
 ):BuiltStory {
   if (input.kind === 'season_open' || input.kind === 'new_season') {
     const seed = `season-${input.clubId}-${input.year}`;
-    const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv']);
+    const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv'], input.leagueName);
     const title = pickByOutlet(seed, outlet, {
       ge: [`Temporada ${input.year}: ${input.clubName} define metas para a ${input.leagueName}`],
       uol: [`Planejamento ${input.year}: diretoria do ${input.clubName} crava objetivo na ${input.leagueName}`],
@@ -2195,6 +2263,30 @@ const CLASSIC_DERBIES: readonly [string, string, string][] = [
   ['nautico', 'santa-cruz', 'Clássico das Emoções'],
   ['goias', 'atletico-go', 'Clássico Goiano'],
   ['goias', 'vila-nova', 'Derby do Cerrado'],
+  // Premier League
+  ['arsenal', 'tottenham', 'North London Derby'],
+  ['manchester-city', 'manchester-united', 'Manchester Derby'],
+  ['liverpool', 'manchester-united', 'North-West Derby'],
+  ['liverpool', 'everton', 'Merseyside Derby'],
+  ['arsenal', 'chelsea', 'London Derby'],
+  ['chelsea', 'tottenham', 'London Derby'],
+  ['newcastle', 'sunderland', 'Tyne-Wear Derby'],
+  ['manchester-united', 'leeds-united', 'Roses Derby'],
+  ['chelsea', 'fulham', 'West London Derby'],
+  ['crystal-palace', 'brighton', 'M23 Derby'],
+  // La Liga
+  ['barcelona', 'real-madrid', 'El Clásico'],
+  ['real-madrid', 'atletico-de-madrid', 'Derbi Madrileño'],
+  ['barcelona', 'espanyol', 'Derbi Barceloní'],
+  ['real-betis', 'sevilla', 'El Gran Derbi'],
+  ['athletic-bilbao', 'real-sociedad', 'Derbi Vasco'],
+  ['valencia', 'levante', 'Derbi del Turia'],
+  // Bundesliga
+  ['bayern-de-munique', 'borussia-dortmund', 'Der Klassiker'],
+  ['borussia-dortmund', 'schalke-04', 'Revierderby'],
+  ['hamburgo', 'werder-bremen', 'Nordderby'],
+  ['colonia', 'borussia-monchengladbach', 'Rheinderby'],
+  ['bayer-leverkusen', 'colonia', 'Rheinderby'],
 ];
 
 export function getDerbyName(clubA: string, clubB: string): string | undefined {
@@ -2209,10 +2301,11 @@ export function buildTransferWindowStory(input:{
   windowLabel: string;
   nextWindowLabel: string;
   dateIso: string;
+  leagueName?: string;
 }):BuiltStory {
-  const {opened, windowLabel, nextWindowLabel, dateIso} = input;
+  const {opened, windowLabel, nextWindowLabel, dateIso, leagueName} = input;
   const seed = `win-${opened ? 'open' : 'close'}-${dateIso}`;
-  const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv', 'lance', 'tnt']);
+  const outlet = pickOutlet(seed, ['ge', 'uol', 'espn', 'cazetv', 'lance', 'tnt'], leagueName);
 
   const copy = opened
     ? pickByOutlet(seed, outlet, {
@@ -2289,7 +2382,7 @@ export function buildClinchStory(input:{
 }):BuiltStory {
   const {kind, clubName, clubId, leagueName, round, points} = input;
   const seed = `clinch-${kind}-${clubId}-${round}-${points}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt'], leagueName);
 
   if (kind === 'title') {
     const copy = pickByOutlet(seed, outlet, {
@@ -2414,7 +2507,7 @@ export function buildDerbyPreviewStory(input:{
 }):BuiltStory {
   const {derbyName, homeName, homeId, awayName, awayId, homePos, awayPos, round, leagueName} = input;
   const seed = `prev-${round}-${homeId}-${awayId}`;
-  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt']);
+  const outlet = pickOutlet(seed, ['ge', 'cazetv', 'espn', 'uol', 'lance', 'tnt'], leagueName);
   const isDerby = Boolean(derbyName);
 
   const copy = isDerby

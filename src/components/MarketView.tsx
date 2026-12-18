@@ -116,9 +116,10 @@ export function MarketView({
       getTransferWindowStatus(
         season.currentRound,
         season.year,
-        season.currentDateIso
+        season.currentDateIso,
+        season.leagueName
       ),
-    [season.currentRound, season.year, season.currentDateIso]
+    [season.currentRound, season.year, season.currentDateIso, season.leagueName]
   );
 
   // Quantos relatórios ativos cada olheiro está fazendo agora
@@ -247,7 +248,7 @@ export function MarketView({
           </View>
         </View>
 
-        <MarketFunds room={season.wages.limits[userTeam.id]-wageAdjustment(season)-payroll(season.clubRosters[userTeam.id])-funds.wages} available={funds.available} />
+        <MarketFunds room={season.wages.limits[userTeam.id]-wageAdjustment(season)-payroll(season.clubRosters[userTeam.id])-funds.wages} available={funds.available} leagueName={season.leagueName} />
       </View>
 
       {/* Abas */}

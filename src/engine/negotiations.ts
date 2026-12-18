@@ -122,7 +122,7 @@ function processBid(
     (p.contract && p.contract.clubId !== seller)
   )
     return fail('Atleta indisponível.');
-  if (!free && !getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen)
+  if (!free && !getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen)
     return fail('Janela fechada.');
   const info = negotiationProfile(s, p, seller);
   const talk = currentTalk(s, p, seller);
@@ -133,7 +133,7 @@ function processBid(
       message,
       patience,
       seller,
-      until: stage === 'closed' ? addDaysIso(date, 6) : (s.competitions?.[id]?.until ?? deadline(date, free)),
+      until: stage === 'closed' ? addDaysIso(date, 6) : (s.competitions?.[id]?.until ?? deadline(date, free, s.leagueName)),
       ...extra,
     };
     return { season: { ...s, negotiations: { ...s.negotiations, [id]: next } } };
@@ -366,7 +366,7 @@ function processBid(
 function reply(s: SeasonState, id: string, talk: Talk): Talk {
   const date = talk.until;
   const seller = talk.seller;
-  const base = { seller, until: deadline(date), patience: 100 };
+  const base = { seller, until: deadline(date, false, s.leagueName), patience: 100 };
   const unavailable = (message: string): Talk => ({ ...base, stage: 'closed', unable: true, message });
   const p = s.clubRosters[seller]?.find((q) => q.id === id);
   if (!p || (p.contract && p.contract.clubId !== seller) || s.activeLoans.some((l) => l.playerId === id))
@@ -375,7 +375,7 @@ function reply(s: SeasonState, id: string, talk: Talk): Talk {
   // Apenas carreiras antigas podem ter uma proposta aguardando a virada do dia.
   const club = talk.pending;
   if (!club || info.locked) return unavailable('O clube não pode mais liberar o jogador.');
-  if (!getTransferWindowStatus(s.currentRound, s.year, date).isOpen) return unavailable('A janela fechou.');
+  if (!getTransferWindowStatus(s.currentRound, s.year, date, s.leagueName).isOpen) return unavailable('A janela fechou.');
   return clubReply(s, p, seller, club, talk.patience, info.interest, date);
 }
 
@@ -388,7 +388,7 @@ function clubReply(
   interest: number,
   date: string,
 ): Talk {
-  const base = { seller, until: deadline(date), patience: 100 };
+  const base = { seller, until: deadline(date, false, s.leagueName), patience: 100 };
   const loan = club.mode === 'loan';
   const race = s.competitions?.[p.id];
   if (race) base.until = race.until;
@@ -471,7 +471,7 @@ export function deliverReplies(s: SeasonState): SeasonState {
       t.until < s.currentDateIso ||
       (!waiting &&
         t.seller !== 'free-agent' &&
-        !getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen);
+        !getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen);
     if (!expired && (!waiting || t.until > s.currentDateIso)) continue;
     if (negotiations === s.negotiations) negotiations = { ...s.negotiations };
     if (!waiting) {

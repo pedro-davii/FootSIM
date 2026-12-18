@@ -14,6 +14,8 @@ type Props = {
   onSalePolicy:(id:string,mode:'list'|'block'|'normal',price?:number)=>void;
   onListing: (id:string,loan:boolean) => void;
   onRelease: (id:string,share:SettlementShare) => void;
+  accentColor?: string;
+  accentInk?: string;
 };
 
 const icons = {
@@ -24,15 +26,21 @@ const icons = {
   check:'M4 12l5 5L20 6',
 };
 
-function Tool({kind,label,onPress,listed=false}:{
-  kind:keyof typeof icons; label:string; onPress:()=>void; listed?:boolean;
+function Tool({kind,label,onPress,listed=false,accentColor='#22C55E',accentInk='#042211'}:{
+  kind:keyof typeof icons; label:string; onPress:()=>void; listed?:boolean; accentColor?:string; accentInk?:string;
 }) {
-  const color = kind==='renew' ? '#082B28' : kind==='release' ? '#FDA4AF' : listed ? '#5CE1B8' : '#D6E3F2';
+  const color = kind==='renew' ? accentInk : kind==='release' ? '#FDA4AF' : listed ? accentColor : '#E2E8F0';
   return (
     <Pressable accessibilityRole="button" accessibilityState={{selected:listed}} onPress={onPress}
-      style={({pressed})=>[styles.tool,kind==='renew' && styles.primary,listed && styles.active,pressed && styles.dim]}>
-      <Svg width={16} height={16} viewBox="0 0 24 24">
-        <Path d={listed?icons.check:icons[kind]} stroke={color} strokeWidth={1.9} fill="none"
+      style={({pressed})=>[
+        styles.tool,
+        kind==='renew' && {backgroundColor:accentColor,borderColor:accentColor,paddingHorizontal:14},
+        kind==='release' && styles.releaseTool,
+        listed && {borderColor:accentColor,backgroundColor:'#171A24'},
+        pressed && styles.dim,
+      ]}>
+      <Svg width={14} height={14} viewBox="0 0 24 24">
+        <Path d={listed?icons.check:icons[kind]} stroke={color} strokeWidth={2.1} fill="none"
           strokeLinecap="round" strokeLinejoin="round"/>
       </Svg>
       <Text style={[styles.label,{color}]} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
@@ -40,16 +48,21 @@ function Tool({kind,label,onPress,listed=false}:{
   );
 }
 
-function Action({label,onPress,danger=false,disabled=false}:{
-  label:string; onPress:()=>void; danger?:boolean; disabled?:boolean;
+function Action({label,onPress,danger=false,primary=false,disabled=false,accentColor='#22C55E',accentInk='#042211'}:{
+  label:string; onPress:()=>void; danger?:boolean; primary?:boolean; disabled?:boolean; accentColor?:string; accentInk?:string;
 }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    style={({pressed})=>[styles.button,danger && styles.danger,(pressed||disabled) && styles.dim]}>
-    <Text style={[styles.label,danger && styles.red]}>{label}</Text>
+    style={({pressed})=>[
+      styles.button,
+      primary && {backgroundColor:accentColor,borderColor:accentColor},
+      danger && styles.danger,
+      (pressed||disabled) && styles.dim,
+    ]}>
+    <Text style={[styles.label,primary && {color:accentInk},danger && styles.red]}>{label}</Text>
   </Pressable>;
 }
 
-export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onRelease,onSalePolicy}:Props) {
+export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onRelease,onSalePolicy,accentColor='#22C55E',accentInk='#042211'}:Props) {
   const [rescind,setRescind] = useState(false);
   const [offer,setOffer] = useState<SettlementShare|null>(null);
   const [market,setMarket]=useState(false);
@@ -69,7 +82,7 @@ export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onR
       <Action label="Valor de mercado" onPress={()=>setPrice(value)}/>
     </View>
     <View style={styles.row}>
-      <Action label={sale?'Salvar preço':'Listar para venda'} onPress={()=>save('list')}/>
+      <Action primary accentColor={accentColor} accentInk={accentInk} label={sale?'Salvar preço':'Listar para venda'} onPress={()=>save('list')}/>
       {(sale||blocked)&&<Action label={sale?'Retirar da venda':'Desbloquear'} onPress={()=>save('normal')}/>}
       {!blocked&&<Action danger label="Bloquear propostas" onPress={()=>Alert.alert('Bloquear propostas?', 'As propostas em aberto serão recusadas. A multa ainda pode ser acionada.',[{text:'Voltar',style:'cancel'},{text:'Bloquear',onPress:()=>save('block')}])}/>}
       <Action label="Voltar" onPress={()=>setMarket(false)}/>
@@ -77,9 +90,9 @@ export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onR
   </View>;
   if (!rescind) return (
     <View style={styles.toolbar}>
-      <Tool kind="renew" label="Renovar" onPress={onRenew}/>
-      <Tool kind="loan" listed={loan} label={loan?'Retirar de empréstimo':'Listar para empréstimo'} onPress={()=>onListing(player.id,true)}/>
-      <Tool kind="sale" listed={sale} label={blocked?'Desbloquear':sale?'Editar venda':'Venda / Bloqueio'} onPress={()=>setMarket(true)}/>
+      <Tool kind="renew" label="RENOVAR" accentColor={accentColor} accentInk={accentInk} onPress={onRenew}/>
+      <Tool kind="loan" listed={loan} accentColor={accentColor} accentInk={accentInk} label={loan?'Retirar de empréstimo':'Emprestar'} onPress={()=>onListing(player.id,true)}/>
+      <Tool kind="sale" listed={sale} accentColor={accentColor} accentInk={accentInk} label={blocked?'Desbloquear':sale?'Editar venda':'Venda / Bloqueio'} onPress={()=>setMarket(true)}/>
       <View style={styles.divider}/>
       <Tool kind="release" label="Rescindir" onPress={()=>setRescind(true)}/>
     </View>
@@ -110,18 +123,17 @@ export function ContractMenu({player,date,budget,sale,loan,onRenew,onListing,onR
 }
 
 const styles=StyleSheet.create({
-  toolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:12,paddingVertical:5,gap:6},
-  tool:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7,minHeight:36,
-    paddingHorizontal:10,borderRadius:7,flexShrink:1},
-  primary:{backgroundColor:'#5CE1B8',paddingHorizontal:16},
-  active:{backgroundColor:'#173C3D'},
-  divider:{width:1,height:19,backgroundColor:'#35465B'},
-  row:{flexDirection:'row',alignItems:'center',gap:6,padding:6,borderRadius:8},
-  panel:{padding:8,gap:5,backgroundColor:'#101D2D',borderRadius:8},
-  button:{flexGrow:1,flexShrink:1,backgroundColor:'#193643',borderRadius:6,paddingHorizontal:6,minHeight:36,justifyContent:'center'},
-  label:{fontFamily:'Outfit_700Bold',fontSize:12,flexShrink:1,color:'#76E4C2',textAlign:'center'},
-  text:{color:'#E2E8F0',fontFamily:'Outfit_600SemiBold',fontSize:12},
-  danger:{backgroundColor:'#422534'},
+  toolbar:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:4,paddingTop:8,gap:6},
+  tool:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6,minHeight:32,
+    paddingHorizontal:10,borderRadius:3,borderWidth:1,borderColor:'#2B3142',backgroundColor:'#1C202B',flexShrink:1},
+  releaseTool:{backgroundColor:'#2A1419',borderColor:'rgba(230, 57, 70, 0.45)'},
+  divider:{width:1,height:18,backgroundColor:'rgba(255, 255, 255, 0.12)'},
+  row:{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:3},
+  panel:{padding:8,marginTop:6,gap:6,backgroundColor:'#171A24',borderWidth:1,borderColor:'#2B3142',borderRadius:3},
+  button:{flexGrow:1,flexShrink:1,backgroundColor:'#1C202B',borderWidth:1,borderColor:'#2B3142',borderRadius:3,paddingHorizontal:8,minHeight:32,justifyContent:'center'},
+  label:{fontFamily:'Outfit_800ExtraBold',fontSize:10.5,letterSpacing:0.4,flexShrink:1,color:'#E2E8F0',textAlign:'center'},
+  text:{color:'#E2E8F0',fontFamily:'Outfit_600SemiBold',fontSize:11.5},
+  danger:{backgroundColor:'#2A1419',borderColor:'rgba(230, 57, 70, 0.5)'},
   red:{color:'#FDA4AF'},
-  dim:{opacity:.5},
+  dim:{opacity:.55},
 });

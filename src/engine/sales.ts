@@ -18,7 +18,7 @@ export type SaleAction = 'accept' | 'reject' | 'block' | SaleTerms;
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
 const tenth = (n: number) => Math.round(n * 10) / 10;
 const player = (s: SeasonState, id: string) => s.clubRosters[s.userTeamId].find((q) => q.id === id);
-const open = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso).isOpen;
+const open = (s: SeasonState) => getTransferWindowStatus(s.currentRound, s.year, s.currentDateIso, s.leagueName).isOpen;
 const valid = (s: SeasonState, p: RosterPlayer) =>
   p.contract?.clubId === s.userTeamId &&
   p.contract.expires >= s.currentDateIso &&
@@ -213,7 +213,7 @@ function begin(s: SeasonState, p: RosterPlayer, o: IncomingOffer): SeasonState {
   }
   const earlier = s.incomingOffers.find((q) => q.playerId === p.id && q.decisionOn)?.decisionOn;
   const due = addDaysIso(s.currentDateIso, 1 + Math.floor(noise(o.id + 'days') * 3));
-  const decisionOn = earlier ?? [deadline(s.currentDateIso), due, p.contract!.expires].sort()[0];
+  const decisionOn = earlier ?? [deadline(s.currentDateIso, false, s.leagueName), due, p.contract!.expires].sort()[0];
   const updated = {
     ...o,
     terms,

@@ -1,3 +1,4 @@
+import { nationalCupName } from '../data/world';
 import {eligible} from './loanLedger';
 import { CLUBS, getTeamById, legacyCupRoster } from './divisions';
 import { AI_CLUB_STYLES } from './matchBalance';
@@ -24,6 +25,7 @@ const knockout: Stage[] = ['Oitavas · ida','Oitavas · volta','Quartas · ida',
 const stages: Stage[] = ['Preliminar','Segunda fase · ida','Segunda fase · volta',...knockout];
 const legacyStages: Stage[] = ['1ª fase','2ª fase','3ª fase','4ª fase','5ª fase · ida','5ª fase · volta',...knockout];
 export function cupStages(cup: CupState): Stage[] {
+  if (cup.stageOrder?.length) return cup.stageOrder;
   if (!cup.entries) return ['Oitavas','Quartas','Semifinal','Final'];
   return cup.entries.Preliminar ? stages : legacyStages;
 }
@@ -56,6 +58,7 @@ export interface CupState {
   championId?: string;
   userEliminated: boolean;
   entries?: Partial<Record<Stage,string[]>>;
+  stageOrder?: Stage[];
 }
 export const CUP_PRIZES: Record<Stage,number> = {
   '1ª fase':0.4,'2ª fase':0.8,'3ª fase':1.2,'4ª fase':1.6,
@@ -139,6 +142,28 @@ function draw(stage: Stage, ids: string[]): CupMatch[] {
     return shuffled(sorted.slice(0,half)).map((a,i) => make(a,bottom[i],i));
   }
   return pool.slice(0, pool.length / 2).map((a,i) => make(a,pool[i+pool.length/2],i));
+}
+
+export function createEuropeanCup(leagueName: string, clubIds: string[], year: number): CupState {
+  const pool = shuffled([...new Set(clubIds)]);
+  const excess = Math.max(0, pool.length - 16);
+  const prelimCount = excess * 2; // 20 clubes -> 8 jogam preliminar (4 vagas) + 12 nas oitavas; 18 clubes -> 4 jogam preliminar (2 vagas) + 14 nas oitavas
+  const prelim = pool.slice(0, prelimCount);
+  const byes = pool.slice(prelimCount);
+  const stageOrder: Stage[] =
+    leagueName === 'La Liga'
+      ? ['Preliminar', 'Oitavas', 'Quartas', 'Semifinal · ida', 'Semifinal · volta', 'Final']
+      : ['Preliminar', 'Oitavas', 'Quartas', 'Semifinal', 'Final'];
+  const startStage: Stage = prelim.length >= 2 ? 'Preliminar' : 'Oitavas';
+  return {
+    name: nationalCupName(leagueName),
+    year,
+    stage: startStage,
+    matches: draw(startStage, prelim.length >= 2 ? prelim : pool),
+    userEliminated: false,
+    stageOrder,
+    entries: prelim.length >= 2 ? { Preliminar: prelim, Oitavas: byes } : { Oitavas: pool },
+  };
 }
 
 export function createCup(top: Team[], _userTeamId: string, year: number, remaining: string[] = []): CupState {

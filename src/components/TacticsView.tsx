@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   LayoutChangeEvent,
@@ -8,8 +8,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Rect } from 'react-native-svg';
 import {
   computeFormationLabel,
@@ -26,75 +28,137 @@ import {
 import { startingCaptain } from '../engine/matchBalance';
 import { RosterPlayer } from '../engine/marketEngine';
 import { getEffectiveOvrForPosition } from '../engine/positionFit';
+import { createClubTheme } from '../theme/clubTheme';
 import { Team } from '../types/game';
 import { SetPieceTakers, TeamLineupConfig } from '../types/match';
+import { SparklesIcon } from './Icons';
 import { TeamJersey } from './TeamJersey';
-import { SparklesIcon, SuspensionIcon } from './Icons';
 
-export function PitchMarkings() {
+export const PitchMarkings = React.memo(function PitchMarkings() {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const { width: w, height: h } = size;
+  const stripeW = w > 0 ? w / 8 : 0;
+  const pad = 10;
+  const innerW = Math.max(0, w - pad * 2);
+  const innerH = Math.max(0, h - pad * 2);
+  const cx = w / 2;
+  const cy = h / 2;
+  const r = Math.min(w, h) * 0.16;
+  const boxW = w * 0.13;
+  const boxH = innerH * 0.52;
+  const smallW = w * 0.05;
+  const smallH = innerH * 0.26;
+
   return (
-    <Svg
-      width="100%"
-      height="100%"
-      viewBox="0 0 600 340"
-      preserveAspectRatio="none"
+    <View
+      pointerEvents="none"
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (Math.abs(width - size.width) > 1 || Math.abs(height - size.height) > 1) {
+          setSize({ width, height });
+        }
+      }}
       style={StyleSheet.absoluteFill}
     >
-      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-        <Rect
-          key={i}
-          x={i * 75}
-          y={0}
-          width={75}
-          height={340}
-          fill={i % 2 === 0 ? '#142636' : '#172C3E'}
-        />
-      ))}
+      {w > 0 && h > 0 && (
+        <Svg width={w} height={h} viewBox={`0 0 ${w} ${h}`}>
+          <Rect x={0} y={0} width={w} height={h} fill="#166B3F" />
+          {[0, 2, 4, 6].map((i) => (
+            <Rect
+              key={i}
+              x={i * stripeW}
+              y={0}
+              width={stripeW}
+              height={h}
+              fill="#135D36"
+            />
+          ))}
+          <Rect
+            x={pad}
+            y={pad}
+            width={innerW}
+            height={innerH}
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.4}
+          />
+          <Line
+            x1={cx}
+            y1={pad}
+            x2={cx}
+            y2={Math.max(pad, h - pad)}
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.4}
+          />
+          <Circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.4}
+          />
+          <Circle cx={cx} cy={cy} r={2.5} fill="rgba(255,255,255,0.34)" />
+          <Rect
+            x={pad}
+            y={cy - boxH / 2}
+            width={boxW}
+            height={boxH}
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.4}
+          />
+          <Rect
+            x={pad}
+            y={cy - smallH / 2}
+            width={smallW}
+            height={smallH}
+            fill="none"
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth={1.2}
+          />
+          <Rect
+            x={w - pad - boxW}
+            y={cy - boxH / 2}
+            width={boxW}
+            height={boxH}
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.4}
+          />
+          <Rect
+            x={w - pad - smallW}
+            y={cy - smallH / 2}
+            width={smallW}
+            height={smallH}
+            fill="none"
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth={1.2}
+          />
+        </Svg>
+      )}
+    </View>
+  );
+});
 
-      <Rect
-        x="14"
-        y="14"
-        width="572"
-        height="312"
-        fill="none"
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.5"
-      />
-      <Line
-        x1="300"
-        y1="14"
-        x2="300"
-        y2="326"
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.5"
-      />
-      <Circle
-        cx="300"
-        cy="170"
-        r="48"
-        fill="none"
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.5"
-      />
-      <Rect
-        x="14"
-        y="88"
-        width="82"
-        height="164"
-        fill="none"
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.5"
-      />
-      <Rect
-        x="504"
-        y="88"
-        width="82"
-        height="164"
-        fill="none"
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.5"
-      />
-    </Svg>
+function MiniRedCard() {
+  return <View style={styles.miniRedCard} accessible accessibilityLabel="Suspenso" />;
+}
+
+function MiniMedicalCross() {
+  return (
+    <View style={styles.miniMedCross} accessible accessibilityLabel="Lesionado">
+      <View style={styles.miniMedBarH} />
+      <View style={styles.miniMedBarV} />
+    </View>
+  );
+}
+
+function MiniLoanLock() {
+  return (
+    <View style={styles.miniLoanBadge} accessible accessibilityLabel="Cláusula de empréstimo">
+      <Text style={styles.miniLoanTxt}>E</Text>
+    </View>
   );
 }
 
@@ -103,7 +167,7 @@ interface TacticsViewProps {
   opponentTeam?: Team;
   initialLineup?: TeamLineupConfig;
   fullRoster?: RosterPlayer[];
-  restrictedIds?:string[];
+  restrictedIds?: string[];
   suspendedIds?: string[];
   injuredIds?: string[];
   playerCondition?: Record<string, number>;
@@ -131,31 +195,41 @@ interface DraggablePlayerMarkerProps {
   slot: PitchSlot;
   currentPos: string;
   unavailable?: string;
+  isSuspended?: boolean;
+  isInjured?: boolean;
+  isRestricted?: boolean;
   booked?: boolean;
   compact?: boolean;
   condition: number;
   pitchSize: { width: number; height: number };
   isSelected: boolean;
+  accentColor?: string;
+  accentInk?: string;
   onTap: () => void;
   onMove: (nextSlot: PitchSlot) => void;
 }
 
-export function DraggablePlayerMarker({
+export const DraggablePlayerMarker = React.memo(function DraggablePlayerMarker({
   player,
   team,
   slot,
   currentPos,
   condition,
   unavailable,
+  isSuspended,
+  isInjured,
+  isRestricted,
   booked,
   compact,
   pitchSize,
   isSelected,
+  accentColor = '#22C55E',
+  accentInk = '#042211',
   onTap,
   onMove,
 }: DraggablePlayerMarkerProps) {
   const [isDragging, setIsDragging] = useState(false);
-  // Mantém o mesmo gesto ativo durante os renders causados pelo arraste.
+
   const [drag] = useState(() => {
     let current = { slot, pitchSize, onTap, onMove };
     let start = slot;
@@ -171,8 +245,8 @@ export function DraggablePlayerMarker({
         const { width, height } = current.pitchSize;
         if (width <= 0 || height <= 0) return;
         current.onMove({
-          x: clamp(start.x + gesture.dx * 100 / width, 7, 93),
-          y: clamp(start.y + gesture.dy * 100 / height, 11, 89),
+          x: clamp(start.x + (gesture.dx * 100) / width, 7, 93),
+          y: clamp(start.y + (gesture.dy * 100) / height, 11, 89),
         });
       },
       onPanResponderRelease: (_, gesture) => {
@@ -183,27 +257,54 @@ export function DraggablePlayerMarker({
     });
     return {
       responder,
-      update(next: typeof current) { current = next; },
+      update(next: typeof current) {
+        current = next;
+      },
     };
   });
+
   React.useLayoutEffect(() => {
     drag.update({ slot, pitchSize, onTap, onMove });
   }, [drag, slot, pitchSize, onTap, onMove]);
 
   const left = (slot.x / 100) * pitchSize.width - CARD_WIDTH / 2;
-  const top = clamp((slot.y / 100) * pitchSize.height - CARD_HEIGHT / 2, 0, pitchSize.height - 60);
-  const { effectiveOvr, delta, fit } = getEffectiveOvrForPosition(
-    player,
-    currentPos
-  );
+  const top = clamp((slot.y / 100) * pitchSize.height - CARD_HEIGHT / 2, 0, Math.max(0, pitchSize.height - 56));
+  const { effectiveOvr, delta, fit } = getEffectiveOvrForPosition(player, currentPos);
   const isOutOfPosition = fit.level !== 'natural';
   const isCriticalMismatch = fit.level === 'critical';
   const isSevereDrop = isCriticalMismatch || delta <= -12;
 
+  const susp = Boolean(isSuspended || unavailable === 'SUSPENSO');
+  const dm = Boolean(isInjured || unavailable === 'LESÃO');
+  const loanBlocked = Boolean(isRestricted || unavailable === 'CLÁUSULA');
+  const isUnavail = susp || dm || loanBlocked;
+
+  const pillBorderColor = isDragging
+    ? '#FFFFFF'
+    : isSelected
+    ? '#FFFFFF'
+    : susp
+    ? '#E63946'
+    : dm || loanBlocked
+    ? '#F59E0B'
+    : isCriticalMismatch
+    ? '#E63946'
+    : isOutOfPosition
+    ? '#F59E0B'
+    : 'rgba(255, 255, 255, 0.22)';
+
+  const pillBgColor = isSelected
+    ? accentColor
+    : susp
+    ? 'rgba(42, 12, 18, 0.94)'
+    : dm
+    ? 'rgba(40, 26, 10, 0.94)'
+    : 'rgba(14, 16, 23, 0.93)';
+
   return (
     <View
       accessible
-      accessibilityLabel={[player.name, currentPos, unavailable].filter(Boolean).join(', ')}
+      accessibilityLabel={[player.name, currentPos, susp ? 'Suspenso' : '', dm ? 'Lesionado' : ''].filter(Boolean).join(', ')}
       {...drag.responder.panHandlers}
       style={[
         styles.playerMarker,
@@ -212,22 +313,20 @@ export function DraggablePlayerMarker({
         isDragging && styles.playerMarkerDragging,
       ]}
     >
-      <View style={styles.jerseyWrap}>
+      <View style={[styles.jerseyWrap, isUnavail && styles.jerseyUnavail]}>
         <TeamJersey
           team={team}
           number={player.number}
           isGoalkeeper={player.isGoalkeeper}
         />
-        {booked && <View style={{ position: 'absolute', left: -4, top: 0, width: 8, height: 12, backgroundColor: '#FFDA39' }} />}
-        {unavailable === 'SUSPENSO' ? (
-          <View style={styles.suspensionCard}>
-            <SuspensionIcon />
+        {booked && <View style={styles.bookedCard} />}
+        {isUnavail ? (
+          <View style={styles.statusIconsRow}>
+            {susp && <MiniRedCard />}
+            {dm && <MiniMedicalCross />}
+            {loanBlocked && <MiniLoanLock />}
           </View>
-        ) : unavailable ? (
-          <View style={styles.blocked}>
-            <Text style={styles.blockedText}>{unavailable==="CLÁUSULA"?"EMP":"DM"}</Text>
-          </View>
-        ) : isOutOfPosition && (
+        ) : isOutOfPosition ? (
           <View
             style={[
               styles.warnBadge,
@@ -236,18 +335,19 @@ export function DraggablePlayerMarker({
           >
             <Text style={styles.warnBadgeText}>!</Text>
           </View>
-        )}
+        ) : null}
       </View>
+
       <View
         style={[
           styles.playerPill,
-          isOutOfPosition && styles.playerPillWarn,
-          isCriticalMismatch && styles.playerPillCritical,
-          isSelected && styles.playerPillSelected,
-          isDragging && styles.playerPillDragging,
+          { backgroundColor: pillBgColor, borderColor: pillBorderColor },
         ]}
       >
-        <Text style={styles.playerName} numberOfLines={1}>
+        <Text
+          style={[styles.playerName, isSelected && { color: accentInk }]}
+          numberOfLines={1}
+        >
           {player.name}
         </Text>
         <View style={styles.playerMetaRow}>
@@ -257,16 +357,20 @@ export function DraggablePlayerMarker({
               player.isGoalkeeper && styles.playerPosGk,
               isOutOfPosition && styles.playerPosWarn,
               isCriticalMismatch && styles.playerPosCritical,
+              isSelected && { color: accentInk },
             ]}
           >
             {currentPos}
           </Text>
-          <Text style={styles.playerSep}>|</Text>
+          <Text style={[styles.playerSep, isSelected && { color: accentInk, opacity: 0.55 }]}>
+            |
+          </Text>
           <Text
             style={[
               styles.playerOvr,
               delta < 0 && styles.playerOvrWarn,
               isSevereDrop && styles.playerOvrCritical,
+              isSelected && { color: accentInk },
             ]}
           >
             {effectiveOvr}
@@ -280,10 +384,10 @@ export function DraggablePlayerMarker({
                 width: `${Math.max(10, Math.min(100, Math.round(condition)))}%`,
                 backgroundColor:
                   condition >= 80
-                    ? '#5CE1B8'
+                    ? '#22C55E'
                     : condition >= 65
                     ? '#FACC15'
-                    : '#F87171',
+                    : '#E63946',
               },
             ]}
           />
@@ -291,32 +395,36 @@ export function DraggablePlayerMarker({
       </View>
     </View>
   );
-}
-
+});
 
 export function TacticsView({
   team,
-  opponentTeam,
   initialLineup,
   fullRoster = [],
-  restrictedIds=[],suspendedIds = [],
+  restrictedIds = [],
+  suspendedIds = [],
   injuredIds = [],
   playerCondition = {},
-  onOpenScout,
   onLineupChange,
   onConfirmTeam,
   isMatchDay = true,
 }: TacticsViewProps) {
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const isCompact = width < 720;
+  const theme = useMemo(() => createClubTheme(team), [team]);
+
   const [savedFeedback, setSavedFeedback] = useState(false);
-  const [rightListTab, setRightListTab] = useState<'bench' | 'unlisted'>(
-    'bench'
-  );
+  const [rightListTab, setRightListTab] = useState<'bench' | 'unlisted'>('bench');
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
   const [setPieceTakers, setSetPieceTakers] = useState<SetPieceTakers>(
     () => initialLineup?.setPieceTakers ?? {}
   );
+
   const suspendedSet = useMemo(() => new Set(suspendedIds), [suspendedIds]);
   const injuredSet = useMemo(() => new Set(injuredIds), [injuredIds]);
+  const restrictedSet = useMemo(() => new Set(restrictedIds), [restrictedIds]);
+
   const initialSquad = useMemo(() => getSquadForClub(team.id), [team.id]);
   const [starters, setStarters] = useState<Player[]>(
     () => initialLineup?.starters ?? initialSquad.starters
@@ -368,6 +476,22 @@ export function TacticsView({
 
   const tacticalStyle: TacticalStyle = TACTICAL_STYLES[styleIndex];
 
+  const startersSummary = useMemo(() => {
+    if (!starters.length) return { ovr: 0, fit: 100 };
+    let ovrSum = 0;
+    let fitSum = 0;
+    for (let i = 0; i < starters.length; i += 1) {
+      const p = starters[i];
+      const pos = effectivePositions[i] ?? p.position;
+      ovrSum += getEffectiveOvrForPosition(p, pos).effectiveOvr;
+      fitSum += playerCondition[p.id] ?? 100;
+    }
+    return {
+      ovr: Math.round(ovrSum / starters.length),
+      fit: Math.round(fitSum / starters.length),
+    };
+  }, [starters, effectivePositions, playerCondition]);
+
   const currentLineup = useMemo<TeamLineupConfig>(
     () => ({
       formation: FORMATIONS[formationIndex],
@@ -378,22 +502,15 @@ export function TacticsView({
       effectivePositions,
       setPieceTakers,
     }),
-    [
-      formationIndex,
-      tacticalStyle,
-      starters,
-      bench,
-      positions,
-      effectivePositions,
-      setPieceTakers,
-    ]
+    [formationIndex, tacticalStyle, starters, bench, positions, effectivePositions, setPieceTakers]
   );
 
   const onLineupChangeRef = useRef(onLineupChange);
-  React.useLayoutEffect(() => { onLineupChangeRef.current = onLineupChange; }, [onLineupChange]);
+  React.useLayoutEffect(() => {
+    onLineupChangeRef.current = onLineupChange;
+  }, [onLineupChange]);
   const isFirstMountRef = useRef(true);
 
-  // Mantém a escalação sincronizada com a carreira sem causar loop de re-render
   useEffect(() => {
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
@@ -402,14 +519,16 @@ export function TacticsView({
     onLineupChangeRef.current?.(currentLineup);
   }, [currentLineup]);
 
-  const handlePitchLayout = (e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    if (width !== pitchSize.width || height !== pitchSize.height) {
-      setPitchSize({ width, height });
-    }
-  };
+  const handlePitchLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width: w, height: h } = e.nativeEvent.layout;
+    setPitchSize((prev) =>
+      Math.abs(prev.width - w) > 1 || Math.abs(prev.height - h) > 1
+        ? { width: w, height: h }
+        : prev
+    );
+  }, []);
 
-  const handleMoveStarter = (index: number, nextSlot: PitchSlot) => {
+  const handleMoveStarter = useCallback((index: number, nextSlot: PitchSlot) => {
     setPositions((prev) => {
       const updated = [...prev];
       updated[index] = nextSlot;
@@ -421,20 +540,22 @@ export function TacticsView({
       updated[index] = null;
       return updated;
     });
-  };
+  }, []);
 
-  const handleSetStarterRole = (index: number, role: string) => {
-    const slot = positions[index] ?? { x: 50, y: 50 };
-    const basePos = getPositionForSlot(slot.x, slot.y);
-    setRoleOverrides((prev) => {
-      const updated = [...prev];
-      updated[index] = role === basePos ? null : role;
-      return updated;
-    });
-  };
+  const handleSetStarterRole = useCallback(
+    (index: number, role: string) => {
+      const slot = positions[index] ?? { x: 50, y: 50 };
+      const basePos = getPositionForSlot(slot.x, slot.y);
+      setRoleOverrides((prev) => {
+        const updated = [...prev];
+        updated[index] = role === basePos ? null : role;
+        return updated;
+      });
+    },
+    [positions]
+  );
 
-  const selectedStarterIndex =
-    selected?.group === 'starter' ? selected.index : null;
+  const selectedStarterIndex = selected?.group === 'starter' ? selected.index : null;
   const selectedStarter =
     selectedStarterIndex !== null ? starters[selectedStarterIndex] : null;
   const selectedStarterBasePos =
@@ -448,9 +569,7 @@ export function TacticsView({
     ? POSITION_ZONE_OPTIONS[selectedStarterBasePos] ?? [selectedStarterBasePos]
     : [];
   const selectedStarterCurrentPos =
-    selectedStarterIndex !== null
-      ? effectivePositions[selectedStarterIndex]
-      : null;
+    selectedStarterIndex !== null ? effectivePositions[selectedStarterIndex] : null;
 
   const unlistedPlayers = useMemo<Player[]>(() => {
     const activeIds = new Set([
@@ -474,57 +593,57 @@ export function TacticsView({
       }));
   }, [fullRoster, starters, bench]);
 
-  const handleSelectPlayer = (
-    group: 'starter' | 'bench' | 'unlisted',
-    index: number
-  ) => {
-    if (!selected) {
-      setSelected({ group, index });
-      return;
-    }
+  const handleSelectPlayer = useCallback(
+    (group: 'starter' | 'bench' | 'unlisted', index: number) => {
+      if (!selected) {
+        setSelected({ group, index });
+        return;
+      }
 
-    if (selected.group === group && selected.index === index) {
+      if (selected.group === group && selected.index === index) {
+        setSelected(null);
+        return;
+      }
+
+      const nextStarters = [...starters];
+      const nextBench = [...bench];
+
+      if (selected.group === 'starter' && group === 'starter') {
+        const temp = nextStarters[selected.index];
+        nextStarters[selected.index] = nextStarters[index];
+        nextStarters[index] = temp;
+      } else if (selected.group === 'starter' && group === 'bench') {
+        const temp = nextStarters[selected.index];
+        nextStarters[selected.index] = nextBench[index];
+        nextBench[index] = temp;
+      } else if (selected.group === 'bench' && group === 'starter') {
+        const temp = nextBench[selected.index];
+        nextBench[selected.index] = nextStarters[index];
+        nextStarters[index] = temp;
+      } else if (selected.group === 'starter' && group === 'unlisted') {
+        const incoming = unlistedPlayers[index];
+        if (incoming) nextStarters[selected.index] = incoming;
+      } else if (selected.group === 'unlisted' && group === 'starter') {
+        const incoming = unlistedPlayers[selected.index];
+        if (incoming) nextStarters[index] = incoming;
+      } else if (selected.group === 'bench' && group === 'unlisted') {
+        const incoming = unlistedPlayers[index];
+        if (incoming) nextBench[selected.index] = incoming;
+      } else if (selected.group === 'unlisted' && group === 'bench') {
+        const incoming = unlistedPlayers[selected.index];
+        if (incoming) nextBench[index] = incoming;
+      } else if (selected.group === 'bench' && group === 'bench') {
+        const temp = nextBench[selected.index];
+        nextBench[selected.index] = nextBench[index];
+        nextBench[index] = temp;
+      }
+
+      setStarters(nextStarters);
+      setBench(nextBench);
       setSelected(null);
-      return;
-    }
-
-    const nextStarters = [...starters];
-    const nextBench = [...bench];
-
-    if (selected.group === 'starter' && group === 'starter') {
-      const temp = nextStarters[selected.index];
-      nextStarters[selected.index] = nextStarters[index];
-      nextStarters[index] = temp;
-    } else if (selected.group === 'starter' && group === 'bench') {
-      const temp = nextStarters[selected.index];
-      nextStarters[selected.index] = nextBench[index];
-      nextBench[index] = temp;
-    } else if (selected.group === 'bench' && group === 'starter') {
-      const temp = nextBench[selected.index];
-      nextBench[selected.index] = nextStarters[index];
-      nextStarters[index] = temp;
-    } else if (selected.group === 'starter' && group === 'unlisted') {
-      const incoming = unlistedPlayers[index];
-      if (incoming) nextStarters[selected.index] = incoming;
-    } else if (selected.group === 'unlisted' && group === 'starter') {
-      const incoming = unlistedPlayers[selected.index];
-      if (incoming) nextStarters[index] = incoming;
-    } else if (selected.group === 'bench' && group === 'unlisted') {
-      const incoming = unlistedPlayers[index];
-      if (incoming) nextBench[selected.index] = incoming;
-    } else if (selected.group === 'unlisted' && group === 'bench') {
-      const incoming = unlistedPlayers[selected.index];
-      if (incoming) nextBench[index] = incoming;
-    } else if (selected.group === 'bench' && group === 'bench') {
-      const temp = nextBench[selected.index];
-      nextBench[selected.index] = nextBench[index];
-      nextBench[index] = temp;
-    }
-
-    setStarters(nextStarters);
-    setBench(nextBench);
-    setSelected(null);
-  };
+    },
+    [selected, starters, bench, unlistedPlayers]
+  );
 
   const handleCycleFormation = () => {
     const nextIdx = (formationIndex + 1) % FORMATIONS.length;
@@ -538,12 +657,15 @@ export function TacticsView({
   };
 
   const handleConfirm = () => {
-    const barred=starters.filter(p=>restrictedIds.includes(p.id));
-    if(isMatchDay&&barred.length){
-      Alert.alert('Cláusula de empréstimo',barred.map(p=>p.name).join(', ')+' não pode enfrentar o clube cedente. Altere a escalação.');
+    const barred = starters.filter((p) => restrictedSet.has(p.id));
+    if (isMatchDay && barred.length) {
+      Alert.alert(
+        'Cláusula de empréstimo',
+        barred.map((p) => p.name).join(', ') +
+          ' não pode enfrentar o clube cedente. Altere a escalação.'
+      );
       return;
     }
-    const suspendedSet = new Set(suspendedIds);
     const suspendedStarters = starters.filter((s) => suspendedSet.has(s.id));
     if (isMatchDay && suspendedStarters.length > 0) {
       const names = suspendedStarters.map((s) => s.name).join(', ');
@@ -554,7 +676,6 @@ export function TacticsView({
       return;
     }
 
-    const injuredSet = new Set(injuredIds);
     const injuredStarters = starters.filter((s) => injuredSet.has(s.id));
     if (isMatchDay && injuredStarters.length > 0) {
       const names = injuredStarters.map((s) => s.name).join(', ');
@@ -581,7 +702,7 @@ export function TacticsView({
   };
 
   const handleAutoPickBest11 = () => {
-    const blocked = new Set([...suspendedIds, ...injuredIds,...restrictedIds]);
+    const blocked = new Set([...suspendedIds, ...injuredIds, ...restrictedIds]);
     const pool = [...starters, ...bench, ...unlistedPlayers];
     const used = new Set<string>();
     const nextStarters: Player[] = [];
@@ -629,23 +750,36 @@ export function TacticsView({
   };
 
   return (
-    <View style={styles.container}>
-      {/* Cabeçalho limpo */}
-      <View style={styles.header}>
-        <Text style={styles.title}>Tática</Text>
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      {/* Barra Superior (HUD) de Táticas */}
+      <View
+        style={[
+          styles.topHudBar,
+          {
+            backgroundColor: theme.hdrBg,
+            borderBottomColor: theme.accent,
+            paddingTop: Math.max(insets.top, 8),
+            paddingRight: Math.max(insets.right, isCompact ? 10 : 14),
+          },
+        ]}
+      >
+        <View style={styles.hudLeft}>
+          <View style={[styles.hudAccentBar, { backgroundColor: theme.accent }]} />
+          <Text style={styles.title}>TÁTICAS</Text>
+
+          <View style={styles.hudStatChip}>
+            <Text style={styles.hudStatLbl}>OVR</Text>
+            <Text style={styles.hudStatVal}>{startersSummary.ovr}</Text>
+          </View>
+          <View style={styles.hudStatChip}>
+            <Text style={styles.hudStatLbl}>FÍS</Text>
+            <Text style={[styles.hudStatVal, { color: '#4ADE80' }]}>
+              {startersSummary.fit}%
+            </Text>
+          </View>
+        </View>
 
         <View style={styles.headerRight}>
-          {opponentTeam && onOpenScout && (
-            <Pressable
-              onPress={onOpenScout}
-              style={({ pressed }) => [
-                styles.secondaryTopBtn,
-                pressed && styles.confirmButtonPressed,
-              ]}
-            >
-              <Text style={styles.secondaryTopTxt}>Rival</Text>
-            </Pressable>
-          )}
           <Pressable
             onPress={() => setRolesModalOpen(true)}
             style={({ pressed }) => [
@@ -653,31 +787,44 @@ export function TacticsView({
               pressed && styles.confirmButtonPressed,
             ]}
           >
-            <Text style={styles.secondaryTopTxt}>Batedores</Text>
+            <Text style={styles.secondaryTopTxt}>BATEDORES</Text>
           </Pressable>
           <Pressable
             onPress={handleAutoPickBest11}
             style={({ pressed }) => [
               styles.best11Btn,
+              { backgroundColor: theme.accent },
               pressed && styles.confirmButtonPressed,
             ]}
           >
-            <SparklesIcon size={12} color="#06201A" />
-            <Text style={styles.best11Txt}>Melhor 11</Text>
+            <SparklesIcon size={11} color={theme.accentInk} />
+            <Text style={[styles.best11Txt, { color: theme.accentInk }]}>
+              MELHOR 11
+            </Text>
           </Pressable>
-          <Text style={styles.clubBadge}>{team.name.toUpperCase()}</Text>
         </View>
       </View>
 
-      {/* Corpo em 2 colunas: Campo à esquerda + Banco à direita */}
-      <View style={styles.body}>
-        {/* Coluna do Campo */}
+      {/* Corpo em 2 colunas sem scroll externo */}
+      <View
+        style={[
+          styles.body,
+          isCompact && styles.bodyCompact,
+          {
+            paddingRight: Math.max(insets.right, isCompact ? 10 : 14),
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
+        ]}
+      >
+        {/* Coluna Esquerda: Gramado + Rodapé Tático */}
         <View style={styles.pitchColumn}>
-          <View style={styles.pitchFrame} onLayout={handlePitchLayout}>
-            {/* Gramado e marcações em SVG */}
+          <View
+            style={[styles.pitchFrame, { borderColor: theme.panelBorder }]}
+            onLayout={handlePitchLayout}
+          >
             <PitchMarkings />
+            <View pointerEvents="none" style={styles.pitchOverlay} />
 
-            {/* 11 Titulares arrastáveis */}
             {pitchSize.width > 0 &&
               starters.map((player, index) => (
                 <DraggablePlayerMarker
@@ -686,21 +833,30 @@ export function TacticsView({
                   team={team}
                   slot={positions[index] ?? { x: 50, y: 50 }}
                   currentPos={effectivePositions[index] ?? player.position}
-                  unavailable={suspendedSet.has(player.id) ? 'SUSPENSO' : injuredSet.has(player.id) ? 'LESÃO' : restrictedIds.includes(player.id)?'CLÁUSULA':undefined}
+                  isSuspended={suspendedSet.has(player.id)}
+                  isInjured={injuredSet.has(player.id)}
+                  isRestricted={restrictedSet.has(player.id)}
                   condition={playerCondition[player.id] ?? 100}
                   pitchSize={pitchSize}
                   isSelected={
                     selected?.group === 'starter' && selected.index === index
                   }
+                  accentColor={theme.accent}
+                  accentInk={theme.accentInk}
                   onTap={() => handleSelectPlayer('starter', index)}
                   onMove={(nextSlot) => handleMoveStarter(index, nextSlot)}
                 />
               ))}
           </View>
 
-          {/* Rodapé tático: Barra rápida de função ao selecionar titular OU Formação + Estilo */}
+          {/* Rodapé: Barra de função ao selecionar titular OU Formação + Estilo */}
           {selectedStarter && selectedStarterIndex !== null ? (
-            <View style={styles.roleBar}>
+            <View
+              style={[
+                styles.roleBar,
+                { backgroundColor: theme.panelBg, borderColor: theme.accent },
+              ]}
+            >
               <View style={styles.roleBarLeft}>
                 <Text style={styles.roleBarPlayer} numberOfLines={1}>
                   {selectedStarter.name}
@@ -727,14 +883,17 @@ export function TacticsView({
                         }
                         style={({ pressed }) => [
                           styles.roleChip,
-                          isActive && styles.roleChipActive,
+                          isActive && {
+                            backgroundColor: theme.accent,
+                            borderColor: theme.accent,
+                          },
                           pressed && styles.controlPressed,
                         ]}
                       >
                         <Text
                           style={[
                             styles.roleChipText,
-                            isActive && styles.roleChipTextActive,
+                            isActive && { color: theme.accentInk },
                           ]}
                         >
                           {role}
@@ -757,144 +916,175 @@ export function TacticsView({
                 onPress={handleCycleFormation}
                 style={({ pressed }) => [
                   styles.tacticControl,
+                  { backgroundColor: theme.panelBg, borderColor: theme.panelBorder },
                   pressed && styles.controlPressed,
                 ]}
               >
                 <Text style={styles.controlLabel}>FORMAÇÃO</Text>
-                <Text style={styles.formationValue}>{liveFormationLabel}</Text>
+                <Text style={styles.formationValue}>{liveFormationLabel} ↻</Text>
               </Pressable>
 
               <Pressable
                 onPress={handleCycleStyle}
                 style={({ pressed }) => [
                   styles.tacticControl,
+                  { backgroundColor: theme.panelBg, borderColor: theme.panelBorder },
                   pressed && styles.controlPressed,
                 ]}
               >
                 <Text style={styles.controlLabel}>ESTILO</Text>
-                <Text style={styles.styleValue}>{tacticalStyle}</Text>
+                <Text
+                  style={[styles.styleValue, { color: theme.accent }]}
+                  numberOfLines={1}
+                >
+                  {tacticalStyle.toUpperCase()}
+                </Text>
               </Pressable>
             </View>
           )}
         </View>
 
-        {/* Coluna do Banco de Reservas + Não Relacionados */}
+        {/* Coluna Direita: Card Banco/Fora + Botão Confirmar */}
         <View style={styles.benchColumn}>
-          <View style={styles.benchTabRow}>
-            <Pressable
-              onPress={() => setRightListTab('bench')}
-              style={[
-                styles.benchTabBtn,
-                rightListTab === 'bench' && styles.benchTabBtnActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.benchTabTxt,
-                  rightListTab === 'bench' && styles.benchTabTxtActive,
-                ]}
-              >
-                Banco ({bench.length})
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setRightListTab('unlisted')}
-              style={[
-                styles.benchTabBtn,
-                rightListTab === 'unlisted' && styles.benchTabBtnActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.benchTabTxt,
-                  rightListTab === 'unlisted' && styles.benchTabTxtActive,
-                ]}
-              >
-                Fora ({unlistedPlayers.length})
-              </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.benchHeader}>
-            <Text style={[styles.bTh, styles.bColPos]}>POS</Text>
-            <Text style={[styles.bTh, styles.bColName]}>ATLETA</Text>
-            <Text style={[styles.bTh, styles.bColCond]}>FIS</Text>
-            <Text style={[styles.bTh, styles.bColOvr]}>OVR</Text>
-          </View>
-
-          <ScrollView
-            style={styles.benchList}
-            showsVerticalScrollIndicator={false}
+          <View
+            style={[
+              styles.benchCard,
+              { backgroundColor: theme.panelBg, borderColor: theme.panelBorder },
+            ]}
           >
-            {(rightListTab === 'bench' ? bench : unlistedPlayers).map(
-              (player, index) => {
-                const groupKey = rightListTab === 'bench' ? 'bench' : 'unlisted';
-                const isSelected =
-                  selected?.group === groupKey && selected.index === index;
-                const cond = playerCondition[player.id] ?? 100;
-                const condColor =
-                  cond >= 80 ? '#5CE1B8' : cond >= 65 ? '#FACC15' : '#F87171';
-                const isSusp = suspendedSet.has(player.id);
-                const isDm = injuredSet.has(player.id);
+            <View style={[styles.benchTabRow, { backgroundColor: theme.cardHdrBg }]}>
+              <Pressable
+                onPress={() => setRightListTab('bench')}
+                style={[
+                  styles.benchTabBtn,
+                  rightListTab === 'bench' && { borderBottomColor: theme.accent },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.benchTabTxt,
+                    rightListTab === 'bench' && styles.benchTabTxtActive,
+                  ]}
+                >
+                  BANCO ({bench.length})
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setRightListTab('unlisted')}
+                style={[
+                  styles.benchTabBtn,
+                  rightListTab === 'unlisted' && { borderBottomColor: theme.accent },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.benchTabTxt,
+                    rightListTab === 'unlisted' && styles.benchTabTxtActive,
+                  ]}
+                >
+                  FORA ({unlistedPlayers.length})
+                </Text>
+              </Pressable>
+            </View>
 
-                return (
-                  <Pressable
-                    key={player.id}
-                    onPress={() => handleSelectPlayer(groupKey, index)}
-                    style={({ pressed }) => [
-                      styles.benchRow,
-                      isSelected && styles.benchRowSelected,
-                      pressed && styles.benchRowPressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.bPos,
-                        styles.bColPos,
-                        player.isGoalkeeper && styles.playerPosGk,
+            <View style={styles.benchHeader}>
+              <Text style={[styles.bTh, styles.bColPos]}>POS</Text>
+              <Text style={[styles.bTh, styles.bColName]}>ATLETA</Text>
+              <Text style={[styles.bTh, styles.bColCond]}>FIS</Text>
+              <Text style={[styles.bTh, styles.bColOvr]}>OVR</Text>
+            </View>
+
+            <ScrollView
+              style={styles.benchList}
+              showsVerticalScrollIndicator={false}
+            >
+              {(rightListTab === 'bench' ? bench : unlistedPlayers).map(
+                (player, index) => {
+                  const groupKey = rightListTab === 'bench' ? 'bench' : 'unlisted';
+                  const isSelected =
+                    selected?.group === groupKey && selected.index === index;
+                  const cond = playerCondition[player.id] ?? 100;
+                  const condColor =
+                    cond >= 80 ? '#4ADE80' : cond >= 65 ? '#FACC15' : '#F87171';
+                  const isSusp = suspendedSet.has(player.id);
+                  const isDm = injuredSet.has(player.id);
+                  const isLoan = restrictedSet.has(player.id);
+
+                  return (
+                    <Pressable
+                      key={player.id}
+                      onPress={() => handleSelectPlayer(groupKey, index)}
+                      style={({ pressed }) => [
+                        styles.benchRow,
+                        isSelected && { backgroundColor: theme.accent },
+                        pressed && styles.benchRowPressed,
                       ]}
                     >
-                      {player.position}
-                    </Text>
-                    <View style={[styles.bColName, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
-                      <Text style={[styles.bName, { flexShrink: 1 }]} numberOfLines={1}>
-                        {player.name}
+                      <Text
+                        style={[
+                          styles.bPos,
+                          styles.bColPos,
+                          player.isGoalkeeper && styles.playerPosGk,
+                          isSelected && { color: theme.accentInk },
+                        ]}
+                      >
+                        {player.position}
                       </Text>
-                      {isDm && <Text style={styles.miniDmTag}>DM</Text>}
-                      {!isDm && isSusp && <SuspensionIcon />}
-                      {!isDm&&!isSusp&&restrictedIds.includes(player.id)&&<Text style={styles.miniDmTag}>EMP</Text>}
-                    </View>
-                    <Text
-                      style={[
-                        styles.bCond,
-                        styles.bColCond,
-                        { color: condColor },
-                      ]}
-                    >
-                      {cond}%
-                    </Text>
-                    <Text style={[styles.bOvr, styles.bColOvr]}>{player.ovr}</Text>
-                  </Pressable>
-                );
-              }
-            )}
-          </ScrollView>
+                      <View style={[styles.bColName, styles.benchNameCell]}>
+                        <Text
+                          style={[
+                            styles.bName,
+                            isSelected && { color: theme.accentInk, fontFamily: 'Outfit_800ExtraBold' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {player.name}
+                        </Text>
+                        {isSusp && <MiniRedCard />}
+                        {isDm && <MiniMedicalCross />}
+                        {isLoan && <MiniLoanLock />}
+                      </View>
+                      <Text
+                        style={[
+                          styles.bCond,
+                          styles.bColCond,
+                          { color: isSelected ? theme.accentInk : condColor },
+                        ]}
+                      >
+                        {Math.round(cond)}%
+                      </Text>
+                      <Text
+                        style={[
+                          styles.bOvr,
+                          styles.bColOvr,
+                          isSelected && { color: theme.accentInk },
+                        ]}
+                      >
+                        {player.ovr}
+                      </Text>
+                    </Pressable>
+                  );
+                }
+              )}
+            </ScrollView>
+          </View>
 
           <Pressable
             onPress={handleConfirm}
             style={({ pressed }) => [
               styles.confirmButton,
+              { backgroundColor: theme.ctaPrimary },
               pressed && styles.confirmButtonPressed,
             ]}
           >
-            <Text style={styles.confirmButtonText}>
+            <Text style={[styles.confirmButtonText, { color: theme.ctaPrimaryInk }]}>
               {isMatchDay
-                ? 'Confirmar e jogar'
+                ? 'CONFIRMAR E JOGAR'
                 : savedFeedback
-                ? 'Escalação salva'
-                : 'Salvar escalação'}
+                ? 'ESCALAÇÃO SALVA'
+                : 'SALVAR ESCALAÇÃO'}
             </Text>
-            <Text style={styles.confirmButtonArrow}>
+            <Text style={[styles.confirmButtonArrow, { color: theme.ctaPrimaryInk }]}>
               {isMatchDay ? '→' : '✓'}
             </Text>
           </Pressable>
@@ -911,18 +1101,26 @@ export function TacticsView({
         onRequestClose={() => setRolesModalOpen(false)}
       >
         <View style={styles.rolesOverlay}>
-          <View style={styles.rolesCard}>
-            <View style={styles.rolesHead}>
-              <Text style={styles.rolesTitle}>Capitão & Batedores Oficiais</Text>
+          <View
+            style={[
+              styles.rolesCard,
+              { backgroundColor: theme.panelBg, borderColor: theme.panelBorder },
+            ]}
+          >
+            <View style={[styles.rolesHead, { borderBottomColor: theme.panelRow }]}>
+              <View style={styles.rolesHeadLeft}>
+                <View style={[styles.hudAccentBar, { backgroundColor: theme.accent }]} />
+                <Text style={styles.rolesTitle}>CAPITÃO & BATEDORES</Text>
+              </View>
               <Pressable onPress={() => setRolesModalOpen(false)}>
-                <Text style={styles.rolesClose}>Fechar</Text>
+                <Text style={styles.rolesClose}>FECHAR</Text>
               </Pressable>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
               {(
                 [
-                  { key: 'captainId', label: 'CAPITÃO (+1% nos atributos técnicos)' },
+                  { key: 'captainId', label: 'CAPITÃO (+1% NOS ATRIBUTOS TÉCNICOS)' },
                   { key: 'penaltyTakerId', label: 'BATEDOR DE PÊNALTIS' },
                   { key: 'freeKickTakerId', label: 'BATEDOR DE FALTAS & ESCANTEIOS' },
                 ] as { key: keyof SetPieceTakers; label: string }[]
@@ -933,13 +1131,18 @@ export function TacticsView({
                     : starters.filter((p) => !p.isGoalkeeper);
                 return (
                   <View key={key} style={styles.roleGroup}>
-                    <Text style={styles.roleGroupLabel}>{label}</Text>
+                    <Text style={[styles.roleGroupLabel, { color: theme.accent }]}>
+                      {label}
+                    </Text>
                     {key === 'captainId' && captain !== setPieceTakers.captainId && (
-                      <Text style={styles.rolePickTxt}>Escolha automática · {starters.find(p => p.id === captain)?.name}</Text>
+                      <Text style={styles.rolePickAuto}>
+                        Escolha automática · {starters.find((p) => p.id === captain)?.name}
+                      </Text>
                     )}
                     <View style={styles.rolePickGrid}>
                       {candidates.map((p) => {
-                        const active = (key === 'captainId' ? captain : setPieceTakers[key]) === p.id;
+                        const active =
+                          (key === 'captainId' ? captain : setPieceTakers[key]) === p.id;
                         return (
                           <Pressable
                             key={p.id}
@@ -951,13 +1154,16 @@ export function TacticsView({
                             }
                             style={[
                               styles.rolePickChip,
-                              active && styles.rolePickChipActive,
+                              active && {
+                                backgroundColor: theme.accent,
+                                borderColor: theme.accent,
+                              },
                             ]}
                           >
                             <Text
                               style={[
                                 styles.rolePickTxt,
-                                active && styles.rolePickTxtActive,
+                                active && { color: theme.accentInk, fontFamily: 'Outfit_800ExtraBold' },
                               ]}
                               numberOfLines={1}
                             >
@@ -979,54 +1185,129 @@ export function TacticsView({
 }
 
 const COLORS = {
-  mint: '#5CE1B8',
-  mintButton: '#6EE7B7',
   gkYellow: '#FACC15',
   text: '#F8FAFC',
-  textMuted: '#94A3B8',
-  textDim: '#64748B',
-  border: 'rgba(255, 255, 255, 0.08)',
-  pillBg: 'rgba(10, 17, 27, 0.92)',
+  textMuted: '#9CA3AF',
+  textDim: '#6B7280',
+  rowBorder: 'rgba(255, 255, 255, 0.07)',
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
+  topHudBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    paddingLeft: 14,
+    paddingBottom: 8,
+    borderBottomWidth: 2,
+    gap: 10,
+  },
+  hudLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  hudAccentBar: {
+    width: 4,
+    height: 15,
+    borderRadius: 1,
   },
   title: {
     color: COLORS.text,
     fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 24,
-    letterSpacing: -0.4,
+    fontSize: 15,
+    letterSpacing: 0.8,
   },
-  clubBadge: {
+  hudStatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#1C202B',
+    borderWidth: 1,
+    borderColor: '#2B3142',
+    borderRadius: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  hudStatLbl: {
     color: COLORS.textMuted,
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 12,
-    letterSpacing: 1.3,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9,
+    letterSpacing: 0.7,
+  },
+  hudStatVal: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  secondaryTopBtn: {
+    backgroundColor: '#1C202B',
+    borderWidth: 1,
+    borderColor: '#2B3142',
+    borderRadius: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  secondaryTopTxt: {
+    color: '#E2E8F0',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 10,
+    letterSpacing: 0.6,
+  },
+  best11Btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  best11Txt: {
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 10,
+    letterSpacing: 0.6,
   },
   body: {
     flex: 1,
     flexDirection: 'row',
-    gap: 18,
+    gap: 10,
+    paddingLeft: 12,
+    paddingTop: 8,
+  },
+  bodyCompact: {
+    gap: 8,
+    paddingLeft: 8,
+    paddingTop: 6,
   },
   pitchColumn: {
     flex: 1.65,
-    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 0,
   },
   pitchFrame: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 4,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: COLORS.border,
     position: 'relative',
+  },
+  pitchOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(6, 16, 10, 0.16)',
   },
   playerMarker: {
     position: 'absolute',
@@ -1041,65 +1322,108 @@ const styles = StyleSheet.create({
   jerseyWrap: {
     position: 'relative',
   },
-  suspensionCard: {
-    position: 'absolute', top: -2, right: -4, transform: [{ rotate: '10deg' }],
+  jerseyUnavail: {
+    opacity: 0.85,
   },
-  blocked: {
-    position: 'absolute', bottom: 0, right: -5, paddingHorizontal: 3, borderRadius: 3,
-    backgroundColor: '#A33D08', borderWidth: 1, borderColor: '#FFD9CF',
+  bookedCard: {
+    position: 'absolute',
+    left: -3,
+    top: 0,
+    width: 6,
+    height: 9,
+    borderRadius: 1,
+    backgroundColor: '#FACC15',
   },
-  blockedText: { color: '#FFF', fontSize: 8, lineHeight: 10, fontWeight: '900', textAlign: 'center' },
+  statusIconsRow: {
+    position: 'absolute',
+    top: -3,
+    right: -5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  miniRedCard: {
+    width: 7,
+    height: 10,
+    borderRadius: 1,
+    backgroundColor: '#E63946',
+    borderWidth: 0.8,
+    borderColor: '#FFFFFF',
+  },
+  miniMedCross: {
+    width: 10,
+    height: 10,
+    borderRadius: 1.5,
+    backgroundColor: '#F59E0B',
+    borderWidth: 0.8,
+    borderColor: '#0E1017',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniMedBarH: {
+    position: 'absolute',
+    width: 6,
+    height: 1.8,
+    backgroundColor: '#0E1017',
+  },
+  miniMedBarV: {
+    position: 'absolute',
+    width: 1.8,
+    height: 6,
+    backgroundColor: '#0E1017',
+  },
+  miniLoanBadge: {
+    width: 10,
+    height: 10,
+    borderRadius: 1.5,
+    backgroundColor: '#38BDF8',
+    borderWidth: 0.8,
+    borderColor: '#0E1017',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniLoanTxt: {
+    color: '#0E1017',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 7,
+    lineHeight: 8,
+  },
   warnBadge: {
     position: 'absolute',
     top: -3,
-    right: -6,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    right: -4,
+    width: 11,
+    height: 11,
+    borderRadius: 2,
     backgroundColor: '#F59E0B',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#0A111B',
+    borderWidth: 0.8,
+    borderColor: '#0E1017',
   },
   warnBadgeCritical: {
-    backgroundColor: '#EF4444',
+    backgroundColor: '#E63946',
   },
   warnBadgeText: {
-    color: '#0A111B',
-    fontFamily: 'Outfit_900Black',
-    fontSize: 9,
-    lineHeight: 11,
+    color: '#0E1017',
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 8,
+    lineHeight: 9,
   },
   playerPill: {
-    backgroundColor: COLORS.pillBg,
-    borderRadius: 5,
-    paddingHorizontal: 5,
+    borderRadius: 2,
+    paddingHorizontal: 4,
     paddingVertical: 2,
     width: CARD_WIDTH,
     alignItems: 'center',
     marginTop: -2,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  playerPillWarn: {
-    borderColor: '#F59E0B',
-  },
-  playerPillCritical: {
-    borderColor: '#EF4444',
-  },
-  playerPillSelected: {
-    borderColor: COLORS.mint,
-    backgroundColor: 'rgba(20, 48, 56, 0.96)',
-  },
-  playerPillDragging: {
-    borderColor: '#FFFFFF',
   },
   playerName: {
     color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9.5,
-    lineHeight: 12,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9,
+    lineHeight: 11,
   },
   playerMetaRow: {
     flexDirection: 'row',
@@ -1107,9 +1431,9 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   playerPos: {
-    color: COLORS.mint,
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 8.5,
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 8,
   },
   playerPosGk: {
     color: COLORS.gkYellow,
@@ -1118,336 +1442,247 @@ const styles = StyleSheet.create({
     color: '#F59E0B',
   },
   playerPosCritical: {
-    color: '#EF4444',
+    color: '#F87171',
   },
   playerSep: {
     color: COLORS.textDim,
-    fontSize: 8,
+    fontSize: 7.5,
   },
   playerOvr: {
     color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 8.5,
+    fontVariant: ['tabular-nums'],
   },
   playerOvrWarn: {
     color: '#F59E0B',
   },
   playerOvrCritical: {
-    color: '#EF4444',
-  },
-  tacticsFooter: {
-    height: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-    marginTop: 6,
-  },
-  tacticControl: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  controlPressed: {
-    opacity: 0.7,
-  },
-  controlLabel: {
-    color: COLORS.textMuted,
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 10,
-    letterSpacing: 1.1,
-  },
-  formationValue: {
-    color: COLORS.mint,
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 18,
-    letterSpacing: 0.5,
-  },
-  styleValue: {
-    color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 14,
-  },
-  roleBar: {
-    height: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-    marginTop: 6,
-  },
-  roleBarLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  roleBarPlayer: {
-    color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 13,
-    maxWidth: 96,
-  },
-  roleChips: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  roleChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  roleChipActive: {
-    backgroundColor: 'rgba(92, 225, 184, 0.2)',
-    borderColor: COLORS.mint,
-  },
-  roleChipText: {
-    color: COLORS.textMuted,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 11.5,
-  },
-  roleChipTextActive: {
-    color: COLORS.mint,
-  },
-  roleCloseBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  roleCloseText: {
-    color: COLORS.textMuted,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 13,
-  },
-  benchColumn: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
-  benchTitle: {
-    color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 15,
-    marginBottom: 6,
-  },
-  benchHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 5,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  bTh: {
-    color: COLORS.textDim,
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 9.5,
-    letterSpacing: 0.8,
-  },
-  benchList: {
-    flex: 1,
-    marginVertical: 4,
-  },
-  benchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    borderRadius: 4,
-  },
-  benchRowSelected: {
-    backgroundColor: 'rgba(92, 225, 184, 0.16)',
-  },
-  benchRowPressed: {
-    opacity: 0.75,
-  },
-  bColNum: {
-    width: 24,
-  },
-  bColPos: {
-    width: 34,
-  },
-  bColName: {
-    flex: 1,
-  },
-  bColOvr: {
-    width: 30,
-    textAlign: 'right',
-  },
-  bNum: {
-    color: COLORS.textMuted,
-    fontFamily: 'Outfit_500Medium',
-    fontSize: 11.5,
-  },
-  bPos: {
-    color: COLORS.mint,
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 11,
-  },
-  bName: {
-    color: COLORS.text,
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 12.5,
-  },
-  bOvr: {
-    color: COLORS.text,
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 12.5,
-  },
-  confirmButton: {
-    backgroundColor: COLORS.mintButton,
-    borderRadius: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 8,
-  },
-  confirmButtonPressed: {
-    opacity: 0.88,
-    transform: [{ scale: 0.99 }],
-  },
-  confirmButtonText: {
-    color: '#06201A',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 13.5,
-  },
-  confirmButtonArrow: {
-    color: '#06201A',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 16,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexShrink: 1,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  best11Btn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#6EE7B7',
-    borderRadius: 7,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  best11Txt: {
-    color: '#06201A',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 10.5,
-  },
-  preMatchStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderRadius: 7,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  preMatchVs: {
-    color: '#64748B',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 10,
-  },
-  preMatchOpp: {
-    color: '#E2E8F0',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 10.5,
-  },
-  preMatchSep: {
-    color: '#475569',
-    fontSize: 10,
-  },
-  preMatchStat: {
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 9.5,
-  },
-  statAdv: {
-    color: '#5CE1B8',
-  },
-  statDis: {
     color: '#F87171',
   },
   pitchStamTrack: {
     width: '100%',
-    height: 3,
-    borderRadius: 99,
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    height: 2.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     marginTop: 2,
     overflow: 'hidden',
   },
   pitchStamFill: {
     height: '100%',
-    borderRadius: 99,
+  },
+  tacticsFooter: {
+    height: 40,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  tacticControl: {
+    flex: 1,
+    borderRadius: 4,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  controlPressed: {
+    opacity: 0.78,
+  },
+  controlLabel: {
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9.5,
+    letterSpacing: 0.8,
+  },
+  formationValue: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 14,
+    letterSpacing: 0.4,
+    fontVariant: ['tabular-nums'],
+  },
+  styleValue: {
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 11,
+    letterSpacing: 0.5,
+    flexShrink: 1,
+  },
+  roleBar: {
+    height: 40,
+    borderRadius: 4,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+  },
+  roleBarLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  roleBarPlayer: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 11.5,
+    maxWidth: 110,
+  },
+  roleChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  roleChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 3,
+    backgroundColor: '#11141C',
+    borderWidth: 1,
+    borderColor: '#2B3142',
+  },
+  roleChipText: {
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 10,
+  },
+  roleCloseBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  roleCloseText: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 11,
+  },
+  benchColumn: {
+    flex: 1,
+    gap: 8,
+    minHeight: 0,
+  },
+  benchCard: {
+    flex: 1,
+    borderRadius: 4,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   benchTabRow: {
     flexDirection: 'row',
-    gap: 5,
-    marginBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
   benchTabBtn: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  benchTabBtnActive: {
-    backgroundColor: 'rgba(92, 225, 184, 0.16)',
-    borderColor: '#5CE1B8',
+    paddingVertical: 7,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
   },
   benchTabTxt: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 10.5,
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 10,
+    letterSpacing: 0.7,
   },
   benchTabTxtActive: {
-    color: '#5CE1B8',
+    color: COLORS.text,
+  },
+  benchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.rowBorder,
+  },
+  bTh: {
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9,
+    letterSpacing: 0.7,
+  },
+  benchList: {
+    flex: 1,
+  },
+  benchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.rowBorder,
+  },
+  benchRowPressed: {
+    opacity: 0.78,
+  },
+  bColPos: {
+    width: 30,
+  },
+  bColName: {
+    flex: 1,
+  },
+  benchNameCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingRight: 4,
   },
   bColCond: {
     width: 34,
     textAlign: 'right',
+    fontVariant: ['tabular-nums'],
   },
-  bCond: {
+  bColOvr: {
+    width: 28,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  bPos: {
+    color: COLORS.textMuted,
     fontFamily: 'Outfit_700Bold',
     fontSize: 10,
   },
-  miniDmTag: {
-    color: '#FB923C',
-    fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 8,
+  bName: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_600SemiBold',
+    fontSize: 11.5,
+    flexShrink: 1,
   },
-  secondaryTopBtn: {
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    borderRadius: 7,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  secondaryTopTxt: {
-    color: '#E2E8F0',
+  bCond: {
     fontFamily: 'Outfit_700Bold',
     fontSize: 10.5,
   },
+  bOvr: {
+    color: COLORS.text,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 11.5,
+  },
+  confirmButton: {
+    height: 40,
+    borderRadius: 3,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  confirmButtonPressed: {
+    opacity: 0.86,
+    transform: [{ scale: 0.99 }],
+  },
+  confirmButtonText: {
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 12,
+    letterSpacing: 0.7,
+  },
+  confirmButtonArrow: {
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 15,
+  },
   rolesOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(6, 11, 19, 0.84)',
+    backgroundColor: 'rgba(8, 10, 16, 0.84)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 18,
@@ -1456,37 +1691,48 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 500,
     maxHeight: '85%',
-    backgroundColor: '#111C2D',
-    borderRadius: 14,
+    borderRadius: 4,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    padding: 16,
+    padding: 14,
     gap: 10,
   },
   rolesHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+  },
+  rolesHeadLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   rolesTitle: {
-    color: '#F8FAFC',
+    color: COLORS.text,
     fontFamily: 'Outfit_800ExtraBold',
-    fontSize: 15.5,
+    fontSize: 13.5,
+    letterSpacing: 0.8,
   },
   rolesClose: {
-    color: '#94A3B8',
-    fontFamily: 'Outfit_600SemiBold',
-    fontSize: 12,
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 10.5,
+    letterSpacing: 0.7,
   },
   roleGroup: {
     marginBottom: 12,
     gap: 6,
   },
   roleGroupLabel: {
-    color: '#5CE1B8',
-    fontFamily: 'Outfit_700Bold',
-    fontSize: 10,
+    fontFamily: 'Outfit_800ExtraBold',
+    fontSize: 9.5,
     letterSpacing: 0.8,
+  },
+  rolePickAuto: {
+    color: COLORS.textMuted,
+    fontFamily: 'Outfit_500Medium',
+    fontSize: 10.5,
   },
   rolePickGrid: {
     flexDirection: 'row',
@@ -1494,23 +1740,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   rolePickChip: {
-    backgroundColor: '#0C1524',
+    backgroundColor: '#11141C',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.09)',
-    borderRadius: 6,
+    borderColor: '#2B3142',
+    borderRadius: 3,
     paddingHorizontal: 8,
     paddingVertical: 5,
-  },
-  rolePickChipActive: {
-    backgroundColor: 'rgba(92, 225, 184, 0.18)',
-    borderColor: '#5CE1B8',
   },
   rolePickTxt: {
     color: '#CBD5E1',
     fontFamily: 'Outfit_600SemiBold',
     fontSize: 10.5,
-  },
-  rolePickTxtActive: {
-    color: '#5CE1B8',
   },
 });

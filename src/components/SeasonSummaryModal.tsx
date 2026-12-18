@@ -1,5 +1,5 @@
-import { rounds, leagues } from '../data/world';
-import {leagueData} from '../engine/divisions';
+import { rounds, leagues, isEuropeanLeague, nationalCupName, seasonLabel } from '../data/world';
+import {leagueData, promoted, completedLeague} from '../engine/divisions';
 import React, { useMemo } from 'react';
 import {
   Pressable,
@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { promoted } from '../engine/divisions';
 import {
   getTeamById,
   getTopAssists,
@@ -45,27 +44,16 @@ export function SeasonSummaryView({
     const serieATable=leagueData(season,'Série A').standings;
     const {standings:serieBTable,fixtures:serieBFixtures}=leagueData(season,'Série B');
     const champions: { comp: string; club: Team; detail?: string }[] = [];
-    if (serieATable[0]) {
-      champions.push({
-        comp: 'Brasileirão Série A',
-        club: getTeamById(serieATable[0].clubId),
-        detail: `${serieATable[0].points} pts`,
-      });
-    }
-    if (serieBTable[0]) {
-      champions.push({
-        comp: 'Brasileirão Série B',
-        club: getTeamById(serieBTable[0].clubId),
-        detail: `${serieBTable[0].points} pts`,
-      });
-    }
-    for(const comp of leagues.slice(2)){
-      const row=leagueData(season,comp).standings[0];
-      if(row)champions.push({comp,club:getTeamById(row.clubId),detail:row.points+' pts'});
+    for(const name of leagues) {
+      const winner=completedLeague(season,name);
+      if(!winner)continue;
+      const comp=isEuropeanLeague(name)?name:'Brasileirão '+name;
+      champions.push({comp:comp+' · '+seasonLabel(winner.year,name),club:getTeamById(winner.id),
+        detail:winner.points===undefined?undefined:winner.points+' pts'});
     }
     if (season.cup.championId) {
       champions.push({
-        comp: 'Copa do Brasil',
+        comp: season.cup.name || nationalCupName(season.leagueName),
         club: getTeamById(season.cup.championId),
         detail: 'Mata-mata',
       });
@@ -106,7 +94,7 @@ export function SeasonSummaryView({
         <TeamCrest team={team} size={34} />
         <View style={styles.headerText}>
           <Text style={styles.kicker}>
-            TEMPORADA {season.year} · {season.leagueName.toUpperCase()}
+            TEMPORADA {seasonLabel(season.year, season.leagueName)} · {season.leagueName.toUpperCase()}
           </Text>
           <Text style={styles.title} numberOfLines={1}>
             {team.name} — {summary.userPos}º lugar ({summary.pts} pts)
@@ -216,7 +204,7 @@ export function SeasonSummaryView({
             </View>
           </View>
 
-          {(summary.promotedIds.length > 0 || summary.relegatedIds.length > 0) && (
+          {!isEuropeanLeague(season.leagueName) && (summary.promotedIds.length > 0 || summary.relegatedIds.length > 0) && (
             <>
               <View style={styles.divider} />
               <Text style={styles.sectionKicker}>ACESSO & REBAIXAMENTO</Text>
@@ -244,7 +232,7 @@ export function SeasonSummaryView({
           contentContainerStyle={styles.panelContent}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.sectionKicker}>CAMPEÕES DE {season.year}</Text>
+          <Text style={styles.sectionKicker}>CAMPEÕES DE {seasonLabel(season.year, season.leagueName)}</Text>
           <View style={styles.listBlock}>
             {summary.champions.map((c, idx) => {
               const isUser = c.club.id === team.id;
