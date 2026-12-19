@@ -1,3 +1,4 @@
+import {finishTask, type SimulationTask} from './simulationTask';
 import {
   europeanTeams,
   europeLeague,
@@ -50,7 +51,7 @@ import {
   computeMatchRatings,
   createSim2DWorld,
   extractHomeFinalStamina,
-  fastForwardSim2D,
+  fastForwardSteps,
 } from './matchSim2D';
 import {
   FACILITY_UPGRADE_COSTS,
@@ -1021,17 +1022,20 @@ function recoverOvernight(
   season: SeasonState,
   stamina?: Record<string, number>
 ) {
-  let next = season.playerCondition;
+  const prior=season.playerCondition;
+  if(!stamina && !Object.keys(prior).length)return prior;
+  // A ausência de uma entrada representa 100. Evita copiar todos os recuperados a cada dia.
+  const next:Record<string,number>={};
   for (const [clubId, roster] of Object.entries(season.clubRosters)) {
     const intensity = clubId === season.userTeamId ? season.trainingIntensity : 'Moderado';
     const base = intensity === 'Leve' ? 8 : intensity === 'Intenso' ? 5 : 6;
     for (const p of roster) {
-      const current = stamina?.[p.id] ?? next[p.id] ?? 100;
+      const current = stamina?.[p.id] ?? prior[p.id] ?? 100;
       if (current >= 100) continue;
       const age = p.age <= 22 ? 1 : p.age >= 36 ? -2 : p.age >= 32 ? -1 : 0;
       const fitness = Math.round(((p.stats?.fis ?? 13) - 13) / 4);
-      if (next === season.playerCondition) next = {...next};
-      next[p.id] = Math.min(100, Math.max(35, Math.round(current + Math.max(3, base + age + fitness))));
+      const recovered=Math.max(35,Math.round(current+Math.max(3,base+age+fitness)));
+      if(recovered<100)next[p.id]=recovered;
     }
   }
   return next;
@@ -1943,6 +1947,16 @@ export function completeCurrentRound(
   newInjuredIds?: string[],
   matchRatings?: MatchRating[]
 ): SeasonState {
+  return finishTask(roundSteps(season,userMatchState,finalStamina,newInjuredIds,matchRatings));
+}
+
+function* roundSteps(
+  season: SeasonState,
+  userMatchState: MatchState,
+  finalStamina?: Record<string, number>,
+  newInjuredIds?: string[],
+  matchRatings?: MatchRating[]
+): SimulationTask<SeasonState> {
   season = ensureSeasonExtras(season);
   const round = season.currentRound;
   if (round > 38) return finishPlayoffLeg(season, userMatchState, finalStamina, newInjuredIds, matchRatings);
@@ -1986,6 +2000,7 @@ export function completeCurrentRound(
 
   for (const fix of [...nextFixtures.filter(f=>f.round===round&&!f.played),...due.sort((a,b)=>a.round-b.round)]) {
 
+    yield;
     const homeTeam = getTeamById(fix.homeTeamId);
     const awayTeam = getTeamById(fix.awayTeamId);
     const isUserMatch =
@@ -2462,6 +2477,7 @@ export function completeCurrentRound(
     }
   }
 
+  yield;
   // 4. Janela de transferências (por DATA real!): propostas da IA + mercado IA x IA
   const nextDateIso = addDaysIso(getRoundDateIso(round, safeSeason.year, safeSeason.leagueName), 1);
   const windowNext = getTransferWindowStatus(nextRoundNum, safeSeason.year, nextDateIso, safeSeason.leagueName);
@@ -2775,6 +2791,13 @@ export function simulateSingleNextMatch(
   season: SeasonState,
   userLineup?: TeamLineupConfig
 ): { nextSeason: SeasonState; match: SingleSimMatchSummary } | null {
+  return finishTask(matchSteps(season,userLineup));
+}
+
+function* matchSteps(
+  season: SeasonState,
+  userLineup?: TeamLineupConfig
+): SimulationTask<{ nextSeason: SeasonState; match: SingleSimMatchSummary } | null> {
   const cur = prepareMatchDay(ensureSeasonExtras(season));
   if (cur.isFinished && !cur.pendingCupStage) return null;
 
@@ -2800,7 +2823,7 @@ export function simulateSingleNextMatch(
       cur.teamMorale,
       userSide
     );
-    fastForwardSim2D(world);
+    yield* fastForwardSteps(world);
 
     const finalStamina = extractHomeFinalStamina(world);
     const injuredIds = world.subs[userSide].injuredIds;
@@ -2857,7 +2880,7 @@ export function simulateSingleNextMatch(
     cur.teamMorale,
     userSide
   );
-  fastForwardSim2D(world);
+  yield* fastForwardSteps(world);
 
   const finalStamina = extractHomeFinalStamina(world);
   const injuredIds = world.subs[userSide].injuredIds;
@@ -2870,7 +2893,7 @@ export function simulateSingleNextMatch(
     }));
 
   const rNum = cur.currentRound;
-  const nextSeason = completeCurrentRound(
+  const nextSeason = yield* roundSteps(
     cur,
     world.state,
     finalStamina,
@@ -3056,11 +3079,19 @@ export function simulateOneCalendarStep(
   targetDateIso: string,
   userLineup?: TeamLineupConfig
 ): CalendarSimStepResult | null {
+  return finishTask(calendarSteps(season,targetDateIso,userLineup));
+}
+
+export function* calendarSteps(
+  season: SeasonState,
+  targetDateIso: string,
+  userLineup?: TeamLineupConfig
+): SimulationTask<CalendarSimStepResult | null> {
   const safe = ensureSeasonExtras(season);
   if (hasReachedDateTarget(safe, targetDateIso)) return null;
 
   if (isMatchDay(safe)) {
-    const matchStep = simulateSingleNextMatch(safe, userLineup);
+    const matchStep = yield* matchSteps(safe, userLineup);
     if (!matchStep) return null;
     return {
       kind: 'match',
@@ -3166,14 +3197,15 @@ export function simulateUntilTarget(
 }
 
 export function getTopScorers(
-  season: SeasonState,
+  season: Pick<SeasonState,'playerStats'|'standings'> & Partial<Pick<SeasonState,'cupPlayerStats'>>,
   limit = 6,
   competition: 'league' | 'cup' = 'league'
 ): PlayerSeasonStat[] {
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
+  const clubs=competition==='cup'?null:new Set(season.standings.map(row=>row.clubId));
   return Object.values(source)
-    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
+    .filter(p => !clubs || clubs.has(p.clubId))
     .filter((p) => p.goals > 0)
     .sort((a, b) => b.goals - a.goals || b.assists - a.assists)
     .slice(0, limit);
@@ -3186,8 +3218,9 @@ export function getTopAssists(
 ): PlayerSeasonStat[] {
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
+  const clubs=competition==='cup'?null:new Set(season.standings.map(row=>row.clubId));
   return Object.values(source)
-    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
+    .filter(p => !clubs || clubs.has(p.clubId))
     .filter((p) => p.assists > 0)
     .sort((a, b) => b.assists - a.assists || b.goals - a.goals)
     .slice(0, limit);
@@ -3200,8 +3233,9 @@ export function getTopCleanSheets(
 ): PlayerSeasonStat[] {
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
+  const clubs=competition==='cup'?null:new Set(season.standings.map(row=>row.clubId));
   return Object.values(source)
-    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
+    .filter(p => !clubs || clubs.has(p.clubId))
     .filter((p) => (p.cleanSheets ?? 0) > 0)
     .sort((a, b) => (b.cleanSheets ?? 0) - (a.cleanSheets ?? 0))
     .slice(0, limit);
@@ -3214,8 +3248,9 @@ export function getMostCarded(
 ): PlayerSeasonStat[] {
   const source =
     competition === 'cup' ? season.cupPlayerStats ?? {} : season.playerStats;
+  const clubs=competition==='cup'?null:new Set(season.standings.map(row=>row.clubId));
   return Object.values(source)
-    .filter(p => competition === 'cup' || season.standings.some(row => row.clubId === p.clubId))
+    .filter(p => !clubs || clubs.has(p.clubId))
     .filter((p) => (p.yellowCards ?? 0) + (p.redCards ?? 0) > 0)
     .sort(
       (a, b) =>

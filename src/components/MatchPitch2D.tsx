@@ -373,7 +373,9 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
     ref
   ) {
     const [pitchLayout, setPitchLayout] = useState({ width: 0, height: 0 });
-    const [animations] = useState(() => new Map<string, { x: Animated.Value; y: Animated.Value }>());
+    const [animations] = useState(() => new Map<string, {
+      x: Animated.Value; y: Animated.Value; lastX:number; lastY:number
+    }>());
     const [ballAnim] = useState(() => ({
       x: new Animated.Value(0),
       y: new Animated.Value(0),
@@ -381,7 +383,7 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
     const getAgentAnim = useCallback((key: string) => {
       let pair = animations.get(key);
       if (!pair) {
-        pair = { x: new Animated.Value(0), y: new Animated.Value(0) };
+        pair = { x: new Animated.Value(0), y: new Animated.Value(0), lastX:-Infinity, lastY:-Infinity };
         animations.set(key, pair);
       }
       return pair;
@@ -412,8 +414,9 @@ export const MatchPitch2D = forwardRef<MatchPitch2DHandle, MatchPitch2DProps>(
           const pair = getAgentAnim(`${a.side}-${a.id}`);
           const pxX = padXPx + (clamp(a.x, 0, 100) / 100) * fieldWPx - radius;
           const pxY = padYPx + (clamp(a.y, 0, 100) / 100) * fieldHPx - radius;
-          pair.x.setValue(pxX);
-          pair.y.setValue(pxY);
+          // Compara com a última posição desenhada para acumular deslocamentos pequenos.
+          if(Math.abs(pxX-pair.lastX)>=0.12){ pair.lastX=pxX; pair.x.setValue(pxX); }
+          if(Math.abs(pxY-pair.lastY)>=0.12){ pair.lastY=pxY; pair.y.setValue(pxY); }
         }
 
         const bx =

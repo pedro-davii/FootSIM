@@ -17,8 +17,8 @@ import { TeamCrest } from '../components/TeamCrest';
 import { BackgroundTexture } from '../components/BackgroundTexture';
 import {
   createNewStoredCareer,
-  deleteCareer,
-  loadAllCareers,
+  deleteAndListSummaries,
+  loadCareerSummaries, loadCareer, type CareerSummary,
   saveCareer,
   StoredCareer,
 } from '../storage/careerStorage';
@@ -31,7 +31,7 @@ interface MainMenuScreenProps {
 
 export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const { width, height } = useWindowDimensions();
-  const [careers, setCareers] = useState<StoredCareer[]>([]);
+  const [careers, setCareers] = useState<CareerSummary[]>([]);
   const [loadedStorage, setLoadedStorage] = useState(false);
   const [activeSaveId, setActiveSaveId] = useState<string>('');
   const [savesModalVisible, setSavesModalVisible] = useState(false);
@@ -41,7 +41,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let mounted = true;
-    loadAllCareers().then((loaded) => {
+    loadCareerSummaries().then((loaded) => {
       if (!mounted) return;
       setCareers(loaded);
       if (loaded.length > 0) {
@@ -58,7 +58,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
     };
   }, [retry]);
 
-  const activeCareer = useMemo<StoredCareer | null>(
+  const activeCareer = useMemo<CareerSummary | null>(
     () =>
       careers.length > 0
         ? careers.find((c) => c.save.id === activeSaveId) ?? careers[0]
@@ -86,12 +86,20 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   const isCompact = width < 680;
   const crestSize = Math.max(height * 1.12, width * 0.42);
 
-  const handleContinueCareer = () => {
+  const [opening,setOpening]=useState(false);
+  const handleContinueCareer = async () => {
+    if(opening)return;
     if (!activeTeam || !activeCareer) {
       setNewCareerModalVisible(true);
       return;
     }
-    onContinueCareer(activeTeam, activeCareer);
+    setOpening(true);
+    try{
+      const full=await loadCareer(activeCareer.save.id);
+      onContinueCareer(activeTeam,full);
+    }catch{
+      Alert.alert('Falha ao abrir a carreira','Confira o armazenamento e tente novamente.');
+    }finally{setOpening(false);}
   };
 
   const handleStartNewCareer = async (team: Team) => {
@@ -109,9 +117,9 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
   };
 
   const handleDeleteSave = async (saveId: string) => {
-    let remaining: StoredCareer[];
+    let remaining: CareerSummary[];
     try {
-      remaining = await deleteCareer(saveId);
+      remaining = await deleteAndListSummaries(saveId);
     } catch {
       Alert.alert('Falha ao excluir ou atualizar a lista de carreiras.');
       setRetry(n => n + 1);
@@ -138,7 +146,7 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
     : activeTeam.primaryColor;
 
   return (
-    <View style={[styles.root, { backgroundColor: bgColor }]}>
+    <View pointerEvents={opening?'none':'auto'} style={[styles.root, { backgroundColor: bgColor }]}>
       <BackgroundTexture primaryColor={bgColor} />
 
       <SafeAreaView
@@ -169,13 +177,13 @@ export function MainMenuScreen({ onContinueCareer }: MainMenuScreenProps) {
               </Text>
 
               <Pressable
-                onPress={handleContinueCareer}
+                disabled={opening} onPress={handleContinueCareer}
                 style={({ pressed }) => [
                   styles.primaryButton,
                   pressed && styles.primaryButtonPressed,
                 ]}
               >
-                <Text style={styles.primaryButtonText}>Continuar carreira</Text>
+                <Text style={styles.primaryButtonText}>{opening?'Abrindo…':'Continuar carreira'}</Text>
                 <Text style={styles.primaryButtonArrow}>→</Text>
               </Pressable>
             </View>

@@ -1,3 +1,4 @@
+import {runResponsive} from '../engine/simulationTask';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
@@ -15,7 +16,7 @@ import {
   isMatchDay,
   parseDateIso,
   SeasonState,
-  simulateOneCalendarStep,
+  calendarSteps,
   SingleSimMatchSummary,
   toDateIso,
 } from '../engine/seasonEngine';
@@ -99,14 +100,18 @@ function SimulationPanel({season,userLineup,simTarget,onSeasonStep,onStopSimulat
   useEffect(() => {
     if (!simTarget || !simRunning) return;
     const delayMs = simLastWasMatch ? 360 : 105;
-    const timer = setTimeout(() => {
+    let cancelled=false;
+    const timer = setTimeout(async () => {
       const cur = seasonRef.current;
       if (hasReachedDateTarget(cur, simTarget.targetDateIso)) {
         setSimRunning(false);
         setSimFinished(true);
         return;
       }
-      const step = simulateOneCalendarStep(cur, simTarget.targetDateIso, lineupRef.current);
+      const step=await runResponsive(calendarSteps(cur,simTarget.targetDateIso,lineupRef.current),
+        ()=>cancelled||seasonRef.current!==cur);
+      if(cancelled)return;
+      if(seasonRef.current!==cur){setSimRunning(false);return;}
       if (!step) {
         setSimRunning(false);
         setSimFinished(true);
@@ -144,7 +149,7 @@ function SimulationPanel({season,userLineup,simTarget,onSeasonStep,onStopSimulat
         setSimFinished(true);
       }
     }, delayMs);
-    return () => clearTimeout(timer);
+    return () => {cancelled=true;clearTimeout(timer);};
   }, [simTarget, simRunning, simDays, simLastWasMatch]);
 
   return (

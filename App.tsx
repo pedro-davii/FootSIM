@@ -39,12 +39,14 @@ export default function App() {
   const [saveState,setSaveState] = useState<'Salvo'|'Salvando…'|'Não salvo'>('Salvo');
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const dirtySince = useRef(0);
   const pending = useRef<StoredCareer | null>(null);
   const saving = useRef<Promise<boolean> | null>(null);
 
   const flush = useCallback((): Promise<boolean> => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
+    dirtySince.current = 0;
     if (saving.current) return saving.current;
     if (!pending.current) return Promise.resolve(true);
     setSaveState('Salvando…');
@@ -53,7 +55,10 @@ export default function App() {
         while (pending.current) {
           const snapshot = pending.current;
           await saveCareer(snapshot);
-          if (pending.current === snapshot) pending.current = null;
+          if (pending.current === snapshot) {
+            pending.current = null;
+            dirtySince.current=0;
+          }
         }
         setSaveState('Salvo');
         return true;
@@ -86,10 +91,13 @@ export default function App() {
     setActiveSession(prev => prev ? { ...prev, career: updated } : prev);
     pending.current = updated;
     setSaveState('Salvando…');
-    // Limita o intervalo mesmo durante uma simulação contínua do calendário.
-    if (!saveTimerRef.current) {
-      saveTimerRef.current = setTimeout(() => { void flush(); }, 200);
-    }
+    // Agrupa os dias da simulação. Sair do jogo ou voltar ao menu continua forçando a gravação.
+    if(saving.current)return;
+    const now=Date.now();
+    if(!dirtySince.current)dirtySince.current=now;
+    if(saveTimerRef.current)clearTimeout(saveTimerRef.current);
+    const delay=Math.max(0,Math.min(550,dirtySince.current+1800-now));
+    saveTimerRef.current=setTimeout(()=>{void flush();},delay);
   }, [flush]);
 
   const backToMenu = useCallback(async () => {

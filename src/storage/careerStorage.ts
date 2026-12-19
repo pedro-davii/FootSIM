@@ -66,13 +66,30 @@ async function validatedCopy(id: string, raw: string) {
   }
 }
 
-async function listCareers() {
+function summary({save,season,updatedAt}:StoredCareer){
+  return {save,updatedAt,season:{currentRound:season.currentRound,standings:season.standings}};
+}
+export type CareerSummary=ReturnType<typeof summary>;
+
+async function readCareer(id:string){
+  const raw=await store.getItem(PREFIX+id);
+  if(raw===null)throw new Error('Carreira ausente');
+  return (await validatedCopy(id,raw)).career;
+}
+
+export function loadCareer(id:string){
+  return serial(async()=>{await migrate();return readCareer(id);});
+}
+
+export function loadCareerSummaries(){
+  return serial(async()=>{await migrate();return listCareers(summary);});
+}
+
+async function listCareers<T extends CareerSummary>(select:(item:StoredCareer)=>T) {
   const keys = (await store.getAllKeys()).filter(k => k.startsWith(PREFIX));
-  const careers: StoredCareer[] = [];
+  const careers: T[] = [];
   for (const key of keys) {
-    const raw = await store.getItem(key);
-    if (raw === null) throw new Error('Carreira ausente');
-    careers.push((await validatedCopy(key.slice(PREFIX.length), raw)).career);
+    careers.push(select(await readCareer(key.slice(PREFIX.length))));
   }
   return careers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -80,7 +97,7 @@ async function listCareers() {
 export function loadAllCareers() {
   return serial(async () => {
     await migrate();
-    return listCareers();
+    return listCareers(item=>item);
   });
 }
 
@@ -107,13 +124,15 @@ export function saveCareer(career: StoredCareer) {
   });
 }
 
-export function deleteCareer(saveId: string) {
+export function deleteCareer(saveId:string){return removeAndList(saveId,item=>item);}
+export function deleteAndListSummaries(saveId:string){return removeAndList(saveId,summary);}
+function removeAndList<T extends CareerSummary>(saveId:string,select:(item:StoredCareer)=>T) {
   return serial(async () => {
     await migrate();
     if (lastWrite?.id===saveId) lastWrite=undefined;
     await store.removeItem(BACKUP + saveId);
     await store.removeItem(PREFIX + saveId);
-    return listCareers();
+    return listCareers(select);
   });
 }
 

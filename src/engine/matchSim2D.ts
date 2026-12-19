@@ -1,3 +1,4 @@
+import {finishTask, type SimulationTask} from './simulationTask';
 import { getTacticalMatchupEdge, technicalMultiplier } from './matchBalance';
 import { FORMATION_SLOTS, getPositionForSlot, PitchSlot, POSITION_ZONE_OPTIONS, Player, TacticalStyle } from '../data/squadMock';
 import { getEffectiveOvrForPosition, getPositionFit, PositionFitLevel } from './positionFit';
@@ -2717,10 +2718,13 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
 
       for (const opp of world.agents) {
         if (opp.side === a.side || opp.sentOff || opp.isGoalkeeper) continue;
-        const d = dist(a.x, a.y, opp.x, opp.y);
+        const dx=a.x-opp.x,dy=a.y-opp.y;
+        const squared=dx*dx+dy*dy;
+        if(squared>=121)continue;
+        const d=Math.sqrt(squared);
         if (d < 11 && d > 0.1) {
-          const awayX = (a.x - opp.x) / d;
-          const awayY = (a.y - opp.y) / d;
+          const awayX = dx / d;
+          const awayY = dy / d;
           const force = ((11 - d) / 11) * 10;
           moveX += awayX * force * 0.45;
           moveY += awayY * force * 1.15;
@@ -2969,7 +2973,7 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
       const baseExertion = a.isGoalkeeper ? 0.08 : 0.44;
       const moveEffort =
         speedRatio > 0.65
-          ? 0.3 + Math.pow(speedRatio, 2) * 0.62
+          ? 0.3 + speedRatio * speedRatio * 0.62
           : speedRatio * 0.38;
       const totalEffort = baseExertion + moveEffort;
 
@@ -3048,6 +3052,8 @@ export function stepSim2D(world: Sim2DWorld, dtSec: number): void {
       const c = world.agents[j];
       if (c.sentOff) continue;
       const dx = a.x - c.x;
+      // Fora do maior raio possível não há contato, mesmo no mesmo time.
+      if (dx >= 4.5 || dx <= -4.5) continue;
       const dy = a.y - c.y;
       const minSep = a.side === c.side ? 4.5 : 2.2;
       const squared = dx * dx + dy * dy;
@@ -3541,6 +3547,10 @@ function maybeRunAutoSubs(world: Sim2DWorld, side: TeamSide): void {
 }
 
 export function fastForwardSim2D(world: Sim2DWorld): void {
+  finishTask(fastForwardSteps(world));
+}
+
+export function* fastForwardSteps(world:Sim2DWorld):SimulationTask<void>{
   world.autoTactics = world.state.phase === 'pre_match' &&
     world.homeMentality === getInitialMentalityForStyle(getTeamInput(world, world.userSide).tacticalStyle);
   world.autoSubUser = true;
@@ -3576,5 +3586,6 @@ export function fastForwardSim2D(world: Sim2DWorld): void {
     }
     stepSim2D(world, 0.05);
     guard += 1;
+    if((guard & 31)===0)yield;
   }
 }

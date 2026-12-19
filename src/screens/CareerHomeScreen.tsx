@@ -399,7 +399,8 @@ export function CareerHomeScreen({
     [activeTab, season]
   );
 
-  const topScorers = useMemo(() => activeTab === 'central' ? getTopScorers(season, 4) : [], [activeTab,season]);
+  const {playerStats,standings}=season;
+  const topScorers = useMemo(() => activeTab === 'central' ? getTopScorers({playerStats,standings}, 4) : [], [activeTab,playerStats,standings]);
 
   const formSummary = useMemo(() => {
     const wins = season.userRecentForm.filter((m) => m.result === 'V').length;

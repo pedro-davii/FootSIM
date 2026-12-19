@@ -50,20 +50,20 @@ export function LeagueView({
   );
 
   const scorers = useMemo(
-    () => getTopScorers(season, 15, statsComp),
-    [season, statsComp]
+    () => tab==='stats' ? getTopScorers(season, 15, statsComp) : [],
+    [tab, season, statsComp]
   );
   const assisters = useMemo(
-    () => getTopAssists(season, 15, statsComp),
-    [season, statsComp]
+    () => tab==='stats' ? getTopAssists(season, 15, statsComp) : [],
+    [tab, season, statsComp]
   );
   const cleanSheets = useMemo(
-    () => getTopCleanSheets(season, 15, statsComp),
-    [season, statsComp]
+    () => tab==='stats' ? getTopCleanSheets(season, 15, statsComp) : [],
+    [tab, season, statsComp]
   );
   const carded = useMemo(
-    () => getMostCarded(season, 15, statsComp),
-    [season, statsComp]
+    () => tab==='stats' ? getMostCarded(season, 15, statsComp) : [],
+    [tab, season, statsComp]
   );
 
   return (

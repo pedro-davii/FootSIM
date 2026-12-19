@@ -232,7 +232,12 @@ export function MarketBrowser({
     scoutAssignments,
     currentDateIso,
   } = s;
-  const budget=commitments(s).available;
+  const budget=useMemo(()=>commitments(s).available,[s]);
+  const list=React.useRef<FlatList<ReturnType<typeof marketIndex>[number]>>(null);
+  const filterKey=JSON.stringify(f);
+  React.useEffect(()=>{
+    list.current?.scrollToOffset({offset:0,animated:false});
+  },[filterKey,tab]);
   const rows = useMemo(
     () =>
       marketIndex(
@@ -309,7 +314,7 @@ export function MarketBrowser({
         </Text>
       </View>
       <FlatList
-        key={JSON.stringify(f)}
+        ref={list}
         style={st.grow}
         data={results}
         keyboardShouldPersistTaps="handled"

@@ -1,3 +1,4 @@
+import {runResponsive} from '../engine/simulationTask';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
@@ -19,7 +20,7 @@ import {
   createSim2DWorld,
   dismissInjuryWithoutSub,
   extractHomeFinalStamina,
-  fastForwardSim2D,
+  fastForwardSteps,
   getInitialMentalityForStyle,
   LIVE_MENTALITIES,
   LiveMentality,
@@ -148,6 +149,71 @@ interface LineupPanelProps {
   panelWidth: number;
 }
 
+// O motor altera os agentes em tempo real. Só passamos valores visíveis para a linha.
+const LivePlayer=React.memo(function LivePlayer({
+  name,number,goals,isRight,hasBall,injured,sentOff,yellowCards,stamina,staminaColor
+}:Pick<Agent2D,'name'|'number'|'injured'|'sentOff'|'yellowCards'|'stamina'> & {
+  goals:number;isRight:boolean;hasBall:boolean;staminaColor:string;
+}){
+  return (
+    <View
+      style={[
+        styles.lineupRowWrap,
+        hasBall && styles.lineupRowActive,
+        sentOff && styles.lineupRowOut,
+      ]}
+    >
+      <View
+        style={[styles.lineupRow, isRight && styles.lineupRowRight]}
+      >
+        <Text style={styles.lineupNum}>{number}</Text>
+        <Text
+          style={[
+            styles.lineupName,
+            isRight && styles.textRight,
+            hasBall && styles.lineupNameActive,
+            sentOff && styles.lineupNameOut,
+          ]}
+          numberOfLines={1}
+        >
+          {name}
+        </Text>
+
+        <View style={styles.lineupIcons}>
+          {goals > 0 && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+              <BallIcon size={10} color="#5CE1B8" />
+              {goals > 1 && (
+                <Text style={styles.goalIcon}>{goals}</Text>
+              )}
+            </View>
+          )}
+          {yellowCards === 1 && !sentOff && (
+            <View style={styles.miniYellow} />
+          )}
+          {sentOff && <View style={styles.miniRed} />}
+          {injured && !sentOff && (
+            <Text style={styles.injuryIcon}>+</Text>
+          )}
+        </View>
+      </View>
+      {!sentOff && (
+        <View style={styles.staminaTrack}>
+          <View
+            style={[
+              styles.staminaFill,
+              {
+                width: `${stamina}%`,
+                backgroundColor: staminaColor,
+              },
+            ]}
+          />
+        </View>
+      )}
+    </View>
+  );
+});
+
 function LineupPanel({
   team,
   accentColor,
@@ -179,72 +245,12 @@ function LineupPanel({
         contentContainerStyle={styles.lineupList}
         showsVerticalScrollIndicator={false}
       >
-        {agents.map((a) => {
-          const hasBall = ballOwnerId === a.id;
-          const goals = goalsByPlayer[a.id] ?? 0;
-
-          const staminaColor =
-            a.stamina >= 60 ? '#5CE1B8' : a.stamina >= 38 ? '#FACC15' : '#F87171';
-
-          return (
-            <View
-              key={a.id}
-              style={[
-                styles.lineupRowWrap,
-                hasBall && styles.lineupRowActive,
-                a.sentOff && styles.lineupRowOut,
-              ]}
-            >
-              <View
-                style={[styles.lineupRow, isRight && styles.lineupRowRight]}
-              >
-                <Text style={styles.lineupNum}>{a.number}</Text>
-                <Text
-                  style={[
-                    styles.lineupName,
-                    isRight && styles.textRight,
-                    hasBall && styles.lineupNameActive,
-                    a.sentOff && styles.lineupNameOut,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {a.name}
-                </Text>
-
-                <View style={styles.lineupIcons}>
-                  {goals > 0 && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
-                      <BallIcon size={10} color="#5CE1B8" />
-                      {goals > 1 && (
-                        <Text style={styles.goalIcon}>{goals}</Text>
-                      )}
-                    </View>
-                  )}
-                  {a.yellowCards === 1 && !a.sentOff && (
-                    <View style={styles.miniYellow} />
-                  )}
-                  {a.sentOff && <View style={styles.miniRed} />}
-                  {a.injured && !a.sentOff && (
-                    <Text style={styles.injuryIcon}>+</Text>
-                  )}
-                </View>
-              </View>
-              {!a.sentOff && (
-                <View style={styles.staminaTrack}>
-                  <View
-                    style={[
-                      styles.staminaFill,
-                      {
-                        width: `${Math.round(a.stamina)}%`,
-                        backgroundColor: staminaColor,
-                      },
-                    ]}
-                  />
-                </View>
-              )}
-            </View>
-          );
-        })}
+        {agents.map(a=>(
+          <LivePlayer key={a.id} name={a.name} number={a.number} goals={goalsByPlayer[a.id]??0}
+            isRight={isRight} hasBall={ballOwnerId===a.id} injured={a.injured} sentOff={a.sentOff}
+            yellowCards={a.yellowCards} stamina={Math.round(a.stamina)}
+            staminaColor={a.stamina>=60?'#5CE1B8':a.stamina>=38?'#FACC15':'#F87171'} />
+        ))}
       </ScrollView>
     </View>
   );
@@ -339,6 +345,7 @@ export function MatchView({
   // A simulação é criada uma vez por partida. Só os controles mudam durante o loop.
   const needsPenalties = React.useCallback((score: MatchState['score']) => isKnockout && !firstLeg &&
     score.home + (carry?.home ?? 0) === score.away + (carry?.away ?? 0), [isKnockout,firstLeg,carry]);
+  const simulating=useRef(false);
   const controls = useRef({ speed, hapticsEnabled, needsPenalties, shootoutResult });
   React.useLayoutEffect(() => {
     controls.current = { speed, hapticsEnabled, needsPenalties, shootoutResult };
@@ -360,6 +367,7 @@ export function MatchView({
     let lastOwnerId = w0.ball.ownerId;
 
     const loop = () => {
+      if(simulating.current)return;
       const now = Date.now();
       const rawDt = Math.min(0.035, Math.max(0.004, (now - lastTime) / 1000));
       lastTime = now;
@@ -547,10 +555,18 @@ export function MatchView({
     closePlan();
   };
 
-  const handleSimulateEnd = () => {
+  const [finishing,setFinishing]=useState(false);
+  useEffect(()=>()=>{simulating.current=false;},[]);
+  const handleSimulateEnd = async () => {
+    if(simulating.current)return;
+    simulating.current=true;
+    setFinishing(true);
     setIsPlaying(false);
     setSubModalOpen(false);
-    fastForwardSim2D(world);
+    await runResponsive(fastForwardSteps(world),()=>!simulating.current);
+    if(!simulating.current)return;
+    simulating.current=false;
+    setFinishing(false);
     setFrameTick((t) => t + 1);
     const w = world;
     if (
@@ -596,7 +612,7 @@ export function MatchView({
     home: number | string;
     away: number | string;
     homeRatio: number;
-  }[] = [
+  }[] = centerView==='2d'?[]:[
     {
       label: 'Posse de bola',
       home: `${matchState.stats.home.possessionPct}%`,
@@ -672,7 +688,7 @@ export function MatchView({
   const latestBadge = latestEvent ? getEventBadge(latestEvent) : null;
 
   return (
-    <View style={styles.root}>
+    <View pointerEvents={finishing?'none':'auto'} style={styles.root}>
       {/* TOPO: Botão Voltar + Broadcast Scorebug centralizado */}
       <View style={styles.topRow}>
         {onExitMatch && (
@@ -996,7 +1012,7 @@ export function MatchView({
               onPress={handleSimulateEnd}
               style={({ pressed }) => [styles.miniBtn, pressed && styles.pressed]}
             >
-              <Text style={styles.miniBtnText}>Fim</Text>
+              <Text style={styles.miniBtnText}>{finishing?'…':'Fim'}</Text>
             </Pressable>
           )}
 

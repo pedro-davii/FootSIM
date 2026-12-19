@@ -59,6 +59,10 @@ test('migração interrompida, falhas de leitura e gravação, fila, backup e ex
   await Promise.all([update(102), api.saveCareer(b), update(103)]);
   assert.equal(JSON.parse(data.get(key)).season.budget, 103);
   data.set(key, '{');
+  const menu=await api.loadCareerSummaries();
+  assert.equal(menu.length,2);
+  assert.ok(menu.every(c=>!c.season.clubRosters && c.season.standings.length===20));
+  assert.equal((await api.loadCareer(a.save.id)).season.budget,102);
   const recovered = await api.loadAllCareers();
   assert.equal(recovered.find(c => c.save.id === a.save.id).season.budget, 102);
   await update(104);
@@ -2189,4 +2193,27 @@ test('virada europeia conserva os campeões nas três ligas e não premia o líd
     assert.ok(next.otherStandings[0].played>s.otherStandings[0].played);
     assert.equal(next.leagueName,s.leagueName);
   }
+});
+
+test('pausar a simulação em etapas descarta a partida e a execução completa mantém o resultado',async()=>{
+  const {runResponsive}=require('../src/engine/simulationTask.ts');
+  const s=engine.prepareMatchDay(fresh());
+  const target=engine.getRoundDateIso(2,s.year,s.leagueName);
+  const snapshot=JSON.stringify(s);
+  let pause=false;
+  const pending=runResponsive(engine.calendarSteps(s,target),()=>pause,0);
+  pause=true;
+  assert.equal(await pending,null);
+  assert.equal(JSON.stringify(s),snapshot);
+  const random=Math.random,now=Date.now;
+  try{
+    Date.now=()=>1890000000000;
+    let seed=99;
+    Math.random=()=> (seed=seed*16807%2147483647)/2147483647;
+    const a=engine.simulateOneCalendarStep(s,target);
+    seed=99;
+    const b=await runResponsive(engine.calendarSteps(s,target),()=>false,2);
+    assert.equal(b.kind,'match');
+    assert.deepEqual(b,a);
+  }finally{Math.random=random;Date.now=now;}
 });
